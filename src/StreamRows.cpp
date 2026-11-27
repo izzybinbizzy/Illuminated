@@ -109,7 +109,6 @@ namespace StreamRows
 		// what a loader thread built or released, waiting for the main thread (under gLiveLock): held by refcount, never a handle made
 		// off the main thread, and a queued 3D's address is never another's when its turn comes
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> gToHang;
-		std::vector<RE::NiPointer<RE::NiAVObject>>    gToDrop;
 		std::uint32_t                                 gSweepClock = 0;  // frames since the last sweep (main thread)
 		// a projectile that flies while its row cannot hang (RowPark.h): held back by the cap, tried each frame; by its switch, tried
 		// again only when the switches move (Refresh), so a row switched off keeps no pass awake (main thread)
@@ -431,8 +430,9 @@ namespace StreamRows
 				return false;
 			}
 			auto* light = LightKit::CloneLight();
+			// a light that could not be made is tried again while the cone waits, as RELight's own copy does
 			if (!light) {
-				return true;
+				return false;
 			}
 			light->name = gHost.cloudName;
 			Dress(light, { 1.0f, 1.0f, 1.0f }, 0.0f, 1.0f, InverseSquare());
@@ -919,18 +919,13 @@ namespace StreamRows
 			if (gRowLights) {
 				MoveRows();  // every row follows its real length this frame
 			}
-			if (gToHang.empty() && gToDrop.empty()) {
+			if (gToHang.empty()) {
 				if (gLive.empty() && gLetGo.empty() && !gParked.KeepsAwake() && gCloudWait.empty() && gClouds.empty() &&
 					!gReleased.load(std::memory_order_relaxed)) {
 					gAwake.store(false, std::memory_order_relaxed);
 				}
 				return;
 			}
-			auto* scene = LightKit::Scene();
-			for (const auto& root : gToDrop) {
-				Forget(root.get(), scene);
-			}
-			gToDrop.clear();
 			hang.swap(gToHang);
 		}
 		gHungFresh = gHungFresh || !hang.empty();
@@ -951,7 +946,6 @@ namespace StreamRows
 		ForgetIf(scene, [](const Live&) { return true; });
 		letGo.insert(letGo.end(), std::make_move_iterator(gToHang.begin()), std::make_move_iterator(gToHang.end()));
 		gToHang.clear();
-		gToDrop.clear();
 		for (auto& cloud : gClouds) {
 			DropCloud(cloud, scene);
 			letGo.push_back(std::move(cloud.ref));

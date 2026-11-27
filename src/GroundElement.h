@@ -31,6 +31,8 @@ namespace GroundElement
 	inline constexpr std::array<std::string_view, 10> kFireWords{ "fire", "flame", "burn", "inferno", "ember", "magma", "lava", "blaze", "pyro", "immolat" };
 	inline constexpr std::array<std::string_view, 8>  kFrostWords{ "frost", "ice", "cold", "snow", "blizzard", "freez", "chill", "glaci" };
 	inline constexpr std::array<std::string_view, 8>  kShockWords{ "shock", "lightning", "spark", "storm", "thunder", "electr", "volt", "static" };
+	// spell packs file their art in rank folders: "apprentice" and "novice" hold "ice" by chance (the core audit's S17, 45 shock arts)
+	inline constexpr std::array<std::string_view, 2> kFrostNot{ "apprentice", "novice" };
 
 	// the element a name says (a model path or an editor ID), case ignored: fire, then frost, then shock, else other
 	[[nodiscard]] inline Element Of(std::string_view a_name)
@@ -50,7 +52,7 @@ namespace GroundElement
 		if (any(kFireWords)) {
 			return Element::kFire;
 		}
-		if (any(kFrostWords)) {
+		if (any(kFrostWords) && !any(kFrostNot)) {
 			return Element::kFrost;
 		}
 		return any(kShockWords) ? Element::kShock : Element::kOther;

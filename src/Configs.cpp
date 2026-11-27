@@ -34,8 +34,11 @@ namespace Plugin
 			if (spec.kind != FormText::Spec::Kind::kPluginAndID) {
 				return std::nullopt;
 			}
-			auto*      dh = RE::TESDataHandler::GetSingleton();
-			const auto id = dh ? dh->LookupFormID(spec.id, spec.plugin) : 0;
+			auto*       dh = RE::TESDataHandler::GetSingleton();
+			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
+			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
+			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
+			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, file->IsLight()), spec.plugin) : 0;
 			return id ? std::optional<RE::FormID>(id) : std::nullopt;
 		}
 
@@ -317,7 +320,8 @@ namespace Plugin
 			for (auto it = fs::recursive_directory_iterator(a_dir, fs::directory_options::skip_permission_denied, ec);
 				!ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
 				std::error_code one;  // one unreadable entry is skipped, the walk goes on
-				if (it->is_regular_file(one) && Lower(Fade::PathText(it->path().extension())) == ".json") {
+				// exactly as Light Placer takes a file (its Manager.cpp: an exact ".json"): a ".JSON" it never reads lights nothing
+				if (it->is_regular_file(one) && it->path().extension() == ".json") {
 					a_read(it->path());
 				}
 			}

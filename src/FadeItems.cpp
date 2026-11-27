@@ -25,6 +25,7 @@
 #include "FadeFormText.h"
 #include "FadePickerAPI.h"
 #include "LightKit.h"
+#include "SettingsFile.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #	define WIN32_LEAN_AND_MEAN
@@ -105,6 +106,12 @@ namespace Fade::Items
 		// the player's choices alone (an edit or a read of the file): a save's retry is let go only when these moved on
 		std::atomic<std::uint32_t>             gChoiceGeneration{ 0 };
 		std::array<std::atomic<RE::FormID>, 2> gInHands{};  // the player's left / right item now, for "in hand now"
+		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
+		// at data load only
+		std::vector<std::string> gKeptLines;
+		constexpr std::size_t    kMostKeptLines = 4096;
+		std::atomic<bool>        gItemsUnread{ false };  // the file is there and was not read whole: never written over this session
+		std::atomic<bool>        gPageDrawn{ false };    // the page drew once: the catalog no longer takes another mod's items
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
 		// Illuminated #6 / RELight #8: a color drag changes the choice every frame)
 		std::atomic<bool>         gDirty{ false };
@@ -210,6 +217,14 @@ namespace Fade::Items
 		// a copy of the choices, written outside every lock (main thread, an SKSE task); false when the file was not written
 		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices)
 		{
+			// a file that was not read whole is left as it is this session: nothing to try again
+			if (gItemsUnread.load(std::memory_order_relaxed)) {
+				static std::atomic<bool> told{ false };
+				if (!told.exchange(true)) {
+					SKSE::log::warn("lights by item: not saved this session - {} was not read whole", Mod::kItemsPath);
+				}
+				return true;
+			}
 			std::ostringstream text;
 			text << "; " << Mod::kName << " - Lights by Item, written by its menu. One line per item that is not Auto:\n"
 				 << ";   Plugin.esp|0x00ABCD=off           its light is off\n"
@@ -227,6 +242,10 @@ namespace Fade::Items
 					value = c.colored ? "off," + rgb : std::string("off");  // off, and the color it takes when switched on again
 				}
 				text << item.key << "=" << value << "\n";
+			}
+			// a choice for an item not in this load order (its mod off for a session) is kept word for word
+			for (const auto& line : gKeptLines) {
+				text << line << "\n";
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
@@ -486,10 +505,17 @@ namespace Fade::Items
 	{
 		std::lock_guard lock(gLock);
 		gChoices.clear();
-		const auto    from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
-		std::ifstream in(from);
-		std::string   line;
-		std::size_t   read = 0, missing = 0;
+		gKeptLines.clear();
+		const auto from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
+		// a file that is there and could not be read whole holds choices this session cannot see: never written over
+		const auto file = SettingsFile::Whole(from);
+		if (file.Unreadable()) {
+			gItemsUnread.store(true, std::memory_order_relaxed);
+			SKSE::log::warn("lights by item: {} is there but {}: no choice is read or saved this session", from, file.why);
+		}
+		std::istringstream in(file.text);
+		std::string        line;
+		std::size_t        read = 0, missing = 0;
 		while (std::getline(in, line)) {
 			const auto t = SettingsText::Trim(line);
 			if (t.empty() || t.front() == ';' || t.front() == '[') {
@@ -501,7 +527,10 @@ namespace Fade::Items
 			}
 			const auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
 			if (!id || !gCatalogIds.contains(id)) {
-				++missing;  // not in this load order, or not an item the list holds
+				++missing;  // not in this load order, or not an item the list holds: kept for the next save, as written
+				if (gKeptLines.size() < kMostKeptLines) {
+					gKeptLines.emplace_back(t);
+				}
 				continue;
 			}
 			const auto c = ParseChoice(t.substr(eq + 1));
@@ -740,6 +769,7 @@ namespace Fade::Items
 	// spells, staves and weapons on one page, Choose Your Own Color
 	void Render()
 	{
+		gPageDrawn.store(true, std::memory_order_release);  // from here on no other mod's item joins the catalog (AddExternalItems)
 		using namespace ImGuiMCP;
 		const MenuStyle::Page page;
 		static char           search[64]{};
@@ -846,6 +876,16 @@ namespace Fade::Items
 
 		void AddExternalItems(const FadePicker::Item* a_items, std::uint32_t a_count, const char* a_group) noexcept
 		{
+			// the API's "data load only" is kept, not trusted: once the page has drawn, a new item would move the catalog under it
+			if (gPageDrawn.load(std::memory_order_acquire)) {
+				static std::atomic<bool> told{ false };
+				if (!told.exchange(true)) {
+					LightKit::Guarded("lights by item: late items", []() {
+						SKSE::log::warn("lights by item: another mod offered items after the page was first drawn - they are not added (data load only)");
+					});
+				}
+				return;
+			}
 			LightKit::Guarded("lights by item: added items", [&]() {
 				const std::string group = a_group ? a_group : "";
 				const auto        before = gExternalItems.size();

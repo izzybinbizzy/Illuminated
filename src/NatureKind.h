@@ -29,7 +29,7 @@ namespace NatureKind
 		kPlants
 	};
 
-	inline constexpr std::array<std::string_view, 4>  kFrostNot{ "voice", "galvanic", "psychic", "practice" };
+	inline constexpr std::array<std::string_view, 6>  kFrostNot{ "voice", "galvanic", "psychic", "practice", "apprentice", "novice" };
 	inline constexpr std::array<std::string_view, 3>  kEarthWords{ "earth", "stone", "boulder" };
 	inline constexpr std::array<std::string_view, 3>  kEarthNot{ "seidstone", "thunderstone", "shalidor" };
 	inline constexpr std::array<std::string_view, 2>  kWaterWords{ "water", "hydro" };

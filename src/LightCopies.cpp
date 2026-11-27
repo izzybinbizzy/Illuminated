@@ -569,18 +569,23 @@ namespace Plugin
 			}
 		};
 
+		// an effect leaving the game's list (the exe's 41463 detaches a finished one the same frame): the art lights walk again, so the
+		// lit list between walks only ever names effects still in the game's list (ArtLights.cpp TickArtLights)
+		template <class T>
 		struct ArtDetach
 		{
-			static void thunk(RE::ShaderReferenceEffect* a_this)
+			static void thunk(T* a_this)
 			{
-				NoteFleshStarted(a_this);
+				if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
+					NoteFleshStarted(a_this);
+				}
 				NoteArtLook();  // a shader taken off the game's list by this call is never marked finished: its body light goes at the walk
 				func(a_this);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 			static void                                    Install()
 			{
-				func = REL::Relocation<std::uintptr_t>(RE::ShaderReferenceEffect::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
+				func = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
 			}
 		};
 
@@ -928,11 +933,12 @@ namespace Plugin
 			light->world = light->parent->world * light->local;
 		}
 
+		// the update call hands on the time step in XMM1 (the plugin framework, section 7): a wrap takes it and passes it on
 		struct ExplosionUpdate
 		{
-			static bool thunk(RE::Explosion* a_this)
+			static bool thunk(RE::Explosion* a_this, float a_delta)
 			{
-				const bool result = func(a_this);
+				const bool result = func(a_this, a_delta);
 				LightKit::Guarded("explosion update", [a_this]() {
 					LiftExplosionLight(a_this);
 					ScaleUnder(a_this);
@@ -961,11 +967,12 @@ namespace Plugin
 			}
 		}
 
+		// the time step rides in XMM1 here too, as in the explosion's update
 		struct HazardUpdate
 		{
-			static bool thunk(RE::Hazard* a_this)
+			static bool thunk(RE::Hazard* a_this, float a_delta)
 			{
-				const bool result = func(a_this);
+				const bool result = func(a_this, a_delta);
 				LightKit::Guarded("hazard update", [a_this]() {
 					PlaceHazardLight(a_this);
 					ScaleUnder(a_this);
@@ -1006,11 +1013,12 @@ namespace Plugin
 			ArtInit<RE::ModelReferenceEffect>::Install();
 			ArtResume<RE::ShaderReferenceEffect>::Install();
 			ArtResume<RE::ModelReferenceEffect>::Install();
-			ArtDetach::Install();
+			ArtDetach<RE::ShaderReferenceEffect>::Install();
+			ArtDetach<RE::ModelReferenceEffect>::Install();
 			if (REL::Module::IsVR()) {
 				return;
 			}
-			// the trampoline is made once, in main.cpp's SKSE::Init (room for these three and the fading module's two)
+			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three and the Floor Light Fix's two (trampoline check.py)
 			constexpr std::string_view kFlickerLost = "its flickering lights keep their made-with strength";
 			WrapCall<ExplosionUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42664, 43836), 0x11 }, "explosion update", kFlickerLost);
 			WrapCall<HazardUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42791, 43959), REL::VariantOffset(0x11, 0x1F, 0x11) }, "hazard update",

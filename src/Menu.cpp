@@ -18,6 +18,7 @@
 
 #include "Fade.h"
 #include "Plugin.h"
+#include "SettingsFile.h"
 
 // SKSE Menu Framework's own header (theirs, MIT): its warnings are not ours, and ours are errors (xmake.lua) - under
 // MSVC and under clang-cl, which checks every file too
@@ -249,12 +250,20 @@ namespace Plugin
 
 		fs::path PresetsPath() { return OurFolder() / "Presets.ini"; }
 
+		// the file is there and was not read whole: a save of this session's presets would write over the player's others
+		std::atomic_bool gPresetsUnread{ false };
+
 		// every preset in the file, by section "<lighting>|<name>", in file order
 		std::vector<std::pair<std::string, UserPreset>> ReadPresets()
 		{
 			std::vector<std::pair<std::string, UserPreset>> out;
-			std::ifstream                                   in(PresetsPath());
-			std::string                                     line;
+			const auto                                      file = SettingsFile::Whole(PresetsPath());
+			if (file.Unreadable() && !gPresetsUnread.exchange(true)) {
+				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is",
+					Fade::PathText(PresetsPath()), file.why);
+			}
+			std::istringstream in(file.text);
+			std::string        line;
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -281,6 +290,10 @@ namespace Plugin
 
 		void WritePresets(const PresetList& a_all)
 		{
+			if (gPresetsUnread) {
+				SKSE::log::warn("presets: not saved - {} was not read whole this session", Fade::PathText(PresetsPath()));
+				return;
+			}
 			std::ostringstream text;
 			text << "; " << kOurFolder << " - the presets saved in the menu, one set per lighting. Written by the menu.\n";
 			for (const auto& [lighting, p] : a_all) {

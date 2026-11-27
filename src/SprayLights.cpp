@@ -189,6 +189,11 @@ namespace Plugin
 		for (const auto& s : gCopies) {
 			HoldFlicker(s.original, FlickerOn());  // Flicker off: no flicker on the spray either (the record itself, so the sliders reach it)
 			Recolor(s, sc);
+			// a switched-off nature kind is fully dark, as pass 6 leaves its streams (his "Fully dark."): no light, not its own either
+			if (!LightsOff() && NatureOff(s.proj->GetModel() ? s.proj->GetModel() : "")) {
+				s.proj->data.light = nullptr;
+				continue;
+			}
 			// the record's own color is vanilla's: on the game's art the spray wears it in the copy's color, unless all lights are off
 			if (s.tint && !LightsOff()) {
 				s.tint->data.color = s.copy->data.color;

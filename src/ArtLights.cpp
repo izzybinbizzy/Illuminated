@@ -76,8 +76,8 @@ namespace Plugin
 		// every effect in the world is walked only when an art starts or resumes (LightCopies.cpp ArtInit, ArtResume - only a flag:
 		// an effect kept by reference from its Init can be destroyed all the same), after a settings change and at a load. Between
 		// walks the effects a row lit at the last walk are visited, under the game's effect lock
-		std::atomic<bool>                            gArtLook{ true };
-		std::vector<RE::NiPointer<RE::BSTempEffect>> gArts;  // main thread only
+		std::atomic<bool>                    gArtLook{ true };
+		std::vector<const RE::BSTempEffect*> gArts;  // main thread only: the addresses a walk lit, never read - each pass meets them in the game's list
 
 		[[nodiscard]] const std::string& ModelKey(const RE::TESForm* a_form, const char* a_model)
 		{
@@ -221,7 +221,11 @@ namespace Plugin
 					kept.seen = true;
 					return;
 				}
-				kept.owner.reset(a_owner);
+				// a weapon part's node is held as before; an art or shader effect only by its address (the key of gKept): the game tears a
+				// finished effect down at once and a hold of ours could be its last reference (the audit's I10). Every owner is an NiObject
+				if (!netimmerse_cast<RE::BSTempEffect*>(static_cast<RE::NiObject*>(a_owner))) {
+					kept.owner.reset(a_owner);
+				}
 				if (!Make(kept, root, a_record, a_scene)) {
 					kept.wait = kRefusedWait;
 					kept.seen = true;
@@ -635,29 +639,26 @@ namespace Plugin
 		gOnBody.clear();
 		if (auto* lists = RE::ProcessLists::GetSingleton()) {
 			gHandsOnBody.clear();
-			auto*      player = RE::PlayerCharacter::GetSingleton();
-			const bool walked = gArtLook.exchange(false, std::memory_order_relaxed);
-			if (walked) {
-				// every effect in the world: an art started or resumed, the settings changed, or a load
-				gArts.clear();
-				lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
-					if (Visit(a_effect, player, scene)) {
-						gArts.emplace_back(a_effect);
-					}
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
-			} else if (!gArts.empty()) {  // the game's lock only with something to visit: its effect threads wait on it
-				static std::vector<RE::NiPointer<RE::BSTempEffect>> gone;
-				{
-					RE::BSSpinLockGuard locker(lists->magicEffectsLock);
-					for (auto& effect : gArts) {
-						if (!Visit(effect.get(), player, scene)) {
-							gone.push_back(std::move(effect));
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			bool  walked = false;
+			if (!gArts.empty() || gArtLook.load(std::memory_order_relaxed)) {  // the game's lock only with something to read: its effect threads wait on it
+				// every effect leaving the game's list passes its Detach hook, which asks for a walk (LightCopies.cpp ArtDetach): asked for
+				// under the game's lock, so with none asked each address here is still in the list, alive and never torn down. None of ours
+				// is ever its last reference. The walk takes the lock again on this thread, which the lock allows
+				RE::BSSpinLockGuard locker(lists->magicEffectsLock);
+				walked = gArtLook.exchange(false, std::memory_order_relaxed);
+				if (walked) {
+					// every effect in the world: an art started, resumed or ended, the settings changed, or a load
+					gArts.clear();
+					lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+						if (Visit(a_effect, player, scene)) {
+							gArts.push_back(a_effect);
 						}
-					}
+						return RE::BSContainer::ForEachResult::kContinue;
+					});
+				} else {
+					std::erase_if(gArts, [&](const RE::BSTempEffect* a_effect) { return !Visit(const_cast<RE::BSTempEffect*>(a_effect), player, scene); });
 				}
-				std::erase_if(gArts, [](const auto& a_effect) { return !a_effect; });
-				gone.clear();  // past the lock: the last reference to a finished effect may be let go here
 			}
 			// what a drawn weapon wants changes only with what announces it (NoteWeaponLook), a walk, the list of drawn actors, or an art light coming or going
 			const auto& drawn = DrawnActors();
