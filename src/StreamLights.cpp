@@ -464,6 +464,10 @@ namespace Plugin
 						HangLights(a_this, object);
 					} else if (object) {
 						std::lock_guard l{ gLiveLock };
+						// read again under the lock: a pre-load that set it before the drop took this lock is seen here
+						if (gSaveLoading.load(std::memory_order_relaxed)) {
+							return;
+						}
 						gToHang.emplace_back(a_this);  // held by its refcount, no handle made on this thread
 					}
 				});

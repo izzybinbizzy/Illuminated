@@ -44,6 +44,7 @@ namespace Fade
 	void                   SaveSettings();
 	[[nodiscard]] bool     FilesUnread() noexcept;                                   // any thread: Fading.ini or Lights by Item could not be read whole - nothing of it saved this session
 	void                   BeforeShaderDetach(RE::ShaderReferenceEffect* a_effect);  // any thread, the plugin's Detach (0x27) hook before the original: the glow put back, its entry dropped
+	void                   ShaderDetachHooked() noexcept;                            // the plugin, once its Detach hook is installed: only then is a glow dimmed
 
 	// the Debug page's preview: never saved. The menu (or DevBench) sets it; the next frame reads it.
 	struct Preview

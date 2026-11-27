@@ -86,9 +86,6 @@ namespace Plugin
 				SKSE::log::warn("[LIGHT-FAILED] {} | could not make a copy", Label(light));
 				continue;
 			}
-			if (auto* kept = CopyLight(light)) {
-				asMade[light] = kept;
-			}
 			// ENB and Vanilla (Lighting.cpp): the inverse square flag means nothing there, so the light is made plain - the
 			// reach it has under Community Shaders, drawn by the game's own lighting
 			std::uint32_t radius = s.radius, flags = s.flags;
@@ -122,6 +119,10 @@ namespace Plugin
 				++failed;
 				SKSE::log::warn("[LIGHT-FAILED] {} | the copy's values did not take", Label(light));
 				continue;
+			}
+			// the record as the game made it, before what follows is written onto it
+			if (auto* kept = CopyLight(light)) {
+				asMade[light] = kept;
 			}
 			// what Light Placer reads off the record and a config cannot state
 			const auto  dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
@@ -163,7 +164,6 @@ namespace Plugin
 		// a slot still on one of those records takes its copy as the game made it; a slot another mod already pointed elsewhere
 		// (Illuminated - Creature Lighting NG's own lights, whichever loads first) is left as it is
 		const auto keep = [&](RE::TESObjectLIGH*& a_slot) {
-			++creature;
 			if (const auto it = a_slot ? asMade.find(a_slot) : asMade.end(); it != asMade.end()) {
 				a_slot = it->second;
 			}
@@ -172,6 +172,7 @@ namespace Plugin
 		const auto& creatures = CreatureSpells::AtDataLoad();
 		for (auto* f : dh->GetFormArray<RE::EffectSetting>()) {
 			if (f && creatures.effects.contains(f)) {
+				++creature;
 				keep(f->data.light);
 			} else if (f) {
 				point(f->data.light);
@@ -179,6 +180,7 @@ namespace Plugin
 		}
 		for (auto* f : dh->GetFormArray<RE::BGSProjectile>()) {
 			if (f && (creatures.projectiles.contains(f) || std::ranges::find(kCreatureProjectiles, Lower(EditorID(f))) != kCreatureProjectiles.end())) {
+				++creature;
 				keep(f->data.light);
 				keep(f->data.muzzleFlashLight);
 			} else if (f) {
@@ -188,6 +190,7 @@ namespace Plugin
 		}
 		for (auto* f : dh->GetFormArray<RE::BGSExplosion>()) {
 			if (f && creatures.bursts.contains(f)) {
+				++creature;
 				keep(f->data.light);
 			} else if (f) {
 				point(f->data.light);
@@ -195,6 +198,7 @@ namespace Plugin
 		}
 		for (auto* f : dh->GetFormArray<RE::BGSHazard>()) {
 			if (f && creatures.bursts.contains(f)) {
+				++creature;
 				keep(f->data.light);
 			} else if (f) {
 				point(f->data.light);

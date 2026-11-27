@@ -169,6 +169,7 @@ namespace Fade
 		std::unordered_map<std::uint64_t, HandTrack>     gHands;
 		std::unordered_map<RE::NiPointLight*, LightSeen> gLights;
 		std::unordered_map<const void*, ShaderSeen>      gShaders;
+		std::atomic<bool>                                gShaderDetachHooked{ false };  // the plugin's Detach (0x27) hook is in: see AfterShaderEffect
 		std::unordered_map<const void*, ArtSeen>         gArt;
 		// how many WEAPON hands are active (the only ones the effect hooks can use - ActiveHand), read without the lock by the
 		// effect hooks: every art and shader effect in the world calls them each frame, and with no enchanted weapon out they need
@@ -1573,12 +1574,16 @@ namespace Fade
 		Items::ReapplyUnder(light);
 	}
 
+	void ShaderDetachHooked() noexcept { gShaderDetachHooked.store(true, std::memory_order_release); }
+
 	void AfterShaderEffect(RE::ShaderReferenceEffect* a_effect)
 	{
-		// the cheap test first: every effect shader in the loaded world comes through here every frame
+		// the cheap test first: every effect shader in the loaded world comes through here every frame. A glow is kept by address only,
+		// so none is dimmed until the plugin's Detach hook is in (a data load stopped part way may never install it)
 		const bool weapons = gActiveHands.load(std::memory_order_relaxed) > 0;
 		const bool spells = gActiveSpellHands.load(std::memory_order_relaxed) > 0;
-		if ((!weapons && !spells) || !gDimShader.load(std::memory_order_relaxed) || !a_effect || !a_effect->effectShaderData) {
+		if ((!weapons && !spells) || !gDimShader.load(std::memory_order_relaxed) || !a_effect || !a_effect->effectShaderData ||
+			!gShaderDetachHooked.load(std::memory_order_acquire)) {
 			return;
 		}
 		RE::Actor*           actor = nullptr;

@@ -1018,6 +1018,7 @@ namespace Plugin
 			ArtResume<RE::ModelReferenceEffect>::Install();
 			ArtDetach<RE::ShaderReferenceEffect>::Install();
 			ArtDetach<RE::ModelReferenceEffect>::Install();
+			Fade::ShaderDetachHooked();  // the fading module keeps a glow by address only once every shader effect's end passes our hook
 			if (REL::Module::IsVR()) {
 				return;
 			}

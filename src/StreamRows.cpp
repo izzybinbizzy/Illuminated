@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <format>
+#include <utility>
 
 namespace StreamRows
 {
@@ -151,6 +152,8 @@ namespace StreamRows
 		std::atomic<bool> gAwake{ true };
 		// from a save's pre-load to its post-load: the old world's loads still finishing are not noted, so nothing of it is held past the load
 		std::atomic<bool> gSaveLoading{ false };
+		// the save's own projectiles loaded while the gate was down: the first frame after the post-load looks at the loaded cells once
+		bool gLookLoaded = false;  // main thread
 		// a 3D of ours was released: the parked projectiles are pruned on the next awake frame, not on every one
 		std::atomic<bool> gReleased{ false };
 
@@ -739,6 +742,10 @@ namespace StreamRows
 				// off the main thread nothing of the game is read: queued by its refcount, the main thread asks its record (HangFor)
 				LightKit::Guarded("stream row (3D load)", [&]() {
 					std::lock_guard l{ gLiveLock };
+					// read again under the lock: a pre-load that set it before DropAll took this lock is seen here, so no note lands after the drop
+					if (gSaveLoading.load(std::memory_order_relaxed)) {
+						return;
+					}
 					gToHang.emplace_back(a_this);
 					gAwake.store(true, std::memory_order_relaxed);
 				});
@@ -911,6 +918,17 @@ namespace StreamRows
 			MoveClouds();  // a cone's cloud light: on its path, then where the cloud is, fading out
 		}
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> hang;
+		if (std::exchange(gLookLoaded, false)) {
+			if (auto* tes = RE::TES::GetSingleton()) {
+				tes->ForEachReference([&hang](RE::TESObjectREFR* a_ref) {
+					const auto* base = a_ref ? a_ref->GetBaseObject() : nullptr;
+					if (base && gRows.contains(base->GetFormID())) {
+						hang.emplace_back(a_ref);
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+		}
 		{
 			std::lock_guard l{ gLiveLock };
 			// about every five seconds, the lights whose 3D is gone are let go even when no cap was reached
@@ -921,25 +939,44 @@ namespace StreamRows
 			if (gRowLights) {
 				MoveRows();  // every row follows its real length this frame
 			}
-			if (gToHang.empty()) {
+			if (gToHang.empty() && hang.empty()) {
 				if (gLive.empty() && gLetGo.empty() && !gParked.KeepsAwake() && gCloudWait.empty() && gClouds.empty() &&
 					!gReleased.load(std::memory_order_relaxed)) {
 					gAwake.store(false, std::memory_order_relaxed);
 				}
 				return;
 			}
-			hang.swap(gToHang);
+			hang.insert(hang.end(), std::make_move_iterator(gToHang.begin()), std::make_move_iterator(gToHang.end()));
+			gToHang.clear();
 		}
 		gHungFresh = gHungFresh || !hang.empty();
 		for (const auto& ref : hang) {
-			// a 3D released before this frame is gone (or another one now): lit only when the 3D it holds now is in the world
-			if (auto* root = ref ? ref->Get3D() : nullptr; root && root->parent) {
+			// a 3D released before this frame is gone (or another one now): lit only when the 3D it holds now is in the world, and once
+			auto* root = ref ? ref->Get3D() : nullptr;
+			if (!root || !root->parent) {
+				continue;
+			}
+			bool lit = false;
+			{
+				std::lock_guard l{ gLiveLock };
+				lit = gLive.contains(root);
+			}
+			if (!lit) {
 				HangFor(ref.get(), root);
 			}
 		}
 	}
 
-	void SaveLoading(bool a_loading) noexcept { gSaveLoading.store(a_loading, std::memory_order_relaxed); }
+	// the post-load also asks one look at the save's own projectiles, which loaded while the gate was down (main thread)
+	void SaveLoading(bool a_loading) noexcept
+	{
+		if (!a_loading && gSaveLoading.exchange(false, std::memory_order_relaxed)) {
+			gLookLoaded = true;
+			gAwake.store(true, std::memory_order_relaxed);
+			return;
+		}
+		gSaveLoading.store(a_loading, std::memory_order_relaxed);
+	}
 
 	void DropAll()
 	{
