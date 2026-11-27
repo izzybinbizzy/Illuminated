@@ -3,7 +3,7 @@
 //
 // All creature lighting is Creatures' (Illuminated - Creature Lighting NG): a spell only creatures cast - the Spriggan Matron's
 // swarm, the Ice Wraith's bite - gets no automatic hand light from us. An effect counts as a creature's when every magic item
-// that carries it is a spell held only by creatures (a race or an NPC with the Creature or Animal keyword, in its spell list or
+// that carries it is a spell held only by creatures (a race or an NPC with the Creature, Animal or Dwarven keyword, in its spell list or
 // cast by one of its attacks): no person carries
 // it, no book teaches it, no shout, scroll, staff, enchantment or potion holds it. A spell nothing carries (a quest's, a
 // script's, a perk's) stays the player's. Read once at data load from the records: no hook and no pass.
@@ -19,28 +19,30 @@
 
 namespace CreatureSpells
 {
-	// Skyrim.esm's ActorTypeCreature and ActorTypeAnimal
+	// Skyrim.esm's ActorTypeCreature, ActorTypeAnimal and ActorTypeDwarven (the automatons carry only the last)
 	inline constexpr RE::FormID kCreatureKeyword = 0x13795;
 	inline constexpr RE::FormID kAnimalKeyword = 0x13798;
+	inline constexpr RE::FormID kDwarvenKeyword = 0x1397A;
 
-	// a creature or an animal by its race's or its own keyword, the same test as the spells below: its lights are Creatures'
-	[[nodiscard]] inline bool IsCreature(RE::Actor* a_actor)
+	// a form with one of the three keywords above: its lights are Creatures'
+	[[nodiscard]] inline bool CreatureKeyworded(const RE::BGSKeywordForm* a_form)
 	{
 		static const auto* creature = RE::TESForm::LookupByID<RE::BGSKeyword>(kCreatureKeyword);
 		static const auto* animal = RE::TESForm::LookupByID<RE::BGSKeyword>(kAnimalKeyword);
-		const auto         has = [](const RE::BGSKeywordForm* a_form) {
-			return a_form && ((creature && a_form->HasKeyword(creature)) || (animal && a_form->HasKeyword(animal)));
-		};
-		return a_actor && !a_actor->IsPlayerRef() && (has(a_actor->GetRace()) || has(a_actor->GetActorBase()));
+		static const auto* dwarven = RE::TESForm::LookupByID<RE::BGSKeyword>(kDwarvenKeyword);
+		return a_form && ((creature && a_form->HasKeyword(creature)) || (animal && a_form->HasKeyword(animal)) ||
+							 (dwarven && a_form->HasKeyword(dwarven)));
+	}
+
+	// a creature by its race's or its own keyword, the same test as the spells below: its lights are Creatures'
+	[[nodiscard]] inline bool IsCreature(RE::Actor* a_actor)
+	{
+		return a_actor && !a_actor->IsPlayerRef() && (CreatureKeyworded(a_actor->GetRace()) || CreatureKeyworded(a_actor->GetActorBase()));
 	}
 
 	[[nodiscard]] inline std::unordered_set<const RE::EffectSetting*> CreatureOnlyEffects()
 	{
-		const auto* creature = RE::TESForm::LookupByID<RE::BGSKeyword>(kCreatureKeyword);
-		const auto* animal = RE::TESForm::LookupByID<RE::BGSKeyword>(kAnimalKeyword);
-		const auto  isCreature = [&](const RE::BGSKeywordForm* a_form) {
-			return a_form && ((creature && a_form->HasKeyword(creature)) || (animal && a_form->HasKeyword(animal)));
-		};
+		const auto                               isCreature = [](const RE::BGSKeywordForm* a_form) { return CreatureKeyworded(a_form); };
 		std::unordered_set<const RE::SpellItem*> byCreature;
 		std::unordered_set<const RE::SpellItem*> byPerson;
 		const auto                               note = [&](const RE::TESSpellList::SpellData* a_list, bool a_creature) {
@@ -155,6 +157,32 @@ namespace CreatureSpells
 		for (const auto& [effect, creatureOnly] : theirs) {
 			if (creatureOnly) {
 				out.insert(effect);
+			}
+		}
+		return out;
+	}
+
+	// a projectile is Creatures' when every magic effect that fires it is a creature's (the set above): the Spriggan Matron's swarm
+	// sprays; one a person's effect also fires stays ours
+	[[nodiscard]] inline std::unordered_set<const RE::BGSProjectile*> CreatureOnlyProjectiles(
+		const std::unordered_set<const RE::EffectSetting*>& a_creatureEffects)
+	{
+		std::unordered_map<const RE::BGSProjectile*, bool> theirs;
+		for (const auto* effect : LightKit::FormsOf<RE::EffectSetting>()) {
+			const auto* projectile = effect ? effect->data.projectileBase : nullptr;
+			if (!projectile) {
+				continue;
+			}
+			const bool creature = a_creatureEffects.contains(effect);
+			auto [it, fresh] = theirs.try_emplace(projectile, creature);
+			if (!fresh) {
+				it->second = it->second && creature;
+			}
+		}
+		std::unordered_set<const RE::BGSProjectile*> out;
+		for (const auto& [projectile, creatureOnly] : theirs) {
+			if (creatureOnly) {
+				out.insert(projectile);
 			}
 		}
 		return out;

@@ -21,6 +21,7 @@
 // non-shadow light needs, and handing the light to the shadow scene node. The scene is only ever touched on the main thread
 // (3D built or released on a loader thread is queued for the next frame - StreamLightsFrame).
 
+#include "CreatureSpells.h"
 #include "Fade.h"
 #include "Plugin.h"
 #include "StreamRows.h"
@@ -524,6 +525,8 @@ namespace Plugin
 		gOwnTint.clear();
 		const auto  sc = ReadSprayChoice();
 		std::size_t cones = 0, beams = 0, flames = 0, kept = 0, skipped = 0, creatures = 0;
+		// every projectile only creatures' spells fire (the Spriggan Matron's swarm sprays), read off the records like the hand light
+		const auto creatureProjectiles = CreatureSpells::CreatureOnlyProjectiles(CreatureSpells::CreatureOnlyEffects());
 		for (auto* proj : LightKit::FormsOf<RE::BGSProjectile>()) {
 			if (!proj) {
 				continue;
@@ -545,7 +548,9 @@ namespace Plugin
 			}
 			// every creature light is Illuminated - Creature Lighting NG's: these creature projectiles' raised light and row are
 			// Creatures'; the player spells on the same models stay here
-			if (std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end()) {
+			if (std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end() || creatureProjectiles.contains(proj)) {
+				// which test caught it: the derived set is to cover the old list before the list goes
+				SKSE::log::info("[STREAM-CREATURE] {} | {}", id, creatureProjectiles.contains(proj) ? "creature spells only" : "the named list only");
 				++creatures;
 				continue;
 			}
