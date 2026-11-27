@@ -57,10 +57,6 @@ namespace Plugin
 		constexpr float       kOwnShortestReach = 133.0f;
 		constexpr float       kOwnLowestCutoff = 0.01f;
 		constexpr std::size_t kMaxLivePerBase = 4;
-		// the creature bolts, cones and breaths Creatures 1.1 lights, by EditorID (lower case)
-		constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
-			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
-			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 
 		// a ward dome's light: one, where the dome sits, under its own setting
 		struct Recipe
@@ -526,7 +522,7 @@ namespace Plugin
 		const auto  sc = ReadSprayChoice();
 		std::size_t cones = 0, beams = 0, flames = 0, kept = 0, skipped = 0, creatures = 0;
 		// every projectile only creatures' spells fire (the Spriggan Matron's swarm sprays), read off the records like the hand light
-		const auto creatureProjectiles = CreatureSpells::CreatureOnlyProjectiles(CreatureSpells::CreatureOnlyEffects());
+		const auto& creatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
 		for (auto* proj : LightKit::FormsOf<RE::BGSProjectile>()) {
 			if (!proj) {
 				continue;

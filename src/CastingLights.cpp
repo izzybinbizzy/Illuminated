@@ -197,7 +197,7 @@ namespace Plugin
 			};
 			std::size_t own = 0, projectile = 0, art = 0, group = 0, noColor = 0, dark = 0, creature = 0;
 			// a spell only creatures cast is Creatures' to light (the paired drop): it gets no automatic light here
-			const auto creatures = CreatureSpells::CreatureOnlyEffects();
+			const auto& creatures = CreatureSpells::AtDataLoad().effects;
 			for (auto* effect : LightKit::FormsOf<RE::EffectSetting>()) {
 				if (!effect || !effect->data.castingArt) {
 					continue;

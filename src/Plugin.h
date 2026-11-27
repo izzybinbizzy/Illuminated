@@ -53,6 +53,10 @@ namespace Plugin
 	// projectiles that spray but are no spell (a trap's spotlight, a cloak's): passes 4 and 6 leave them alone
 	inline constexpr std::array<std::string_view, 2> kNotSpellProjectiles{ "trapspotlightprojectile",
 		"sum_any_projectile_defaultcloakprojectile" };
+	// the creature bolts, cones and breaths Creatures 1.1 lights, by EditorID (lower case): passes 4 and 6 leave them alone
+	inline constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
+		"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
+		"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 
 	// ------------------------------------------------------------------ Lighting.cpp: which lighting the game draws with
 	enum class Lighting : int

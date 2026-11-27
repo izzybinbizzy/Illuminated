@@ -27,11 +27,7 @@ namespace CreatureSpells
 	// a form with one of the three keywords above: its lights are Creatures'
 	[[nodiscard]] inline bool CreatureKeyworded(const RE::BGSKeywordForm* a_form)
 	{
-		static const auto* creature = RE::TESForm::LookupByID<RE::BGSKeyword>(kCreatureKeyword);
-		static const auto* animal = RE::TESForm::LookupByID<RE::BGSKeyword>(kAnimalKeyword);
-		static const auto* dwarven = RE::TESForm::LookupByID<RE::BGSKeyword>(kDwarvenKeyword);
-		return a_form && ((creature && a_form->HasKeyword(creature)) || (animal && a_form->HasKeyword(animal)) ||
-							 (dwarven && a_form->HasKeyword(dwarven)));
+		return a_form && (a_form->HasKeywordID(kCreatureKeyword) || a_form->HasKeywordID(kAnimalKeyword) || a_form->HasKeywordID(kDwarvenKeyword));
 	}
 
 	// a creature by its race's or its own keyword, the same test as the spells below: its lights are Creatures'
@@ -186,5 +182,23 @@ namespace CreatureSpells
 			}
 		}
 		return out;
+	}
+
+	struct CreatureForms
+	{
+		std::unordered_set<const RE::EffectSetting*> effects;
+		std::unordered_set<const RE::BGSProjectile*> projectiles;
+	};
+
+	// both sets, walked once and shared by every pass: call it only from data load on (the records are all read by then)
+	[[nodiscard]] inline const CreatureForms& AtDataLoad()
+	{
+		static const CreatureForms forms = [] {
+			CreatureForms f;
+			f.effects = CreatureOnlyEffects();
+			f.projectiles = CreatureOnlyProjectiles(f.effects);
+			return f;
+		}();
+		return forms;
 	}
 }

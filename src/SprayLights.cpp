@@ -7,6 +7,7 @@
 // its own light, or that light in the art pick's color (ApplySprayColors). It answers to that setting only: his answer
 // 2026-10-13 - Streams off does not touch the sprays Spray Lights lights, two settings, each doing one thing.
 
+#include "CreatureSpells.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -93,7 +94,8 @@ namespace Plugin
 		}
 		SKSE::log::info("spray lights: the markers say {}| radius {} | fade {} | frost fade {} | falloff {}", sc.found,
 			sc.radiusAbs, sc.fade, sc.frostFade, sc.falloff);
-		std::size_t seen = 0, raised = 0, noLight = 0, poison = 0, named = 0, failed = 0;
+		std::size_t seen = 0, raised = 0, noLight = 0, poison = 0, named = 0, failed = 0, creature = 0;
+		const auto& creatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
 		for (auto* proj : LightKit::FormsOf<RE::BGSProjectile>()) {
 			if (!proj) {
 				continue;
@@ -111,6 +113,12 @@ namespace Plugin
 			}
 			if (std::ranges::find(kNotSpellProjectiles, low) != kNotSpellProjectiles.end()) {
 				++named;
+				continue;
+			}
+			// a spray only creatures cast keeps the game's own light: every creature light is Creatures'
+			if (creatureProjectiles.contains(proj) || std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end()) {
+				++creature;
+				SKSE::log::info("[SPRAY-CREATURE] {} | creature spells only - its light left as it is", Label(proj));
 				continue;
 			}
 			auto* bulb = proj->data.light;
@@ -163,8 +171,8 @@ namespace Plugin
 		}
 		SKSE::log::info(
 			"spray lights: {} spray projectiles seen; {} raised, {} with no light of their own, {} poison left to pass 2, "
-			"{} named as not spray spells, {} failed",
-			seen, raised, noLight, poison, named, failed);
+			"{} named as not spray spells, {} left to Creatures, {} failed",
+			seen, raised, noLight, poison, named, creature, failed);
 	}
 
 	void ApplySprayColors()
