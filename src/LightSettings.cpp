@@ -4,6 +4,7 @@
 //
 // Pass 0: Illuminated's own copies of the game's magic lights, carrying the look its lights were made with.
 
+#include "CreatureSpells.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -138,7 +139,7 @@ namespace Plugin
 			SKSE::log::info("[LIGHT-OURS] {} | radius {} | color {},{},{} | flags {:X} | size {} | fade {}", Label(light), radius,
 				s.r, s.g, s.b, flags, s.fov, fade);
 		}
-		std::size_t pointed = 0;
+		std::size_t pointed = 0, creature = 0;
 		const auto  point = [&](RE::TESObjectLIGH*& a_slot) {
 			if (a_slot) {
 				if (const auto it = ours.find(a_slot); it != ours.end()) {
@@ -147,13 +148,19 @@ namespace Plugin
 				}
 			}
 		};
+		// a spell or projectile only creatures use keeps the game's own light: every creature light is Creatures'
+		const auto& creatures = CreatureSpells::AtDataLoad();
 		for (auto* f : dh->GetFormArray<RE::EffectSetting>()) {
-			if (f) {
+			if (f && creatures.effects.contains(f)) {
+				++creature;
+			} else if (f) {
 				point(f->data.light);
 			}
 		}
 		for (auto* f : dh->GetFormArray<RE::BGSProjectile>()) {
-			if (f) {
+			if (f && (creatures.projectiles.contains(f) || std::ranges::find(kCreatureProjectiles, Lower(EditorID(f))) != kCreatureProjectiles.end())) {
+				++creature;
+			} else if (f) {
 				point(f->data.light);
 				point(f->data.muzzleFlashLight);
 			}
@@ -169,8 +176,8 @@ namespace Plugin
 			}
 		}
 		SKSE::log::info(
-			"light settings: {} of {} lights of our own made, {} uses pointed at them, {} not in this load order, "
-			"{} renamed and left alone, {} failed",
-			made, std::size(kLightSettings), pointed, missing, renamed, failed);
+			"light settings: {} of {} lights of our own made, {} uses pointed at them, {} creature effect(s) / projectile(s) left on "
+			"the game's lights, {} not in this load order, {} renamed and left alone, {} failed",
+			made, std::size(kLightSettings), pointed, creature, missing, renamed, failed);
 	}
 }

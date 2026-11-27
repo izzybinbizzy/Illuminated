@@ -116,9 +116,10 @@ namespace Plugin
 				continue;
 			}
 			// a spray only creatures cast keeps the game's own light: every creature light is Creatures'
-			if (creatureProjectiles.contains(proj) || std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end()) {
+			const bool bySpells = creatureProjectiles.contains(proj);
+			if (bySpells || std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end()) {
 				++creature;
-				SKSE::log::info("[SPRAY-CREATURE] {} | creature spells only - its light left as it is", Label(proj));
+				SKSE::log::info("[SPRAY-CREATURE] {} | {} - not raised", Label(proj), bySpells ? "creature spells only" : "the named list only");
 				continue;
 			}
 			auto* bulb = proj->data.light;
