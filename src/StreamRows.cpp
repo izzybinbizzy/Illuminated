@@ -149,6 +149,8 @@ namespace StreamRows
 		constexpr std::uint32_t kCloudTries = 600;  // about ten seconds of frames: a cone's cast and its cloud's life
 
 		std::atomic<bool> gAwake{ true };
+		// from a save's pre-load to its post-load: the old world's loads still finishing are not noted, so nothing of it is held past the load
+		std::atomic<bool> gSaveLoading{ false };
 		// a 3D of ours was released: the parked projectiles are pruned on the next awake frame, not on every one
 		std::atomic<bool> gReleased{ false };
 
@@ -722,7 +724,7 @@ namespace StreamRows
 			static RE::NiAVObject* thunk(T* a_this, bool a_backgroundLoading)
 			{
 				auto* object = original(a_this, a_backgroundLoading);
-				if (!object || !a_this) {
+				if (!object || !a_this || gSaveLoading.load(std::memory_order_relaxed)) {
 					return object;
 				}
 				if (OnMainThread()) {
@@ -936,6 +938,8 @@ namespace StreamRows
 			}
 		}
 	}
+
+	void SaveLoading(bool a_loading) noexcept { gSaveLoading.store(a_loading, std::memory_order_relaxed); }
 
 	void DropAll()
 	{

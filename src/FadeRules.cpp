@@ -194,8 +194,14 @@ namespace Fade
 			std::vector<std::filesystem::path> files;
 			// increment(ec), not a range-for: the range-for's ++ throws on an error reading the folder
 			for (auto it = std::filesystem::directory_iterator(kDir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+				if (Lower(PathText(it->path().extension())) != ".json") {
+					continue;
+				}
+				// each entry's own error code: one that cannot be looked at is reported and the walk goes on
 				std::error_code fileEc;
-				if (it->is_regular_file(fileEc) && Lower(PathText(it->path().extension())) == ".json") {
+				if (const bool regular = it->is_regular_file(fileEc); fileEc) {
+					loaded.problems.push_back(PathText(it->path().filename()) + ": could not be looked at (" + fileEc.message() + ")");
+				} else if (regular) {
 					files.push_back(it->path());
 				}
 			}
@@ -204,7 +210,14 @@ namespace Fade
 			}
 			std::ranges::sort(files, {}, [](const auto& a_p) { return Lower(PathText(a_p.filename())); });
 			for (const auto& path : files) {
-				const auto    file = PathText(path.filename());
+				const auto file = PathText(path.filename());
+				// a rules file is a few lines: one past this is not read into memory
+				constexpr std::uintmax_t kMostRuleBytes = 4u << 20;
+				std::error_code          sizeEc;
+				if (const auto bytes = std::filesystem::file_size(path, sizeEc); !sizeEc && bytes > kMostRuleBytes) {
+					loaded.problems.push_back(file + ": over 4 MB, not read");
+					continue;
+				}
 				std::ifstream in(path, std::ios::binary);
 				if (!in) {
 					loaded.problems.push_back(file + ": cannot be read");

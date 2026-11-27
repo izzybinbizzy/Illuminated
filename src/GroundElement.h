@@ -10,10 +10,12 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -31,8 +33,30 @@ namespace GroundElement
 	inline constexpr std::array<std::string_view, 10> kFireWords{ "fire", "flame", "burn", "inferno", "ember", "magma", "lava", "blaze", "pyro", "immolat" };
 	inline constexpr std::array<std::string_view, 8>  kFrostWords{ "frost", "ice", "cold", "snow", "blizzard", "freez", "chill", "glaci" };
 	inline constexpr std::array<std::string_view, 8>  kShockWords{ "shock", "lightning", "spark", "storm", "thunder", "electr", "volt", "static" };
-	// spell packs file their art in rank folders: "apprentice" and "novice" hold "ice" by chance (the core audit's S17, 45 shock arts)
+	// spell packs file their art in rank folders: "apprentice" and "novice" hold "ice" by chance
 	inline constexpr std::array<std::string_view, 2> kFrostNot{ "apprentice", "novice" };
+
+	// whether a lowered name holds one of a_words outside every a_not word: a not-word is blanked out first, never a veto on the
+	// whole name, so "hailstonenovice" is no frost while "destructionfrost...novice" still is. No allocation (names past 260 keep
+	// their end, where the words sit)
+	[[nodiscard]] inline bool HoldsOutside(std::string_view a_low, std::span<const std::string_view> a_words, std::span<const std::string_view> a_not) noexcept
+	{
+		std::array<char, 260> masked{};
+		const auto            keep = (std::min)(a_low.size(), masked.size());
+		std::copy_n(a_low.end() - static_cast<std::ptrdiff_t>(keep), keep, masked.begin());
+		const std::string_view view(masked.data(), keep);
+		for (const auto w : a_not) {
+			for (auto at = w.empty() ? std::string_view::npos : view.find(w); at != std::string_view::npos; at = view.find(w, at + w.size())) {
+				std::fill_n(masked.begin() + static_cast<std::ptrdiff_t>(at), w.size(), '\x01');
+			}
+		}
+		for (const auto w : a_words) {
+			if (view.find(w) != std::string_view::npos) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	// the element a name says (a model path or an editor ID), case ignored: fire, then frost, then shock, else other
 	[[nodiscard]] inline Element Of(std::string_view a_name)
@@ -41,21 +65,13 @@ namespace GroundElement
 		for (auto& c : low) {
 			c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
 		}
-		const auto any = [&low](const auto& a_words) {
-			for (const auto w : a_words) {
-				if (low.find(w) != std::string::npos) {
-					return true;
-				}
-			}
-			return false;
-		};
-		if (any(kFireWords)) {
+		if (HoldsOutside(low, kFireWords, {})) {
 			return Element::kFire;
 		}
-		if (any(kFrostWords) && !any(kFrostNot)) {
+		if (HoldsOutside(low, kFrostWords, kFrostNot)) {
 			return Element::kFrost;
 		}
-		return any(kShockWords) ? Element::kShock : Element::kOther;
+		return HoldsOutside(low, kShockWords, {}) ? Element::kShock : Element::kOther;
 	}
 
 	// a light copy's kind= text (lagen.row_kind): "ground-fire", "ground-frost", "ground-shock"; anything else is other

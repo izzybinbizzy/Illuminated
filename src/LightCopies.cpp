@@ -84,6 +84,7 @@ namespace Plugin
 		// is readied, so one left out keeps 0 until its caster is kept again (walks near) and it is given back
 		std::mutex                                    gBudgetLock;
 		std::unordered_map<const RE::NiLight*, float> gPutOut;
+		std::unordered_map<const RE::NiLight*, float> gPutOutParked;      // the old world's, while a save loads (ParkHandBudget)
 		constexpr std::size_t                         kMostPutOut = 512;  // casters gone with their light out: dropped at this many
 
 		// the light budget: a hand light the Hand lights for choice leaves out is put out after the game wrote it this frame.
@@ -578,6 +579,8 @@ namespace Plugin
 			{
 				if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
 					NoteFleshStarted(a_this);
+					// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
+					LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
 				}
 				NoteArtLook();  // a shader taken off the game's list by this call is never marked finished: its body light goes at the walk
 				func(a_this);
@@ -1057,6 +1060,23 @@ namespace Plugin
 	{
 		std::scoped_lock lock{ gBudgetLock };
 		gPutOut.clear();
+		gPutOutParked.clear();
+	}
+
+	// keyed by a light's address only: while a save loads a new light can take an old one's address, so the list waits aside until
+	// the load is known - a failed one gets it back (a far caster's light comes back when he walks near), a good one drops it
+	void ParkHandBudget()
+	{
+		std::scoped_lock lock{ gBudgetLock };
+		gPutOutParked = std::move(gPutOut);
+		gPutOut.clear();
+	}
+
+	void UnparkHandBudget()
+	{
+		std::scoped_lock lock{ gBudgetLock };
+		gPutOut = std::move(gPutOutParked);
+		gPutOutParked.clear();
 	}
 
 	// the configs name their base lights by editor ID, found in the game's own table: powerofthree's Tweaks (required) fills it
@@ -1182,6 +1202,16 @@ namespace Plugin
 				// pass 0's copy of a game magic light: with every Illuminated light off it wears the game's own look
 				if (turned) {
 					c.form->data = off ? c.original->data : c.madeData;
+					// and the game's own record as it made it, or as pass 0 dressed it for Light Placer's rows
+					if (auto* rec = c.edited) {
+						rec->data.flickerIntensityAmplitude = off ? c.ownFlickerIntensity : c.madeData.flickerIntensityAmplitude;
+						rec->data.flickerMovementAmplitude = off ? c.ownFlickerMovement : c.madeData.flickerMovementAmplitude;
+						if (c.addedDynamic) {
+							const auto dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
+							const auto flags = rec->data.flags.underlying();
+							rec->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(off ? flags & ~dynamic : flags | dynamic);
+						}
+					}
 				}
 				if (off) {
 					c.form->fade = c.original->fade;

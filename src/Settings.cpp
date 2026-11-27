@@ -564,6 +564,8 @@ namespace Plugin
 		return gRoute != nullptr;
 	}
 
+	bool IniUnread() noexcept { return gIniUnread.load(std::memory_order_relaxed); }
+
 	void SaveSettings()
 	{
 		if (gIniUnread) {

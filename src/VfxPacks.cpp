@@ -11,6 +11,7 @@
 // objects (statics, activators, lights, movable statics) are never touched: this switches spells, not a torch on a wall.
 // NormalPath (Text.cpp) reads a pack's copy as the model it stands in for, so every pass still finds a switched spell.
 
+#include "Fade.h"
 #include "Plugin.h"
 
 #include <nlohmann/json.hpp>
@@ -78,7 +79,8 @@ namespace Plugin
 				return;
 			}
 			for (const auto& entry : fs::directory_iterator(folder, ec)) {
-				if (!entry.is_regular_file(ec) || Lower(entry.path().extension().string()) != ".json") {
+				// the path's own UTF-8, as every other reader takes it: a name the code page cannot hold throws in string()
+				if (!entry.is_regular_file(ec) || Lower(Fade::PathText(entry.path().extension())) != ".json") {
 					continue;
 				}
 				try {

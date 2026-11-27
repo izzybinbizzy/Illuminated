@@ -46,8 +46,9 @@ namespace Fade::Tuning
 		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed)
 		{
 			std::error_code ec;
-			const bool      there = std::filesystem::exists(a_path, ec);
-			std::ifstream   in(a_path, std::ios::binary);
+			// a file that cannot even be looked at counts as there: unreadable, never absent, so it is never written over
+			const bool    there = std::filesystem::exists(a_path, ec) || ec;
+			std::ifstream in(a_path, std::ios::binary);
 			a_failed = there && !in.is_open();
 			if (!in.is_open()) {
 				return {};
@@ -214,7 +215,7 @@ namespace Fade::Tuning
 		// written only when there is no file, one older than this layout or one that lacks a value (its own values kept, never the
 		// Custom file's); a UTF-16 file is left alone
 		std::error_code ec;
-		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec);
+		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec) || ec;  // an error looking: as there, never written over
 		const bool      older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
 		if (mainWide || mainFailed || (haveNew && !older && !lacks)) {
 			return;

@@ -124,8 +124,14 @@ namespace Plugin
 				SKSE::log::warn("[CONFIG-UNREADABLE] {} | could not be opened; its lights are not counted", Fade::PathText(a_file.filename()));
 				return;
 			}
-			// the whole file in one read into one buffer
-			const auto  size = static_cast<std::size_t>((std::max)(std::streamoff{ 0 }, static_cast<std::streamoff>(in.tellg())));
+			// the whole file in one read into one buffer; no config comes near the cap, and a bigger one would stop every later data-load
+			// pass on memory, so it is named and passed over
+			constexpr std::size_t kMostConfigBytes = std::size_t{ 16 } << 20;
+			const auto            size = static_cast<std::size_t>((std::max)(std::streamoff{ 0 }, static_cast<std::streamoff>(in.tellg())));
+			if (size > kMostConfigBytes) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | past 16 MB, no config of lights; its lights are not counted", Fade::PathText(a_file.filename()));
+				return;
+			}
 			std::string text(size, '\0');
 			in.seekg(0);
 			in.read(text.data(), static_cast<std::streamsize>(size));
@@ -149,8 +155,13 @@ namespace Plugin
 			if (!a_stream) {
 				++a_cov.files;
 			}
+			std::size_t notEntries = 0;
 			for (const auto& entry : root.items) {
 				if (entry.kind != Json::Kind::kObject) {
+					// Light Placer skips such an item too: named once per file, so a typo in a hand-made config is found
+					if (notEntries++ == 0) {
+						SKSE::log::info("[CONFIG-ENTRY-SKIPPED] {} | an item that is not an entry (an object) is passed over", Fade::PathText(a_file.filename()));
+					}
 					continue;
 				}
 				// each light of the entry: the settings it waits on (and, for the game's own light records, the light itself)

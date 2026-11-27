@@ -24,6 +24,7 @@
 #include "CreatureSpells.h"
 #include "Fade.h"
 #include "Plugin.h"
+#include "StrangeRunes.h"
 #include "StreamRows.h"
 
 // 🔁 HIS ANSWER 2026-10-20 (checklist 140): one light stretched along the beam - and "if you plain out cannot make part 1 of
@@ -36,6 +37,21 @@
 
 namespace Plugin
 {
+	// a projectile of a switched-off nature kind wears a dark copy of its own light, made once (main thread): a form field the game
+	// reads is never nulled. None to copy (a bolt with no light of its own) stays none, as the record has it
+	RE::TESObjectLIGH* DarkLightOf(RE::TESObjectLIGH* a_light)
+	{
+		static std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> dark;
+		if (!a_light) {
+			return nullptr;
+		}
+		auto [it, fresh] = dark.try_emplace(a_light, nullptr);
+		if (fresh) {
+			it->second = StrangeRunes::DarkCopy(a_light);
+		}
+		return it->second;
+	}
+
 	namespace
 	{
 		constexpr std::string_view kStreamSetting = "IlluminatedStreamLights";
@@ -429,6 +445,8 @@ namespace Plugin
 
 		// the per-frame pass runs from a projectile's 3D loading or going until nothing of it is left to move or let go
 		std::atomic<bool> gStreamsAwake{ true };
+		// from a save's pre-load to its post-load: the old world's loads still finishing are not queued, so nothing of it is held past the load
+		std::atomic<bool> gSaveLoading{ false };
 
 		// ------------------------------------------------------------------ the two hooks
 		// Load3D builds a reference's 3D (vtable slot 0x6A); Release3DRelatedData takes it apart (0x6B)
@@ -438,6 +456,9 @@ namespace Plugin
 			static RE::NiAVObject* thunk(T* a_this, bool a_backgroundLoading)
 			{
 				auto* object = original(a_this, a_backgroundLoading);
+				if (gSaveLoading.load(std::memory_order_relaxed)) {
+					return object;
+				}
 				LightKit::Guarded("ward light (3D load)", [&]() {
 					if (OnMainThread()) {
 						HangLights(a_this, object);
@@ -668,6 +689,12 @@ namespace Plugin
 		ApplySprayColors();  // pass 4's sprays put back on their own light from the start - their rows light the length
 	}
 
+	void StreamsSaveLoading(bool a_loading) noexcept
+	{
+		gSaveLoading.store(a_loading, std::memory_order_relaxed);
+		StreamRows::SaveLoading(a_loading);
+	}
+
 	// once a frame, on the main thread - what the loader threads left to do
 	void DropStreamLights()
 	{
@@ -800,7 +827,7 @@ namespace Plugin
 				wanted = BorrowedLight(formID);
 			}
 			if (natureOff) {
-				wanted = nullptr;  // unlit, as the switch says
+				wanted = DarkLightOf(own);  // unlit, as the switch says
 			}
 			if (proj->data.light != wanted) {
 				proj->data.light = wanted;

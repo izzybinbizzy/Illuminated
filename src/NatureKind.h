@@ -2,8 +2,8 @@
 // Copyright (C) 2026 izzydoingit. GPL-3.0-or-later.
 //
 // His answer 2026-11-22 ("all 5 named"): frost, earth and stone, water, wind and plant spells each have a switch that leaves them unlit.
-// A spell's kind is read off its model's name: the first kind whose words the name holds, never with a fire word or one of that kind's
-// not-words (names that hold a kind's word by chance - "voice" holds "ice"). One list for both mods: Illuminated's build (lagen
+// A spell's kind is read off its model's name: the first kind whose words the name holds outside that kind's not-words (names that hold
+// a kind's word by chance - "voice" holds "ice"), never with a fire word. One list for both mods: Illuminated's build (lagen
 // NATURE_KINDS) reads these arrays off this file, RELight's plugin calls KindOf. Game-free, tested off the game.
 
 #pragma once
@@ -68,19 +68,21 @@ namespace NatureKind
 		if (HoldsAny(low, GroundElement::kFireWords)) {
 			return Kind::kNone;
 		}
-		if (HoldsAny(low, GroundElement::kFrostWords) && !HoldsAny(low, kFrostNot)) {
+		// a not-word is blanked out of the name, never a veto on it: "voice" holds "ice", "frostvoice" still holds "frost"
+		using GroundElement::HoldsOutside;
+		if (HoldsOutside(low, GroundElement::kFrostWords, kFrostNot)) {
 			return Kind::kFrost;
 		}
-		if (HoldsAny(low, kEarthWords) && !HoldsAny(low, kEarthNot)) {
+		if (HoldsOutside(low, kEarthWords, kEarthNot)) {
 			return Kind::kEarth;
 		}
 		if (HoldsAny(low, kWaterWords)) {
 			return Kind::kWater;
 		}
-		if (HoldsAny(low, kWindWords) && !HoldsAny(low, kWindNot)) {
+		if (HoldsOutside(low, kWindWords, kWindNot)) {
 			return Kind::kWind;
 		}
-		if (HoldsAny(low, kPlantWords) && !HoldsAny(low, kPlantNot)) {
+		if (HoldsOutside(low, kPlantWords, kPlantNot)) {
 			return Kind::kPlants;
 		}
 		return Kind::kNone;

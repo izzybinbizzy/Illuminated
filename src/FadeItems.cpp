@@ -214,8 +214,8 @@ namespace Fade::Items
 			return c;
 		}
 
-		// a copy of the choices, written outside every lock (main thread, an SKSE task); false when the file was not written
-		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices)
+		// a copy of the choices and the kept lines, written outside every lock (main thread, an SKSE task); false when the file was not written
+		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices, const std::vector<std::string>& a_kept)
 		{
 			// a file that was not read whole is left as it is this session: nothing to try again
 			if (gItemsUnread.load(std::memory_order_relaxed)) {
@@ -244,7 +244,7 @@ namespace Fade::Items
 				text << item.key << "=" << value << "\n";
 			}
 			// a choice for an item not in this load order (its mod off for a session) is kept word for word
-			for (const auto& line : gKeptLines) {
+			for (const auto& line : a_kept) {
 				text << line << "\n";
 			}
 			std::error_code ec;
@@ -305,16 +305,19 @@ namespace Fade::Items
 			gDirty.store(false, std::memory_order_relaxed);
 			const auto                             generation = gChoiceGeneration.load(std::memory_order_relaxed);
 			std::unordered_map<RE::FormID, Choice> copy;
+			std::vector<std::string>               kept;
 			{
+				// the kept lines are rebuilt by Load under this lock (another mod's late items read the file again): copied with the choices
 				std::lock_guard lock(gLock);
 				copy = gChoices;
+				kept = gKeptLines;
 			}
 			// a failed write is tried again after kSaveQuietMs, up to kSaveRetries times, then at the next change. A copy that a
 			// newer choice or a read of the file has passed is not tried again: the newer choices are saved with their own tries.
 			// Another mod's auto color is never saved, so it does not count here.
-			tasks->AddTask([c = std::move(copy), generation]() {
+			tasks->AddTask([c = std::move(copy), k = std::move(kept), generation]() {
 				bool saved = false;
-				LightKit::Guarded("lights by item save", [&c, &saved]() { saved = Save(c); });  // a throw is a failed write, tried again below
+				LightKit::Guarded("lights by item save", [&c, &k, &saved]() { saved = Save(c, k); });  // a throw is a failed write, tried again below
 				LightKit::Guarded("lights by item save retry", [saved, generation]() {
 					if (saved) {
 						gSaveFailures.store(0, std::memory_order_relaxed);
@@ -501,22 +504,28 @@ namespace Fade::Items
 		}
 	}
 
+	bool Unread() noexcept { return gItemsUnread.load(std::memory_order_relaxed); }
+
 	void Load()
 	{
 		std::lock_guard lock(gLock);
 		gChoices.clear();
 		gKeptLines.clear();
 		const auto from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
-		// a file that is there and could not be read whole holds choices this session cannot see: never written over
+		// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
+		// file is never written at all, so one that cannot be read leaves the new file free to be made
 		const auto file = SettingsFile::Whole(from);
 		if (file.Unreadable()) {
-			gItemsUnread.store(true, std::memory_order_relaxed);
-			SKSE::log::warn("lights by item: {} is there but {}: no choice is read or saved this session", from, file.why);
+			gItemsUnread.store(from == Mod::kItemsPath, std::memory_order_relaxed);
+			SKSE::log::warn("lights by item: {} is there but {}: no choice is read from it this session", from, file.why);
 		}
 		std::istringstream in(file.text);
 		std::string        line;
 		std::size_t        read = 0, missing = 0;
-		while (std::getline(in, line)) {
+		for (bool first = true; std::getline(in, line); first = false) {
+			if (first && line.starts_with("\xEF\xBB\xBF")) {
+				line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first item, then carry the mark into every save
+			}
 			const auto t = SettingsText::Trim(line);
 			if (t.empty() || t.front() == ';' || t.front() == '[') {
 				continue;

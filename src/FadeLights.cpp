@@ -92,14 +92,17 @@ namespace Fade
 			bool                            fromKnown{ false };                      // cleared by a write not ours (an item, a re-base)
 		};
 
+		// a glow is never held: the game detaches a finished effect at once and hands it to its collector, so a hold of ours could be
+		// its last reference. Every effect leaving the game's list passes its Detach, which puts the glow back and drops the entry first
+		// (BeforeShaderDetach), so an entry here always names a live effect and its add-ons
 		struct ShaderSeen
 		{
-			RE::NiPointer<RE::ShaderReferenceEffect> effect;
-			Glow::Scaled                             fill, rim;
-			RE::NiPointer<RE::NiAVObject>            enbGlow;  // ENB Lights For Effect Shaders' particle add-on on this glow
-			Glow::Scaled                             glowScale;
-			bool                                     enbSearched{ false };
-			std::uint32_t                            frame{ 0 };
+			RE::ShaderReferenceEffect* effect{ nullptr };
+			Glow::Scaled               fill, rim;
+			RE::NiAVObject*            enbGlow{ nullptr };  // ENB Lights For Effect Shaders' particle add-on on this glow, one of the effect's own
+			Glow::Scaled               glowScale;
+			bool                       enbSearched{ false };
+			std::uint32_t              frame{ 0 };
 		};
 
 		constexpr std::string_view kEnbGlowNode = "po3_ENBLightGlow";
@@ -1094,13 +1097,21 @@ namespace Fade
 				return;
 			}
 			tasks->AddUITask([session = gHudSession.load(std::memory_order_relaxed)] {
-				const auto             boxes = ReadHudBoxes();
-				const std::scoped_lock lock{ gBoxLock };
-				if (session != gHudSession.load(std::memory_order_relaxed)) {
-					return;  // the old game's HUD: its boxes and its pending flag are not the new one's
+				bool read = false;
+				LightKit::Guarded("fading: HUD boxes", [session, &read] {
+					const auto             boxes = ReadHudBoxes();
+					const std::scoped_lock lock{ gBoxLock };
+					read = true;
+					if (session != gHudSession.load(std::memory_order_relaxed)) {
+						return;  // the old game's HUD: its boxes and its pending flag are not the new one's
+					}
+					gHudBoxes = boxes;
+					gBoxesAsked.store(false, std::memory_order_relaxed);
+				});
+				// a read that threw is asked again by the next pass
+				if (!read) {
+					gBoxesAsked.store(false, std::memory_order_relaxed);
 				}
-				gHudBoxes = boxes;
-				gBoxesAsked.store(false, std::memory_order_relaxed);
 			});
 		}
 
@@ -1595,7 +1606,7 @@ namespace Fade
 		auto [it, added] = gShaders.try_emplace(a_effect);
 		auto& seen = it->second;
 		if (added) {
-			seen.effect.reset(a_effect);
+			seen.effect = a_effect;
 			WakeHands();  // the pass may sleep with this spell sheathed: this glow follows the hand from now on
 		}
 		seen.frame = gFrame;
@@ -1610,13 +1621,27 @@ namespace Fade
 			seen.enbSearched = true;
 			for (const auto& addon : a_effect->addonObjects) {
 				if (auto* node = addon ? addon->GetObjectByName(kEnbGlowNode) : nullptr) {
-					seen.enbGlow.reset(node);
+					seen.enbGlow = node;
 					break;
 				}
 			}
 		}
 		if (seen.enbGlow) {
 			seen.enbGlow->local.scale = seen.glowScale.Apply(seen.enbGlow->local.scale, (std::max)(k * k * k, 0.05f));
+		}
+	}
+
+	void BeforeShaderDetach(RE::ShaderReferenceEffect* a_effect)
+	{
+		// called by the game's Detach (the plugin's hook, before the original): the effect and its add-ons are still whole here. The
+		// game's own lock may be held, and the pass never takes that lock under gLock, so the order is the effect update's
+		if (!a_effect) {
+			return;
+		}
+		std::lock_guard lock(gLock);
+		if (const auto it = gShaders.find(a_effect); it != gShaders.end()) {
+			RestoreShader(it->second);
+			gShaders.erase(it);
 		}
 	}
 

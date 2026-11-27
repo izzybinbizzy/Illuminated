@@ -197,13 +197,20 @@ namespace
 		Fade::OnGameLoading();
 	}
 
-	// his checklist 861 answer "c": with RELight - Spell Lighting NG installed too, neither mod runs and one message tells the player
-	// to remove one (RELight shows the same box)
+	// with RELight - Spell Lighting NG installed too, neither mod runs and one message tells the player to remove one: the two light
+	// the same spells, so both at once would light everything twice (RELight shows the same box)
 	std::atomic<bool> gBothLightingMods{ false };
+
+	// RELight's DLL: its name since 2.6, or RelightSpellAddon.dll up to 2.5
+	[[nodiscard]] HMODULE RelightModule()
+	{
+		const auto module = GetModuleHandleA("RELightSpellLightingNG.dll");
+		return module ? module : GetModuleHandleA("RelightSpellAddon.dll");
+	}
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
 	{
-		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && GetModuleHandleA("RELightSpellLightingNG.dll")) {
+		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && RelightModule()) {
 			gBothLightingMods = true;
 			SKSE::log::critical("RELight - Spell Lighting NG is installed too: Illuminated - Spell Lighting NG does not run this session");
 		}
@@ -211,7 +218,7 @@ namespace
 			// RELight from 4.2 shows the one box itself; an older RELight runs on and says nothing, so the box is ours then
 			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
 				std::array<wchar_t, MAX_PATH> path{};
-				const auto                    module = GetModuleHandleA("RELightSpellLightingNG.dll");
+				const auto                    module = RelightModule();
 				const auto                    version = module && GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0 ? REL::GetFileVersion(path.data()) : std::nullopt;
 				if (!version || *version < REL::Version(4, 2, 0, 0)) {
 					RE::DebugMessageBox("Illuminated - Spell Lighting NG and RELight - Spell Lighting NG are both installed, so Illuminated does not run. Remove one of them.");
@@ -230,18 +237,20 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			StreamsSaveLoading(true);  // the old world's loads still finishing are not noted from here to the post-load
 			ForgetOldGame();
+			ParkHandBudget();
 			LightKit::Cost::Reset();  // the worst times start again with each game
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
+			StreamsSaveLoading(false);
 			// a save that did not load (SKSE passes its success as the data) leaves the old game: what kPreLoadGame let go comes back
 			if (a_msg->type == SKSE::MessagingInterface::kPostLoadGame && !a_msg->data) {
 				SKSE::log::warn("the save did not load: this game's lights are made again");
 				RenewAfterFailedLoad();
+				UnparkHandBudget();  // the old world stays: a far caster's light the budget put out comes back when he walks near
 			} else {
-				// the budget's put-out fades are the old world's until the load is known to have worked: a failed load keeps them, so a
-				// far caster's light it put out comes back when he walks near
 				DropHandBudget();
 			}
 			// a save holds the plugin's globals as they were when it was made; the settings file is the truth

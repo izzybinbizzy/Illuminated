@@ -35,16 +35,16 @@ namespace Plugin
 
 		struct Kept
 		{
-			RE::NiPointer<RE::NiRefObject>   owner;  // the art effect or the weapon part it is for (held: its address stays its own)
-			RE::NiPointer<RE::NiNode>        root;   // the model it hangs on
-			RE::NiPointer<RE::NiPointLight>  light;
-			RE::NiPointer<RE::BSLight>       bs;
-			const RE::TESObjectLIGH*         record{ nullptr };
-			const RE::NiColor*               hue{ nullptr };     // FleshFX's hue for a flesh spell's light (LightKit.h), or none
-			const RE::ShaderReferenceEffect* shader{ nullptr };  // a body shader's effect, held by owner: FecBodyFade reads its age
-			bool                             seen{ false };
-			bool                             hers{ false };  // on the player: never put out by the cap
-			std::uint32_t                    wait{ 0 };      // frames until a light the scene refused is made again
+			RE::NiPointer<RE::NiRefObject>  owner;  // a weapon part, held; an art or shader effect is never held - its address is the key
+			RE::NiPointer<RE::NiNode>       root;   // the model it hangs on
+			RE::NiPointer<RE::NiPointLight> light;
+			RE::NiPointer<RE::BSLight>      bs;
+			const RE::TESObjectLIGH*        record{ nullptr };
+			const RE::NiColor*              hue{ nullptr };  // FleshFX's hue for a flesh spell's light (LightKit.h), or none
+			float                           fec{ 1.0f };     // a body shader's FEC fade (FecBodyFade), read off the live effect at its visit
+			bool                            seen{ false };
+			bool                            hers{ false };  // on the player: never put out by the cap
+			std::uint32_t                   wait{ 0 };      // frames until a light the scene refused is made again
 		};
 		// the scene refused a light (its light limit): made again after this many frames, never a clone every frame (L10)
 		constexpr std::uint32_t kRefusedWait = 60;
@@ -73,9 +73,9 @@ namespace Plugin
 		std::size_t gCap{ (std::numeric_limits<std::size_t>::max)() };
 		bool        gCapLogged{ false };
 
-		// every effect in the world is walked only when an art starts or resumes (LightCopies.cpp ArtInit, ArtResume - only a flag:
-		// an effect kept by reference from its Init can be destroyed all the same), after a settings change and at a load. Between
-		// walks the effects a row lit at the last walk are visited, under the game's effect lock
+		// every effect in the world is walked only when an art starts, resumes or leaves the game's list (LightCopies.cpp ArtInit,
+		// ArtResume, ArtDetach - only a flag: an effect kept by reference from its Init can be destroyed all the same), after a settings
+		// change and at a load. Between walks the effects a row lit at the last walk are visited by address, under the game's effect lock
 		std::atomic<bool>                    gArtLook{ true };
 		std::vector<const RE::BSTempEffect*> gArts;  // main thread only: the addresses a walk lit, never read - each pass meets them in the game's list
 
@@ -140,7 +140,7 @@ namespace Plugin
 			const auto&       c = a_kept.record->data.color;
 			const RE::NiColor own{ c.red / 255.0f, c.green / 255.0f, c.blue / 255.0f };
 			data.diffuse = a_kept.hue ? LightKit::FleshFx::Shown(*a_kept.hue, own) : own;
-			data.fade = RecordFadeNow(a_kept.record, a_kept.light.get()) * FecBodyFade(a_kept.shader);
+			data.fade = RecordFadeNow(a_kept.record, a_kept.light.get()) * a_kept.fec;
 			const float radius = (std::max)(static_cast<float>(a_kept.record->data.radius), 1.0f);
 			const bool  isl = InverseSquare() && (a_kept.record->data.flags.underlying() & LightKit::kRecordInverseSquare) != 0;
 			// an inverse-square record's field of view is its row's size (RecordLights.cpp): the peak goes by 1 / size^2
@@ -192,20 +192,22 @@ namespace Plugin
 			return true;
 		}
 
-		// the light this owner wants on this model now (a_record nullptr: none); a_hers: on the player, never held back by the cap
-		void Keep(RE::NiRefObject* a_owner, RE::NiAVObject* a_model, const RE::TESObjectLIGH* a_record, RE::ShadowSceneNode* a_scene,
-			bool a_hers, const RE::NiColor* a_hue = nullptr, const RE::ShaderReferenceEffect* a_shader = nullptr)
+		// the light this owner wants on this model now (a_record nullptr: none); a_hers: on the player, never held back by the cap.
+		// a_key is its owner's address; a_hold the owner to hold while it is kept - a weapon part, never an art or shader effect: the
+		// game tears a finished effect down at once and a hold of ours could be its last reference (the audit's I10)
+		void Keep(const void* a_key, RE::NiRefObject* a_hold, RE::NiAVObject* a_model, const RE::TESObjectLIGH* a_record, RE::ShadowSceneNode* a_scene,
+			bool a_hers, const RE::NiColor* a_hue = nullptr, float a_fec = 1.0f)
 		{
 			auto* root = a_model ? a_model->AsNode() : nullptr;
-			if (!a_owner || !root || !a_record) {
+			if (!a_key || !root || !a_record) {
 				return;
 			}
-			auto& kept = gKept[a_owner];
+			auto& kept = gKept[a_key];
 			if (kept.light && (kept.root.get() != root || kept.light->parent != root)) {
 				Drop(kept, a_scene);  // the model was rebuilt (a draw, a view change): a new one
 			}
 			kept.hue = a_hue;  // before Make, which draws the light's first color
-			kept.shader = a_shader;
+			kept.fec = a_fec;
 			kept.hers = a_hers;
 			if (!kept.light) {
 				if (kept.wait) {
@@ -221,11 +223,7 @@ namespace Plugin
 					kept.seen = true;
 					return;
 				}
-				// a weapon part's node is held as before; an art or shader effect only by its address (the key of gKept): the game tears a
-				// finished effect down at once and a hold of ours could be its last reference (the audit's I10). Every owner is an NiObject
-				if (!netimmerse_cast<RE::BSTempEffect*>(static_cast<RE::NiObject*>(a_owner))) {
-					kept.owner.reset(a_owner);
-				}
+				kept.owner.reset(a_hold);
 				if (!Make(kept, root, a_record, a_scene)) {
 					kept.wait = kRefusedWait;
 					kept.seen = true;
@@ -236,6 +234,19 @@ namespace Plugin
 			kept.seen = true;
 			Follow(kept);
 		}
+
+		// one light a visit asked for under the game's effect lock: made and dressed after it, so no clone, attach or scene work runs
+		// while the game's effect threads wait on that lock (the audit's I11; gOnBody's way)
+		struct ToKeep
+		{
+			const void*                   key{ nullptr };
+			RE::NiPointer<RE::NiAVObject> model;  // the art's own node, held only until it is kept this frame
+			const RE::TESObjectLIGH*      record{ nullptr };
+			bool                          hers{ false };
+			const RE::NiColor*            hue{ nullptr };
+			float                         fec{ 1.0f };
+		};
+		std::vector<ToKeep> gToKeep;  // main thread; its storage kept between frames
 
 		// the key a shader's config rows are kept under: its name's, or its id's where the configs claim it by id (a vanilla shader a
 		// mod renames, gen.RENAMED_BASE_FORMS - Configs.cpp keeps such rows under the id), as EffectLights.cpp asks for forms
@@ -263,7 +274,7 @@ namespace Plugin
 		// a flesh spell's light on its caster's body, while a setting lights its row (RecordLightFor - the Flesh Spells switch,
 		// full strength, Dynamic Lighting). True while a row lights it, so it is visited
 		// again between walks - faded out or with its body not loaded too (the Stay pick or the 3D brings it back)
-		bool KeepFlesh(RE::ShaderReferenceEffect* a_effect, RE::ShadowSceneNode* a_scene)
+		bool KeepFlesh(RE::ShaderReferenceEffect* a_effect)
 		{
 			const auto& shaders = FleshShaders();
 			const auto  it = a_effect->effectData ? shaders.find(a_effect->effectData) : shaders.end();
@@ -271,13 +282,15 @@ namespace Plugin
 			if (!record) {
 				return false;
 			}
-			if (FecBodyFade(a_effect) <= 0.0f) {
+			const float fec = FecBodyFade(a_effect);
+			if (fec <= 0.0f) {
 				return true;  // faded out on its pick: not seen, so the sweep drops it and its place under the glow cap
 			}
 			const auto ref = a_effect->target.get();
 			auto*      root = ref ? FleshBodyNode(ref.get(), a_effect->GetAttachRoot()) : nullptr;
 			if (root) {
-				Keep(a_effect, root, record, a_scene, ref.get() == RE::PlayerCharacter::GetSingleton(), LightKit::FleshFx::HueOf(a_effect->effectData), a_effect);
+				gToKeep.push_back({ a_effect, RE::NiPointer<RE::NiAVObject>(root), record, ref.get() == RE::PlayerCharacter::GetSingleton(),
+					LightKit::FleshFx::HueOf(a_effect->effectData), fec });
 			}
 			return true;
 		}
@@ -328,7 +341,7 @@ namespace Plugin
 			RE::NiPointer<RE::NiAVObject> part;
 			RE::NiPointer<RE::NiAVObject> node;
 			const RE::TESObjectLIGH*      record{ nullptr };
-			const RE::Actor*              actor{ nullptr };  // read only while the list of drawn actors stays the one it came from
+			RE::FormID                    actor{ 0 };  // its actor by form id, looked up when used: an address can be reused
 			bool                          left{ false }, firstPerson{ false }, hers{ false };
 		};
 		std::vector<WeaponWant> gWeaponWants;  // main thread only
@@ -337,12 +350,25 @@ namespace Plugin
 		constexpr int kWeaponLooks = 8;
 		constexpr int kWeaponWaitLooks = 300;
 		// what the last look saw; the pass rests while these stand and nothing is kept, visited or announced
-		std::vector<RE::Actor*> gDrawnWas;
+		std::vector<RE::FormID> gDrawnWas;  // by form id, never by address (an address can be reused)
 		std::size_t             gKeptWas = 0;
-		int                     gWaitsLeft = 0;  // a part or a body not in yet is looked for about 5 s after what asked for it, not for ever
-		bool                    gHerDrawnWas = false;
-		std::atomic<int>        gWeaponLooks{ kWeaponLooks };
-		bool                    gArtsOff = false;  // switched off and all let go: the pass rests until the switch moves
+
+		[[nodiscard]] bool SameDrawn(const std::vector<RE::Actor*>& a_now) noexcept
+		{
+			return std::ranges::equal(a_now, gDrawnWas, [](const RE::Actor* a_actor, RE::FormID a_id) { return a_actor && a_actor->GetFormID() == a_id; });
+		}
+
+		void NoteDrawn(const std::vector<RE::Actor*>& a_now)
+		{
+			gDrawnWas.clear();
+			for (const auto* actor : a_now) {
+				gDrawnWas.push_back(actor ? actor->GetFormID() : 0);
+			}
+		}
+		int              gWaitsLeft = 0;  // a part or a body not in yet is looked for about 5 s after what asked for it, not for ever
+		bool             gHerDrawnWas = false;
+		std::atomic<int> gWeaponLooks{ kWeaponLooks };
+		bool             gArtsOff = false;  // switched off and all let go: the pass rests until the switch moves
 
 		[[nodiscard]] bool LeftHand(const RE::NiAVObject* a_hand)
 		{
@@ -525,7 +551,7 @@ namespace Plugin
 					const auto* camera = RE::PlayerCamera::GetSingleton();
 					const bool  firstPerson = a_actor->IsPlayerRef() && camera && camera->IsInFirstPerson();
 					auto*       node = firstPerson ? BodyNode(a_actor->Get3D(false)) : part;
-					gWeaponWants.push_back({ RE::NiPointer<RE::NiAVObject>(part), RE::NiPointer<RE::NiAVObject>(node), record, a_actor, left, firstPerson, a_actor->IsPlayerRef() });
+					gWeaponWants.push_back({ RE::NiPointer<RE::NiAVObject>(part), RE::NiPointer<RE::NiAVObject>(node), record, a_actor->GetFormID(), left, firstPerson, a_actor->IsPlayerRef() });
 				}
 			}
 		}
@@ -545,7 +571,7 @@ namespace Plugin
 
 		// one effect: its light kept while a row lights it now; true while it is to be visited again before the next walk (an art
 		// a row lights waits there for its 3D, or until the game draws it; a flesh shader - KeepFlesh)
-		bool Visit(RE::BSTempEffect* a_effect, RE::PlayerCharacter* a_player, RE::ShadowSceneNode* a_scene)
+		bool Visit(RE::BSTempEffect* a_effect, RE::PlayerCharacter* a_player)
 		{
 			if (auto* art = a_effect ? netimmerse_cast<RE::ModelReferenceEffect*>(a_effect) : nullptr) {
 				if (art->finished || !art->artObject) {
@@ -559,7 +585,7 @@ namespace Plugin
 				}
 				if (art->artObject3D && Drawn(art->artObject3D.get())) {
 					const RE::NiAVObject* hand = nullptr;
-					Keep(art, ArtNode(art, hand), record, a_scene, art->target.get().get() == a_player);
+					gToKeep.push_back({ art, RE::NiPointer<RE::NiAVObject>(ArtNode(art, hand)), record, art->target.get().get() == a_player });
 					const auto  target = hand ? art->target.get() : RE::NiPointer<RE::TESObjectREFR>{};
 					const auto* actor = target ? target->As<RE::Actor>() : nullptr;
 					if (actor) {
@@ -569,7 +595,7 @@ namespace Plugin
 				return true;
 			}
 			auto* shader = a_effect ? netimmerse_cast<RE::ShaderReferenceEffect*>(a_effect) : nullptr;
-			return shader && !shader->finished && KeepFlesh(shader, a_scene);
+			return shader && !shader->finished && KeepFlesh(shader);
 		}
 
 		void ForgetArts()
@@ -612,7 +638,7 @@ namespace Plugin
 		auto*      her = RE::PlayerCharacter::GetSingleton();
 		const bool herDrawn = her && her->AsActorState()->IsWeaponDrawn();
 		if (gKept.empty() && gKeptWas == 0 && gArts.empty() && gWeaponWants.empty() && !gArtLook.load(std::memory_order_relaxed) &&
-			gWeaponLooks.load(std::memory_order_relaxed) <= 0 && !(gWeaponWaits && gWaitsLeft > 0) && herDrawn == gHerDrawnWas && DrawnActors() == gDrawnWas) {
+			gWeaponLooks.load(std::memory_order_relaxed) <= 0 && !(gWeaponWaits && gWaitsLeft > 0) && herDrawn == gHerDrawnWas && SameDrawn(DrawnActors())) {
 			return;
 		}
 		const LightKit::Cost::Pass pass{ 6, "art lights" };
@@ -629,7 +655,7 @@ namespace Plugin
 			gArtsOff = scene != nullptr;
 			gKeptWas = 0;
 			gHerDrawnWas = herDrawn;
-			gDrawnWas = DrawnActors();
+			NoteDrawn(DrawnActors());
 			return;
 		}
 		gCap = GlowLimit();
@@ -641,6 +667,7 @@ namespace Plugin
 			gHandsOnBody.clear();
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			bool  walked = false;
+			gToKeep.clear();
 			if (!gArts.empty() || gArtLook.load(std::memory_order_relaxed)) {  // the game's lock only with something to read: its effect threads wait on it
 				// every effect leaving the game's list passes its Detach hook, which asks for a walk (LightCopies.cpp ArtDetach): asked for
 				// under the game's lock, so with none asked each address here is still in the list, alive and never torn down. None of ours
@@ -651,20 +678,25 @@ namespace Plugin
 					// every effect in the world: an art started, resumed or ended, the settings changed, or a load
 					gArts.clear();
 					lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
-						if (Visit(a_effect, player, scene)) {
+						if (Visit(a_effect, player)) {
 							gArts.push_back(a_effect);
 						}
 						return RE::BSContainer::ForEachResult::kContinue;
 					});
 				} else {
-					std::erase_if(gArts, [&](const RE::BSTempEffect* a_effect) { return !Visit(const_cast<RE::BSTempEffect*>(a_effect), player, scene); });
+					std::erase_if(gArts, [&](const RE::BSTempEffect* a_effect) { return !Visit(const_cast<RE::BSTempEffect*>(a_effect), player); });
 				}
 			}
+			// past the game's lock: the lights the visits asked for are made and dressed now
+			for (const auto& t : gToKeep) {
+				Keep(t.key, nullptr, t.model.get(), t.record, scene, t.hers, t.hue, t.fec);
+			}
+			gToKeep.clear();
 			// what a drawn weapon wants changes only with what announces it (NoteWeaponLook), a walk, the list of drawn actors, or an art light coming or going
 			const auto& drawn = DrawnActors();
 			int         looks = gWeaponLooks.load(std::memory_order_relaxed);
 			const bool  partGone = std::ranges::any_of(gWeaponWants, [](const WeaponWant& a_w) { return !a_w.part->parent; });
-			const bool  asked = looks > 0 || walked || drawn != gDrawnWas || gKept.size() != gKeptWas || herDrawn != gHerDrawnWas;
+			const bool  asked = looks > 0 || walked || gKept.size() != gKeptWas || herDrawn != gHerDrawnWas || !SameDrawn(drawn);
 			gHerDrawnWas = herDrawn;
 			if (asked) {
 				gWaitsLeft = kWeaponWaitLooks;
@@ -675,7 +707,7 @@ namespace Plugin
 				if (looks > 0) {
 					gWeaponLooks.compare_exchange_strong(looks, looks - 1, std::memory_order_relaxed);  // a note in between keeps its count
 				}
-				gDrawnWas = drawn;
+				NoteDrawn(drawn);
 				gArtUnder.clear();
 				for (const auto& [key, kept] : gKept) {
 					if (kept.seen && kept.root) {
@@ -693,13 +725,15 @@ namespace Plugin
 			}
 			for (const auto& w : gWeaponWants) {
 				const auto made = gMade.load(std::memory_order_relaxed);
-				Keep(w.part.get(), w.node.get(), w.record, scene, w.hers);
+				Keep(w.part.get(), w.part.get(), w.node.get(), w.record, scene, w.hers);
 				// a light made anew (its model rebuilt) hangs at the part's origin: the glow watch puts it at the weapon's middle again
 				if (w.actor && gMade.load(std::memory_order_relaxed) != made) {
-					NoteWeaponGlow(w.actor->GetFormID());
+					NoteWeaponGlow(w.actor);
 				}
 				if (w.firstPerson) {
-					gOnBody.push_back({ w.part.get(), w.actor, w.left });
+					if (const auto* actor = RE::TESForm::LookupByID<RE::Actor>(w.actor)) {
+						gOnBody.push_back({ w.part.get(), actor, w.left });
+					}
 				}
 			}
 			gKeptWas = gKept.size();

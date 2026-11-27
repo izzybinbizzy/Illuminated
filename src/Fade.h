@@ -42,6 +42,8 @@ namespace Fade
 	[[nodiscard]] bool     DebugLogOn() noexcept;                              // lock-free
 	void                   LoadSettings();
 	void                   SaveSettings();
+	[[nodiscard]] bool     FilesUnread() noexcept;                                   // any thread: Fading.ini or Lights by Item could not be read whole - nothing of it saved this session
+	void                   BeforeShaderDetach(RE::ShaderReferenceEffect* a_effect);  // any thread, the plugin's Detach (0x27) hook before the original: the glow put back, its entry dropped
 
 	// the Debug page's preview: never saved. The menu (or DevBench) sets it; the next frame reads it.
 	struct Preview
@@ -215,6 +217,7 @@ namespace Fade
 		void                                     SetAutoColor(RE::FormID a_id, std::optional<RE::NiColor> a_color);  // another mod's own pick, worn while the item is on Auto
 		void                                     Release();                                                          // every light back as its owner left it (a load)
 		void                                     Render();                                                           // the Choose Your Own Color list
+		[[nodiscard]] bool                       Unread() noexcept;                                                  // any thread: the file is there and was not read whole
 	}
 
 	// ------------------------------------------------------------------ FadeMenu.cpp

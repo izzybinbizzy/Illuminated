@@ -486,6 +486,10 @@ namespace Plugin
 			}
 			const MenuStyle::Page style;
 			const auto&           page = gPages[a_page];
+			// a settings file held unread: a change works this session and is not saved, and the player is told so here as in the log
+			if (IniUnread() || gPresetsUnread || Fade::FilesUnread()) {
+				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
+			}
 			// HIS MENU: "start the menu with (lightbulb) Presets", and "all of the subtext in lights menu is
 			// not needed" - the status lines that stood here are gone (the Version heading shows the lighting found; devbench
 			// and the log still say it); CS Light loaded stays one warning line, its how-to in the hover text

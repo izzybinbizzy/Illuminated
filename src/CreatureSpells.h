@@ -184,19 +184,59 @@ namespace CreatureSpells
 		return out;
 	}
 
+	// the explosions and hazards only creatures' spells reach: an explosion every effect and projectile naming it is a creature's (an
+	// effect's own explosion, a projectile's explosion type), a hazard every effect that spawns it is. Any other user keeps it ours
+	[[nodiscard]] inline std::unordered_set<const RE::TESForm*> CreatureOnlyBursts(const std::unordered_set<const RE::EffectSetting*>& a_effects,
+		const std::unordered_set<const RE::BGSProjectile*>&                                                                            a_projectiles)
+	{
+		std::unordered_map<const RE::TESForm*, bool> theirs;
+		const auto                                   note = [&theirs](const RE::TESForm* a_form, bool a_creature) {
+			if (a_form) {
+				auto [it, fresh] = theirs.try_emplace(a_form, a_creature);
+				if (!fresh) {
+					it->second = it->second && a_creature;
+				}
+			}
+		};
+		for (const auto* effect : LightKit::FormsOf<RE::EffectSetting>()) {
+			if (!effect) {
+				continue;
+			}
+			const bool creature = a_effects.contains(effect);
+			note(effect->data.explosion, creature);
+			if (effect->GetArchetype() == RE::EffectSetting::Archetype::kSpawnHazard && effect->data.associatedForm) {
+				note(effect->data.associatedForm->As<RE::BGSHazard>(), creature);
+			}
+		}
+		for (const auto* projectile : LightKit::FormsOf<RE::BGSProjectile>()) {
+			if (projectile) {
+				note(projectile->data.explosionType, a_projectiles.contains(projectile));
+			}
+		}
+		std::unordered_set<const RE::TESForm*> out;
+		for (const auto& [form, creatureOnly] : theirs) {
+			if (creatureOnly) {
+				out.insert(form);
+			}
+		}
+		return out;
+	}
+
 	struct CreatureForms
 	{
 		std::unordered_set<const RE::EffectSetting*> effects;
 		std::unordered_set<const RE::BGSProjectile*> projectiles;
+		std::unordered_set<const RE::TESForm*>       bursts;  // explosions and hazards
 	};
 
-	// both sets, walked once and shared by every pass: call it only from data load on (the records are all read by then)
+	// the three sets, walked once and shared by every pass: call it only from data load on (the records are all read by then)
 	[[nodiscard]] inline const CreatureForms& AtDataLoad()
 	{
 		static const CreatureForms forms = [] {
 			CreatureForms f;
 			f.effects = CreatureOnlyEffects();
 			f.projectiles = CreatureOnlyProjectiles(f.effects);
+			f.bursts = CreatureOnlyBursts(f.effects, f.projectiles);
 			return f;
 		}();
 		return forms;

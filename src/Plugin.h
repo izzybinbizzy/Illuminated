@@ -127,6 +127,11 @@ namespace Plugin
 		// with every Illuminated light off the copy wears the game's own look, and its made look again after
 		const RE::TESObjectLIGH* original{ nullptr };
 		RE::OBJ_LIGH             madeData{};
+		// the game's own record pass 0 writes the dynamic flag and the flicker onto (for Light Placer's rows, which name it), with
+		// what it had: put back while every Illuminated light is off, so "off" is the game's own
+		RE::TESObjectLIGH* edited{ nullptr };
+		bool               addedDynamic{ false };
+		float              ownFlickerIntensity{ 0.0f }, ownFlickerMovement{ 0.0f };
 	};
 
 	struct SprayMarker
@@ -143,6 +148,7 @@ namespace Plugin
 	void                                          ApplyGlobals();
 	[[nodiscard]] bool                            SetLightPlacerRoute(bool a_lightPlacerDraws);  // the route global every Light Placer row waits on (his answer Q7); false = it could not be made
 	void                                          SaveSettings();
+	[[nodiscard]] bool                            IniUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
 	void                                          SetSetting(std::size_t a_index, int a_value, bool a_save = true);
 	[[nodiscard]] std::vector<Setting>&           Settings();
 	[[nodiscard]] const std::vector<MenuNote>&    Notes();
@@ -175,6 +181,7 @@ namespace Plugin
 	[[nodiscard]] bool StreamLightsOn();                                                                 // StreamLights.cpp: the setting
 	void               ApplyStreamLights(bool a_log);                                                    // StreamLights.cpp: the setting, on or off
 	void               DropStreamLights();                                                               // a game loads, or a new one starts: every row and ward light the old game had
+	void               StreamsSaveLoading(bool a_loading) noexcept;                                      // true at kPreLoadGame, false at the post-load: no 3D load noted between
 	void               StreamLightsFrame();                                                              // StreamLights.cpp: once a frame, what a loader thread left to do
 	void               ApplyLightStrength(bool a_log, bool a_quiet = false);                             // LightCopies.cpp: the sliders onto the copies (a flicker's Brightness as it is drawn); a_quiet: a daylight step, no log line
 	void               RequestRefresh();                                                                 // LightCopies.cpp: RefreshLights at the next frame, on the main thread
@@ -224,8 +231,11 @@ namespace Plugin
 	// ------------------------------------------------------------------ LightPlacerQueue.cpp: the scene's queue, Light Placer's version
 	// the scene's lights waiting to be added, copied under the scene's queue lock (the game and Light Placer add to it)
 	[[nodiscard]] std::vector<RE::NiPointer<RE::BSLight>> QueuedLights(RE::ShadowSceneNode* a_scene);
-	void                                                  CheckLightPlacer();  // at data load: a log line when Light Placer is older than 5.2.0
-	void                                                  DropHandBudget();    // LightCopies.cpp, a game loads: the casting lights the budget put out are the old game's
+	void                                                  CheckLightPlacer();                       // at data load: a log line when Light Placer is older than 5.2.0
+	void                                                  DropHandBudget();                         // LightCopies.cpp, a game loads: the casting lights the budget put out are the old game's
+	void                                                  ParkHandBudget();                         // a save's pre-load: the put-out list set aside, so no new light meets an old address
+	[[nodiscard]] RE::TESObjectLIGH*                      DarkLightOf(RE::TESObjectLIGH* a_light);  // StreamLights.cpp, main thread: its dark copy, made once (none for none)
+	void                                                  UnparkHandBudget();                       // the save did not load: the old world's put-out list back
 
 	// ------------------------------------------------------------------ RecordLights.cpp: the game's own light records (no Light Placer)
 	void                             DecideRecordRoute();      // before ReadCoverage, after ReadLighting: Vanilla / ENB, or no Light Placer

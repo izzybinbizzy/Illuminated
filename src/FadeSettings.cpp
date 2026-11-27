@@ -65,10 +65,11 @@ namespace Fade
 		Settings                 s;
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
-		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over (an old-name
+		// file is never written at all, so the new one may still be made)
 		const auto file = SettingsFile::Whole(from);
 		if (file.Unreadable()) {
-			gUnread = true;
+			gUnread = from == Mod::kSettingsPath;
 			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
 		} else if (file.state == SettingsFile::State::kRead) {
 			std::istringstream in(file.text);
@@ -91,10 +92,15 @@ namespace Fade
 			static_cast<int>(s.who), s.dimShader);
 	}
 
+	bool FilesUnread() noexcept { return gUnread.load(std::memory_order_relaxed) || Items::Unread(); }
+
 	void SaveSettings()
 	{
 		if (gUnread) {
-			SKSE::log::warn("settings: not saved - {} was not read whole this session", Mod::kSettingsPath);
+			static std::atomic<bool> told{ false };
+			if (!told.exchange(true)) {
+				SKSE::log::warn("settings: not saved this session - {} was not read whole", Mod::kSettingsPath);
+			}
 			return;
 		}
 		std::ostringstream text;
