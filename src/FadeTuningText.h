@@ -136,9 +136,6 @@ namespace Fade::TuningText
 		return 0;
 	}
 
-	// a file saved as UTF-16 (Notepad's "Unicode"), its byte order mark either way round: its lines cannot be read here
-	[[nodiscard]] inline bool Utf16(std::string_view a_text) { return a_text.starts_with("\xFF\xFE") || a_text.starts_with("\xFE\xFF"); }
-
 	// a knob whose own line ([Section] Key) the file does not hold: the file is written again, every value it has kept
 	[[nodiscard]] inline bool LacksAny(const Entries& a_found, const std::vector<Knob>& a_knobs)
 	{

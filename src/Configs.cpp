@@ -10,6 +10,10 @@
 #include "FadeFormText.h"
 #include "Plugin.h"
 
+#include <exception>
+#include <new>
+#include <stdexcept>
+
 namespace Plugin
 {
 	namespace
@@ -124,18 +128,25 @@ namespace Plugin
 				SKSE::log::warn("[CONFIG-UNREADABLE] {} | could not be opened; its lights are not counted", Fade::PathText(a_file.filename()));
 				return;
 			}
-			// the whole file in one read into one buffer; no config comes near the cap, and a bigger one would stop every later data-load
-			// pass on memory, so it is named and passed over
-			constexpr std::size_t kMostConfigBytes = std::size_t{ 16 } << 20;
-			const auto            size = static_cast<std::size_t>((std::max)(std::streamoff{ 0 }, static_cast<std::streamoff>(in.tellg())));
-			if (size > kMostConfigBytes) {
-				SKSE::log::warn("[CONFIG-UNREADABLE] {} | past 16 MB, no config of lights; its lights are not counted", Fade::PathText(a_file.filename()));
+			// the whole file in one read into one buffer, at any size, as Light Placer reads it; a file whose memory cannot be had or whose
+			// read stops part way is named with that reason and passed over, and the next file is read
+			const auto  size = static_cast<std::size_t>((std::max)(std::streamoff{ 0 }, static_cast<std::streamoff>(in.tellg())));
+			std::string text;
+			try {
+				text.resize(size);
+			} catch (const std::bad_alloc&) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | not enough memory to read its {} bytes; its lights are not counted", Fade::PathText(a_file.filename()), size);
+				return;
+			} catch (const std::length_error&) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | not enough memory to read its {} bytes; its lights are not counted", Fade::PathText(a_file.filename()), size);
 				return;
 			}
-			std::string text(size, '\0');
 			in.seekg(0);
 			in.read(text.data(), static_cast<std::streamsize>(size));
-			text.resize(static_cast<std::size_t>((std::max)(std::streamsize{ 0 }, in.gcount())));
+			if (in.gcount() != static_cast<std::streamsize>(size)) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | its read stopped part way; its lights are not counted", Fade::PathText(a_file.filename()));
+				return;
+			}
 			if (text.starts_with("\xEF\xBB\xBF")) {
 				text.erase(0, 3);  // a byte order mark
 			}
@@ -333,7 +344,13 @@ namespace Plugin
 				std::error_code one;  // one unreadable entry is skipped, the walk goes on
 				// exactly as Light Placer takes a file (its Manager.cpp: an exact ".json"): a ".JSON" it never reads lights nothing
 				if (it->is_regular_file(one) && it->path().extension() == ".json") {
-					a_read(it->path());
+					// each file on its own: one whose reading fails part way (its memory included) is named, and the next is read
+					try {
+						a_read(it->path());
+					} catch (const std::exception& e) {
+						SKSE::log::warn("[CONFIG-UNREADABLE] {} | its reading stopped part way ({}); what was read before that stays counted",
+							Fade::PathText(it->path().filename()), e.what());
+					}
 				}
 			}
 			if (ec) {

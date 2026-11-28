@@ -28,9 +28,6 @@ namespace Translation
 	using TranslationText::Fill;
 	using TranslationText::Shown;
 
-	// a translation file past this is not read (ours are a few KB): the game would hold its every line, and the menu stays English
-	inline constexpr std::uint64_t kMostFileBytes = 4ull << 20;
-
 	namespace Detail
 	{
 		struct Hash
@@ -79,7 +76,8 @@ namespace Translation
 		// CommonLib that fixed its leak - frees the translator under the game
 
 		// the file ParseTranslation opens (its own path and language, Translation.cpp 55-63), through the game's loader, so a file
-		// packed in an archive is measured too; 0 when there is none
+		// packed in an archive is measured too; 0 when there is none. For the log only: a translation of any size is read, as the
+		// game reads its own (holding every line is what a translation file is for)
 		[[nodiscard]] inline std::uint64_t FileBytes(std::string_view a_name, std::string& a_path)
 		{
 			auto*       ini = RE::INISettingCollection::GetSingleton();
@@ -102,12 +100,12 @@ namespace Translation
 			state.main = std::this_thread::get_id();
 		}
 		std::string path;
-		if (const auto bytes = Detail::FileBytes(a_name, path); bytes > kMostFileBytes) {
-			return std::format("translation: {} is {} bytes, more than {} - it is not read and the menu stays English", path, bytes, kMostFileBytes);
-		}
+		const auto  bytes = Detail::FileBytes(a_name, path);
 		SKSE::Translation::ParseTranslation(std::string(a_name));
-		return "translation: the menu's lines come from Interface\\Translations\\" + std::string(a_name) +
-		       "_<the game's language>.txt; a missing file or line stays English";
+		if (bytes == 0) {
+			return std::format("translation: no {} - the menu stays English", path);
+		}
+		return std::format("translation: the menu's lines come from {} ({} bytes); a missing line stays English", path, bytes);
 	}
 
 	namespace Detail

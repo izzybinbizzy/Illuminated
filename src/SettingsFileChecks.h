@@ -14,22 +14,32 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 11;
+	inline constexpr int kCount = 15;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
 	inline void Run(Check a_check)
 	{
 		using SettingsFile::State;
-		// UTF-16 by either mark, or a zero byte, is a file that could not be read; plain text and a UTF-8 mark are read
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0S\0", 6)).Unreadable());
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFE\xFF\0[", 4)).Unreadable());
+		// UTF-16 is read as text, by either mark or with none; its mark is left out
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0S\0]\0", 8)).text == "[S]");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFE\xFF\0[\0S\0]", 8)).text == "[S]");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[\0S\0]\0\r\0\n\0A\0=\0"
+														   "1\0",
+													   16))
+							   .text == "[S]\nA=1");
+		// a broken pair (a lone high surrogate) is a damaged file, and a stray zero in UTF-8 is no text: both unreadable
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0\x00\xD8", 6)).Unreadable());
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[S]\nA=1\0", 8)).Unreadable());
+		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\x3D\xD8\x00\xDE", 6)).text == "\xF0\x9F\x98\x80");
 		// CR LF reads as LF; a lone CR stays
 		SETTINGSFILE_CHECK(SettingsFile::Judge("[S]\r\nA=1\r\nB=2\r").text == "[S]\nA=1\nB=2\r");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("").state == State::kRead && SettingsFile::Judge("").text.empty());
-		// on the disk: no file is absent, never unreadable; a file is read whole; a folder in its place is unreadable
+		// on the disk: no file is absent, never unreadable; a file is read whole, UTF-16 too, at any size; a folder in its place is
+		// unreadable
 		const auto      folder = std::filesystem::temp_directory_path() / "settings file checks";
 		std::error_code ec;
 		std::filesystem::remove_all(folder, ec);
@@ -45,14 +55,16 @@ namespace SettingsFileChecks
 			std::ofstream out(folder / "wide.ini", std::ios::binary);
 			out.write("\xFF\xFE[\0S\0]\0", 8);
 		}
-		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "wide.ini").Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "wide.ini").text == "[S]");
 		std::filesystem::create_directories(folder / "a folder.ini", ec);
 		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "a folder.ini").Unreadable());
+		const std::string big(std::size_t{ 3 } << 20, 'a');
 		{
 			std::ofstream out(folder / "big.ini", std::ios::binary);
-			out << std::string(static_cast<std::size_t>(SettingsFile::kMostBytes) + 1, 'a');
+			out << big;
 		}
-		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "big.ini").Unreadable());
+		const auto bigRead = SettingsFile::Whole(folder / "big.ini");
+		SETTINGSFILE_CHECK(bigRead.state == State::kRead && bigRead.text == big);
 		std::filesystem::remove_all(folder, ec);
 	}
 
