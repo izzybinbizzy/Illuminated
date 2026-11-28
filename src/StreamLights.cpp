@@ -237,9 +237,11 @@ namespace Plugin
 		// and it is the base that has to be capped
 		std::unordered_map<RE::FormID, std::size_t> gLiveCount;
 		std::mutex                                  gLiveLock;
-		// what a loader thread built or released, waiting for the main thread (under gLiveLock), held by refcount
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> gToHang;
-		std::vector<RE::NiPointer<RE::NiAVObject>>    gToDrop;
+		// what a loader thread built or released, waiting for the main thread (under gLiveLock). A load by the projectile's form id only:
+		// no note of ours keeps a projectile alive, and one released (or of a world a save load replaced) is looked up as nothing. A
+		// release by its root's address: gLive holds that root until the drop, so the address is the same 3D's when its turn comes
+		std::vector<RE::FormID>            gToHang;
+		std::vector<const RE::NiAVObject*> gToDrop;
 		std::uint32_t                                 gSweepClock = 0;  // frames since the last sweep (main thread)
 
 		// every ward belongs to Dynamic Wards: when that mod is here, this pass does not light a ward
@@ -439,13 +441,14 @@ namespace Plugin
 			if (OnMainThread()) {
 				Forget(root, LightKit::Scene());
 			} else {
-				gToDrop.emplace_back(root);
+				gToDrop.push_back(root);
 			}
 		}
 
 		// the per-frame pass runs from a projectile's 3D loading or going until nothing of it is left to move or let go
 		std::atomic<bool> gStreamsAwake{ true };
-		// from a save's pre-load to its post-load: the old world's loads still finishing are not queued, so nothing of it is held past the load
+		// from a save's pre-load to its post-load: a ward loaded on the main thread is noted by its id like a loader thread's and lit after
+		// the load, when the world it belongs to is the live one
 		std::atomic<bool> gSaveLoading{ false };
 
 		// ------------------------------------------------------------------ the two hooks
@@ -456,19 +459,13 @@ namespace Plugin
 			static RE::NiAVObject* thunk(T* a_this, bool a_backgroundLoading)
 			{
 				auto* object = original(a_this, a_backgroundLoading);
-				if (gSaveLoading.load(std::memory_order_relaxed)) {
-					return object;
-				}
 				LightKit::Guarded("ward light (3D load)", [&]() {
-					if (OnMainThread()) {
+					if (OnMainThread() && !gSaveLoading.load(std::memory_order_relaxed)) {
 						HangLights(a_this, object);
-					} else if (object) {
+					} else if (object && a_this) {
+						const auto      id = a_this->GetFormID();  // a plain read: nothing of the game is made or held on this thread
 						std::lock_guard l{ gLiveLock };
-						// read again under the lock: a pre-load that set it before the drop took this lock is seen here
-						if (gSaveLoading.load(std::memory_order_relaxed)) {
-							return;
-						}
-						gToHang.emplace_back(a_this);  // held by its refcount, no handle made on this thread
+						gToHang.push_back(id);
 					}
 				});
 				gStreamsAwake.store(true, std::memory_order_relaxed);  // after the work: the pass goes to sleep only under gLiveLock
@@ -704,11 +701,8 @@ namespace Plugin
 	{
 		StreamRows::DropAll();
 		auto* scene = LightKit::Scene();
-		// every projectile this drops is let go after the lock: declared before it, so it goes last (L12)
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> letGo;
-		std::lock_guard                               l{ gLiveLock };
+		std::lock_guard l{ gLiveLock };
 		ForgetIf(scene, [](const Live&) { return true; });
-		letGo.insert(letGo.end(), std::make_move_iterator(gToHang.begin()), std::make_move_iterator(gToHang.end()));
 		gToHang.clear();
 		gToDrop.clear();
 	}
@@ -724,7 +718,7 @@ namespace Plugin
 		if (!gStreamsAwake.load(std::memory_order_relaxed)) {
 			return;
 		}
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> hang;
+		std::vector<RE::FormID> hang;
 		{
 			std::lock_guard l{ gLiveLock };
 			// about every five seconds, the lights whose 3D is gone are let go even when no cap was reached
@@ -739,14 +733,16 @@ namespace Plugin
 				return;
 			}
 			auto* scene = LightKit::Scene();
-			for (const auto& root : gToDrop) {
-				Forget(root.get(), scene);
+			for (const auto* root : gToDrop) {
+				Forget(root, scene);
 			}
 			gToDrop.clear();
 			hang.swap(gToHang);
 		}
-		for (const auto& ref : hang) {
-			// a 3D released before this frame is gone (or another one now): lit only when the 3D it holds now is in the world
+		for (const auto id : hang) {
+			// looked up now: a projectile released since its note, or of a world a save load replaced, is no reference or another one; a
+			// live one is lit only when the 3D it holds now is in the world (HangLights asks its record)
+			const RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(id));
 			if (auto* root = ref ? ref->Get3D() : nullptr; root && root->parent) {
 				HangLights(ref.get(), root);
 			}
