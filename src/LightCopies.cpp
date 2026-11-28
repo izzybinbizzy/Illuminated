@@ -81,11 +81,22 @@ namespace Plugin
 		std::atomic<int> gHandBudget{ 0 };  // the Hand lights for choice, read by every caster's update
 
 		// the casting lights the budget put out, by the fade they had: the game sets a steady one's fade once, when the spell
-		// is readied, so one left out keeps 0 until its caster is kept again (walks near) and it is given back
-		std::mutex                                    gBudgetLock;
-		std::unordered_map<const RE::NiLight*, float> gPutOut;
-		std::unordered_map<const RE::NiLight*, float> gPutOutParked;      // the old world's, while a save loads (ParkHandBudget)
-		constexpr std::size_t                         kMostPutOut = 512;  // casters gone with their light out: dropped at this many
+		// is readied, so one left out keeps 0 until its caster is kept again (walks near) and it is given back. Keyed by its caster
+		// (the actor's form id and the hand), never by the light's address alone: a light freed with its caster left an entry a new
+		// light at the same address took for its own (the audit's I4). The light's address rides along only to tell whether the hand
+		// still wears that light; one the game made anew has its own fade and the entry goes. One entry per caster and hand at most
+		struct PutOutLight
+		{
+			const RE::NiLight* light{ nullptr };
+			float              fade{ 0.0f };
+		};
+		[[nodiscard]] std::uint64_t BudgetKey(RE::FormID a_actor, RE::MagicSystem::CastingSource a_source) noexcept
+		{
+			return (static_cast<std::uint64_t>(a_actor) << 8) | static_cast<std::uint8_t>(a_source);
+		}
+		std::mutex                                   gBudgetLock;
+		std::unordered_map<std::uint64_t, PutOutLight> gPutOut;
+		std::unordered_map<std::uint64_t, PutOutLight> gPutOutParked;  // the old world's, while a save loads (ParkHandBudget)
 
 		// the light budget: a hand light the Hand lights for choice leaves out is put out after the game wrote it this frame.
 		// HIS ANSWER 2026-10-13: only WITHOUT Light Placer (the record route), as its hover text says - with Light Placer the
@@ -109,20 +120,19 @@ namespace Plugin
 			} else if (budget == 2) {
 				keep = actor->IsPlayerTeammate();
 			}
+			const auto       key = BudgetKey(actor->GetFormID(), a_caster->GetCastingSource());
 			const auto       turn = LightKit::Turn();  // before gBudgetLock (LightKit.h's order)
 			auto&            fade = light->GetLightRuntimeData().fade;
 			std::scoped_lock lock{ gBudgetLock };
 			if (!keep) {
 				if (fade > 0.0f) {
-					if (gPutOut.size() >= kMostPutOut) {
-						gPutOut.clear();
-					}
-					gPutOut[light] = fade;  // what the game or RecordFlicker wrote this frame
+					gPutOut[key] = { light, fade };  // what the game or RecordFlicker wrote this frame
 				}
 				fade = 0.0f;
-			} else if (const auto it = gPutOut.find(light); it != gPutOut.end()) {
-				if (fade == 0.0f) {
-					fade = it->second;  // nobody wrote it since we put it out
+			} else if (const auto it = gPutOut.find(key); it != gPutOut.end()) {
+				// nobody wrote it since we put it out, and the hand still wears that light
+				if (fade == 0.0f && it->second.light == light) {
+					fade = it->second.fade;
 				}
 				gPutOut.erase(it);
 			}
@@ -1064,8 +1074,8 @@ namespace Plugin
 		gPutOutParked.clear();
 	}
 
-	// keyed by a light's address only: while a save loads a new light can take an old one's address, so the list waits aside until
-	// the load is known - a failed one gets it back (a far caster's light comes back when he walks near), a good one drops it
+	// while a save loads the list waits aside until the load is known - a failed one gets it back (a far caster's light comes back
+	// when he walks near), a good one drops it (the new world's casters wear lights of their own)
 	void ParkHandBudget()
 	{
 		std::scoped_lock lock{ gBudgetLock };
