@@ -127,12 +127,17 @@ namespace Plugin
 		// with every Illuminated light off the copy wears the game's own look, and its made look again after
 		const RE::TESObjectLIGH* original{ nullptr };
 		RE::OBJ_LIGH             madeData{};
-		// the game's own record pass 0 writes the dynamic flag and the flicker onto (for Light Placer's rows, which name it), with
-		// what it had: put back while every Illuminated light is off, so "off" is the game's own
-		RE::TESObjectLIGH* edited{ nullptr };
-		bool               addedDynamic{ false };
-		float              ownFlickerIntensity{ 0.0f }, ownFlickerMovement{ 0.0f };
 	};
+
+	// what pass 0 gives a light copy made from one of the game's 20 magic lights (LightSettings.cpp): the dynamic flag and the
+	// flicker strength a Light Placer config cannot state, on our copy - the game's record itself is never written
+	struct PassZeroLook
+	{
+		bool  dynamic{ false };
+		float flickerIntensity{ 0.0f };
+		float flickerMovement{ 0.0f };
+	};
+	[[nodiscard]] const PassZeroLook* PassZeroLookOf(const RE::TESObjectLIGH* a_record);  // nullptr: not one of the 20
 
 	struct SprayMarker
 	{

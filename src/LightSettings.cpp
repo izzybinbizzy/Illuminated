@@ -13,10 +13,12 @@ namespace Plugin
 	// Every magic effect, projectile, explosion and hazard that uses one of the game's magic lights below
 	// is pointed at Illuminated's OWN copy of that light, made here, carrying the look its lights were
 	// made with - radius, color, flags (inverse square among them), falloff, size, near distance, flicker
-	// and fade. The game's light records keep their own color, size and fade: the Light Placer configs
-	// state those themselves. Two things a Light Placer config cannot state are set on the record Light
-	// Placer reads - the dynamic flag and the flicker strength. The table is read out of CS Light.esp and kept true by
-	// `lagen.py latables` (preflight; `--write` puts the rows back from the plugin).
+	// and fade. The game's own light records are never written: every other user of them (another mod's
+	// effect, a creature's spell, a placed light) keeps them as the game made them. The two things a Light
+	// Placer config cannot state - the dynamic flag and the flicker strength - go onto the light copies made
+	// from these records (LightCopies.cpp MakeLightCopies, PassZeroLookOf), which are the lights our rows name.
+	// The table is read out of CS Light.esp and kept true by `lagen.py latables` (preflight; `--write` puts the
+	// rows back from the plugin).
 	namespace
 	{
 		struct LightSetting
@@ -54,6 +56,15 @@ namespace Plugin
 		};
 
 		constexpr std::uint32_t kInverseSquare = LightKit::kRecordInverseSquare;
+
+		// each of the 20 records: what a light copy made from it takes on top (written at data load, read after it)
+		std::unordered_map<const RE::TESObjectLIGH*, PassZeroLook> gLooks;
+	}
+
+	const PassZeroLook* PassZeroLookOf(const RE::TESObjectLIGH* a_record)
+	{
+		const auto it = gLooks.find(a_record);
+		return it == gLooks.end() ? nullptr : &it->second;
 	}
 
 	void LightSettings()
@@ -63,10 +74,8 @@ namespace Plugin
 			return;
 		}
 		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> ours;
-		// each record as the game made it, copied before the flags and flicker below are written onto it (for Light Placer's rows,
-		// which name the record): a creature's spell keeps the game's own light, so it is pointed at this copy
-		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> asMade;
 		std::size_t                                                      made = 0, missing = 0, renamed = 0, failed = 0;
+		gLooks.clear();
 		for (const auto& s : kLightSettings) {
 			auto* light = dh->LookupForm<RE::TESObjectLIGH>(s.localID, s.file);
 			if (!light) {
@@ -120,19 +129,9 @@ namespace Plugin
 				SKSE::log::warn("[LIGHT-FAILED] {} | the copy's values did not take", Label(light));
 				continue;
 			}
-			// the record as the game made it, before what follows is written onto it
-			if (auto* kept = CopyLight(light)) {
-				asMade[light] = kept;
-			}
-			// what Light Placer reads off the record and a config cannot state
-			const auto  dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
-			const bool  addedDynamic = (s.flags & dynamic) && !(light->data.flags.underlying() & dynamic);
-			const float ownIntensity = light->data.flickerIntensityAmplitude, ownMovement = light->data.flickerMovementAmplitude;
-			if (addedDynamic) {
-				light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | dynamic);
-			}
-			light->data.flickerIntensityAmplitude = s.flickerIntensity;
-			light->data.flickerMovementAmplitude = s.flickerMovement;
+			// what Light Placer reads off a record and a config cannot state, for the copies our rows name (never the game's record)
+			const auto dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
+			gLooks[light] = { .dynamic = (s.flags & dynamic) != 0, .flickerIntensity = s.flickerIntensity, .flickerMovement = s.flickerMovement };
 			RememberEditorID(copy, (std::string(s.editorID) + " (Illuminated)").c_str());
 			ours[light] = copy;
 			// the Brightness and Reach sliders reach the game's own magic lights too (a casting art's hand light)
@@ -142,12 +141,8 @@ namespace Plugin
 				.startFade = fade,
 				.startRadius = radius,
 				.startCutoff = (flags & kInverseSquare) ? s.falloff : 0.0f,
-				.original = asMade.contains(light) ? asMade[light] : light,
-				.madeData = copy->data,
-				.edited = light,
-				.addedDynamic = addedDynamic,
-				.ownFlickerIntensity = ownIntensity,
-				.ownFlickerMovement = ownMovement });
+				.original = light,
+				.madeData = copy->data });
 			++made;
 			SKSE::log::info("[LIGHT-OURS] {} | radius {} | color {},{},{} | flags {:X} | size {} | fade {}", Label(light), radius,
 				s.r, s.g, s.b, flags, s.fov, fade);
@@ -161,19 +156,11 @@ namespace Plugin
 				}
 			}
 		};
-		// a slot still on one of those records takes its copy as the game made it; a slot another mod already pointed elsewhere
-		// (Illuminated - Creature Lighting NG's own lights, whichever loads first) is left as it is
-		const auto keep = [&](RE::TESObjectLIGH*& a_slot) {
-			if (const auto it = a_slot ? asMade.find(a_slot) : asMade.end(); it != asMade.end()) {
-				a_slot = it->second;
-			}
-		};
-		// a spell or projectile only creatures use keeps the game's own light: every creature light is Creatures'
+		// a spell or projectile only creatures use keeps the game's own light, untouched: every creature light is Creatures'
 		const auto& creatures = CreatureSpells::AtDataLoad();
 		for (auto* f : dh->GetFormArray<RE::EffectSetting>()) {
 			if (f && creatures.effects.contains(f)) {
 				++creature;
-				keep(f->data.light);
 			} else if (f) {
 				point(f->data.light);
 			}
@@ -181,8 +168,6 @@ namespace Plugin
 		for (auto* f : dh->GetFormArray<RE::BGSProjectile>()) {
 			if (f && (creatures.projectiles.contains(f) || std::ranges::find(kCreatureProjectiles, Lower(EditorID(f))) != kCreatureProjectiles.end())) {
 				++creature;
-				keep(f->data.light);
-				keep(f->data.muzzleFlashLight);
 			} else if (f) {
 				point(f->data.light);
 				point(f->data.muzzleFlashLight);
@@ -191,7 +176,6 @@ namespace Plugin
 		for (auto* f : dh->GetFormArray<RE::BGSExplosion>()) {
 			if (f && creatures.bursts.contains(f)) {
 				++creature;
-				keep(f->data.light);
 			} else if (f) {
 				point(f->data.light);
 			}
@@ -199,7 +183,6 @@ namespace Plugin
 		for (auto* f : dh->GetFormArray<RE::BGSHazard>()) {
 			if (f && creatures.bursts.contains(f)) {
 				++creature;
-				keep(f->data.light);
 			} else if (f) {
 				point(f->data.light);
 			}

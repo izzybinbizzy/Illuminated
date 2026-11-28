@@ -1100,6 +1100,14 @@ namespace Plugin
 				SKSE::log::warn("[LIGHTCOPY-FAILED] {} | could not make a findable copy of {}", c.id, c.base);
 				continue;
 			}
+			// a copy of one of the game's 20 magic lights takes pass 0's dynamic flag and flicker strength, which its rows cannot state
+			if (const auto* look = PassZeroLookOf(base)) {
+				if (look->dynamic) {
+					copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(copy->data.flags.underlying() | static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic));
+				}
+				copy->data.flickerIntensityAmplitude = look->flickerIntensity;
+				copy->data.flickerMovementAmplitude = look->flickerMovement;
+			}
 			c.form = copy;
 			c.startFade = c.fade > 0.0f ? c.fade : base->fade;
 			c.startRadius = c.radius > 0 ? static_cast<std::uint32_t>(c.radius) : base->data.radius;
@@ -1203,16 +1211,6 @@ namespace Plugin
 				// pass 0's copy of a game magic light: with every Illuminated light off it wears the game's own look
 				if (turned) {
 					c.form->data = off ? c.original->data : c.madeData;
-					// and the game's own record as it made it, or as pass 0 dressed it for Light Placer's rows
-					if (auto* rec = c.edited) {
-						rec->data.flickerIntensityAmplitude = off ? c.ownFlickerIntensity : c.madeData.flickerIntensityAmplitude;
-						rec->data.flickerMovementAmplitude = off ? c.ownFlickerMovement : c.madeData.flickerMovementAmplitude;
-						if (c.addedDynamic) {
-							const auto dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
-							const auto flags = rec->data.flags.underlying();
-							rec->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(off ? flags & ~dynamic : flags | dynamic);
-						}
-					}
 				}
 				if (off) {
 					c.form->fade = c.original->fade;
