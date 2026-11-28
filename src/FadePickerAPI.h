@@ -20,7 +20,7 @@ namespace FadePicker
 
 	struct API
 	{
-		// main thread, data load only; the text is copied
+		// any thread, any time (the list is swapped whole, never changed under the page); the text is copied
 		void (*addItems)(const Item* a_items, std::uint32_t a_count, const char* a_group);
 		// main thread: false for Auto. a_rgb is the picked color (0..1) when *a_colored
 		bool (*choiceFor)(const char* a_key, float* a_rgb, bool* a_off, bool* a_colored);

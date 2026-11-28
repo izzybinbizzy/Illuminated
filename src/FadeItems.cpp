@@ -50,6 +50,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -75,7 +78,7 @@ namespace Fade::Items
 			}
 		};
 
-		// one item in the menu's list (built once at data load, main thread; read-only after)
+		// one item in the menu's list
 		struct Item
 		{
 			RE::FormID  id{ 0 };
@@ -87,15 +90,24 @@ namespace Fade::Items
 			bool        external{ false };  // another DLL's (FadePickerAPI.h)
 		};
 
-		std::vector<Item>              gCatalog;
-		std::unordered_set<RE::FormID> gCatalogIds;  // the same items, to refuse a choice for anything else (read-only after load)
+		// the list the page shows, published whole and never changed after: a change (the data load's list, another mod's items at any
+		// time) makes a new one and swaps it in, so the page, a save and another mod's call each read one list that stays as it was for
+		// as long as they hold it (the audit's S26 / S6: the list was changed in place under the page)
+		struct Catalog
+		{
+			std::vector<Item>                           items;
+			std::unordered_set<RE::FormID>              ids;       // the same items, to refuse a choice for anything else
+			std::vector<Item>                           external;  // another DLL's items, in the order they came
+			std::unordered_map<std::string, RE::FormID> externalIds;  // by key
+			bool                                        built{ false };  // the data load's list is in
+		};
+		std::atomic<std::shared_ptr<const Catalog>> gCatalog{ std::make_shared<const Catalog>() };
+		std::mutex                                  gCatalogWrite;  // one change at a time; readers never wait on it
+		[[nodiscard]] std::shared_ptr<const Catalog> CatalogNow() { return gCatalog.load(std::memory_order_acquire); }
 		// a shield of light a spell wears (the Sunlight Targe): shield ARMO -> the spell of the same name, made with the catalog
 		std::unordered_map<RE::FormID, RE::FormID> gShieldSpell;
-		bool                                       gCatalogBuilt{ false };
 		// another DLL's items: ids of their own, far above any form the catalog holds, so a lookup needs no table
-		constexpr RE::FormID                        kExternalFirst = 0xFFFE0000;
-		std::vector<Item>                           gExternalItems;
-		std::unordered_map<std::string, RE::FormID> gExternalIds;  // by key
+		constexpr RE::FormID kExternalFirst = 0xFFFE0000;
 		void (*gExternalListener)(){ nullptr };
 
 		[[nodiscard]] constexpr bool           IsExternal(RE::FormID a_id) noexcept { return a_id >= kExternalFirst; }
@@ -111,7 +123,6 @@ namespace Fade::Items
 		std::vector<std::string> gKeptLines;
 		constexpr std::size_t    kMostKeptLines = 4096;
 		std::atomic<bool>        gItemsUnread{ false };  // the file is there and was not read whole: never written over this session
-		std::atomic<bool>        gPageDrawn{ false };    // the page drew once: the catalog no longer takes another mod's items
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
 		// Illuminated #6 / RELight #8: a color drag changes the choice every frame)
 		std::atomic<bool>         gDirty{ false };
@@ -170,7 +181,8 @@ namespace Fade::Items
 
 		[[nodiscard]] RE::FormID FormOfKey(std::string_view a_key)
 		{
-			if (const auto it = gExternalIds.find(std::string(a_key)); it != gExternalIds.end()) {
+			const auto catalog = CatalogNow();
+			if (const auto it = catalog->externalIds.find(std::string(a_key)); it != catalog->externalIds.end()) {
 				return it->second;
 			}
 			if (!FormShaped(a_key)) {
@@ -230,7 +242,7 @@ namespace Fade::Items
 				 << ";   Plugin.esp|0x00ABCD=off           its light is off\n"
 				 << ";   Plugin.esp|0x00ABCD=255,128,0     its light in this color\n"
 				 << ";   Plugin.esp|0x00ABCD=off,255,128,0 off, and in this color when it is switched on again\n[Items]\n";
-			for (const auto& item : gCatalog) {
+			for (const auto& item : CatalogNow()->items) {
 				const auto it = a_choices.find(item.id);
 				if (it == a_choices.end() || it->second.Auto()) {
 					continue;
@@ -494,13 +506,15 @@ namespace Fade::Items
 
 	namespace
 	{
-		void SortCatalog()
+		// a new list sorted, its ids made, and published (under gCatalogWrite)
+		void Publish(Catalog&& a_next)
 		{
-			std::ranges::sort(gCatalog, [](const Item& a, const Item& b) { return std::make_tuple(a.external, !a.spell, a.group, a.lower) < std::make_tuple(b.external, !b.spell, b.group, b.lower); });
-			gCatalogIds.clear();
-			for (const auto& item : gCatalog) {
-				gCatalogIds.insert(item.id);
+			std::ranges::sort(a_next.items, [](const Item& a, const Item& b) { return std::make_tuple(a.external, !a.spell, a.group, a.lower) < std::make_tuple(b.external, !b.spell, b.group, b.lower); });
+			a_next.ids.clear();
+			for (const auto& item : a_next.items) {
+				a_next.ids.insert(item.id);
 			}
+			gCatalog.store(std::make_shared<const Catalog>(std::move(a_next)), std::memory_order_release);
 		}
 	}
 
@@ -522,6 +536,7 @@ namespace Fade::Items
 		std::istringstream in(file.text);
 		std::string        line;
 		std::size_t        read = 0, missing = 0;
+		const auto         catalog = CatalogNow();
 		for (bool first = true; std::getline(in, line); first = false) {
 			if (first && line.starts_with("\xEF\xBB\xBF")) {
 				line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first item, then carry the mark into every save
@@ -535,7 +550,7 @@ namespace Fade::Items
 				continue;
 			}
 			const auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
-			if (!id || !gCatalogIds.contains(id)) {
+			if (!id || !catalog->ids.contains(id)) {
 				++missing;  // not in this load order, or not an item the list holds: kept for the next save, as written
 				if (gKeptLines.size() < kMostKeptLines) {
 					gKeptLines.emplace_back(t);
@@ -558,11 +573,11 @@ namespace Fade::Items
 	void BuildCatalog()
 	{
 		static constexpr const char* kSchools[]{ "Destruction", "Restoration", "Conjuration", "Alteration", "Illusion" };
-		gCatalog.clear();
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		if (!dh) {
 			return;
 		}
+		std::vector<Item> items;
 		for (auto* spell : dh->GetFormArray<RE::SpellItem>()) {
 			if (!spell || spell->GetSpellType() != RE::MagicSystem::SpellType::kSpell || spell->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect) {
 				continue;
@@ -576,12 +591,12 @@ namespace Fade::Items
 			if (key.empty()) {
 				continue;
 			}
-			gCatalog.push_back({ spell->GetFormID(), key, name, Lower(name), kind.school >= 0 ? kSchools[kind.school] : "Other spells", true, false });
+			items.push_back({ spell->GetFormID(), key, name, Lower(name), kind.school >= 0 ? kSchools[kind.school] : "Other spells", true, false });
 		}
 		gShieldSpell.clear();
 		// every spell of a name: two mods may each have one, and a shield belongs to its own mod's
 		std::unordered_map<std::string, std::vector<std::pair<RE::FormID, const RE::TESFile*>>> spellsByName;
-		for (const auto& item : gCatalog) {
+		for (const auto& item : items) {
 			if (item.spell) {
 				const auto* form = RE::TESForm::LookupByID(item.id);
 				spellsByName[item.lower].emplace_back(item.id, form ? form->GetFile(0) : nullptr);
@@ -618,14 +633,21 @@ namespace Fade::Items
 			if (key.empty()) {
 				continue;
 			}
-			gCatalog.push_back({ weapon->GetFormID(), key, name, Lower(name), staff ? "Staves" : bound ? "Bound weapons" :
+			items.push_back({ weapon->GetFormID(), key, name, Lower(name), staff ? "Staves" : bound ? "Bound weapons" :
 																										 "Enchanted weapons",
 				false, false });
 		}
-		gCatalog.insert(gCatalog.end(), gExternalItems.begin(), gExternalItems.end());
-		SortCatalog();
-		gCatalogBuilt = true;
-		SKSE::log::info("lights by item: {} spells and weapons in the list, {} added by another mod", gCatalog.size() - gExternalItems.size(), gExternalItems.size());
+		std::size_t external = 0;
+		{
+			std::lock_guard write(gCatalogWrite);
+			Catalog         next = *CatalogNow();  // another mod's items, added before or after this, are kept
+			external = next.external.size();
+			items.insert(items.end(), next.external.begin(), next.external.end());
+			next.items = std::move(items);
+			next.built = true;
+			Publish(std::move(next));
+		}
+		SKSE::log::info("lights by item: {} spells and weapons in the list, {} added by another mod", CatalogNow()->items.size() - external, external);
 	}
 
 	void Apply()
@@ -693,7 +715,7 @@ namespace Fade::Items
 	bool SetFromText(RE::FormID a_id, std::string_view a_choice)
 	{
 		const auto c = ParseChoice(a_choice);
-		if (!c || !gCatalogIds.contains(a_id)) {
+		if (!c || !CatalogNow()->ids.contains(a_id)) {
 			return false;  // not a choice, or an item the page could not show (the list is the catalog)
 		}
 		Set(a_id, *c);
@@ -778,7 +800,8 @@ namespace Fade::Items
 	// spells, staves and weapons on one page, Choose Your Own Color
 	void Render()
 	{
-		gPageDrawn.store(true, std::memory_order_release);  // from here on no other mod's item joins the catalog (AddExternalItems)
+		// one list for the whole frame: another mod's items added meanwhile come in the next frame, and nothing it holds moves under it
+		const auto catalog = CatalogNow();
 		using namespace ImGuiMCP;
 		const MenuStyle::Page page;
 		static char           search[64]{};
@@ -820,7 +843,7 @@ namespace Fade::Items
 		std::string           group;
 		std::size_t           shown = 0;
 		constexpr std::size_t kMaxShown = 240;  // a search narrows it; the whole load order is thousands
-		for (const auto& item : gCatalog) {
+		for (const auto& item : catalog->items) {
 			const bool inHands = item.id && (item.id == hands[0] || item.id == hands[1]);
 			const bool changed = choices.contains(item.id);
 			if (handsOnly ? !inHands : (needle.empty() ? !changed : item.lower.find(needle) == std::string::npos)) {
@@ -885,41 +908,45 @@ namespace Fade::Items
 
 		void AddExternalItems(const FadePicker::Item* a_items, std::uint32_t a_count, const char* a_group) noexcept
 		{
-			// the API's "data load only" is kept, not trusted: once the page has drawn, a new item would move the catalog under it
-			if (gPageDrawn.load(std::memory_order_acquire)) {
-				static std::atomic<bool> told{ false };
-				if (!told.exchange(true)) {
-					LightKit::Guarded("lights by item: late items", []() {
-						SKSE::log::warn("lights by item: another mod offered items after the page was first drawn - they are not added (data load only)");
-					});
-				}
-				return;
-			}
+			// at any time, from any thread: a new list with the items is made and swapped in (Publish), so the page drawing the old one
+			// is never moved under
 			LightKit::Guarded("lights by item: added items", [&]() {
 				const std::string group = a_group ? a_group : "";
-				const auto        before = gExternalItems.size();
-				for (std::uint32_t i = 0; a_items && i < a_count; ++i) {
-					const auto& item = a_items[i];
-					if (!item.key || !*item.key || !item.name || !*item.name || gExternalIds.contains(item.key)) {
-						continue;
+				bool              added = false, built = false;
+				{
+					std::lock_guard write(gCatalogWrite);
+					Catalog         next = *CatalogNow();
+					const auto      before = next.external.size();
+					for (std::uint32_t i = 0; a_items && i < a_count; ++i) {
+						const auto& item = a_items[i];
+						if (!item.key || !*item.key || !item.name || !*item.name || next.externalIds.contains(item.key)) {
+							continue;
+						}
+						if (!SavesAsIs(item.key)) {
+							SKSE::log::warn("Choose Your Own Color: an added item's key '{}' cannot be saved as it is - left out", item.key);
+							continue;
+						}
+						// the page's own items are saved under their form's key: an added item shaped like one would share its saved line
+						if (FormShaped(item.key)) {
+							SKSE::log::warn("Choose Your Own Color: an added item's key '{}' is shaped like a game form's - left out", item.key);
+							continue;
+						}
+						const auto id = kExternalFirst + static_cast<RE::FormID>(next.external.size());
+						Item       made{ id, item.key, item.name, Lower(item.name), group, false, true };
+						next.external.push_back(made);
+						next.externalIds.emplace(item.key, id);
+						if (next.built) {
+							next.items.push_back(std::move(made));  // the data load's list holds every item; before it, BuildCatalog takes them in
+						}
 					}
-					if (!SavesAsIs(item.key)) {
-						SKSE::log::warn("Choose Your Own Color: an added item's key '{}' cannot be saved as it is - left out", item.key);
-						continue;
+					added = next.external.size() != before;
+					built = next.built;
+					if (added) {
+						Publish(std::move(next));
 					}
-					// the page's own items are saved under their form's key: an added item shaped like one would share its saved line
-					if (FormShaped(item.key)) {
-						SKSE::log::warn("Choose Your Own Color: an added item's key '{}' is shaped like a game form's - left out", item.key);
-						continue;
-					}
-					const auto id = kExternalFirst + static_cast<RE::FormID>(gExternalItems.size());
-					gExternalItems.push_back({ id, item.key, item.name, Lower(item.name), group, false, true });
-					gExternalIds.emplace(item.key, id);
 				}
-				// the file's lines for these were dropped as unknown if it has been read already
-				if (gCatalogBuilt && gExternalItems.size() != before) {
-					gCatalog.insert(gCatalog.end(), gExternalItems.begin() + static_cast<std::ptrdiff_t>(before), gExternalItems.end());
-					SortCatalog();
+				// the file's lines for these were kept as unknown if it has been read already: read again, they find their items
+				if (added && built) {
 					Load();
 				}
 			});
@@ -929,8 +956,9 @@ namespace Fade::Items
 		{
 			bool found = false;
 			LightKit::Guarded("lights by item: a choice read", [&]() {
-				const auto id = a_key ? gExternalIds.find(a_key) : gExternalIds.end();
-				if (id == gExternalIds.end()) {
+				const auto catalog = CatalogNow();
+				const auto id = a_key ? catalog->externalIds.find(a_key) : catalog->externalIds.end();
+				if (id == catalog->externalIds.end()) {
 					return;
 				}
 				std::lock_guard lock(gLock);
