@@ -51,6 +51,7 @@
 //                      shared word for word with our other plugins
 
 #include "BeamRow.h"
+#include "EffectElements.h"
 #include "Fade.h"
 #include "FloorLightFix.h"
 #include "GroundElement.h"
@@ -118,6 +119,8 @@ namespace
 			"How far every other spell left on the ground reaches, on top of GroundReach.", GroundElement::gTune.elementReach[0]);
 		LoadSettings();  // first: Light Placer reads the settings' globals in its conditions
 		ReadLighting();  // before pass 0: on ENB and Vanilla its lights are made plain
+		// the element each model's own magic effects give it (their keywords, else their resist values): the nature switches ask it first
+		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		RegisterMenu();
 		Fade::OnDataLoaded();  // the fading module: lights follow charge and magicka (its own settings, rules, hooks, menu pages)
 		RegisterMenuTail();    // Lights by Item / Spell, then Performance last, below the fading pages (his order 2026-10-20)

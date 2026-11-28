@@ -88,6 +88,45 @@ namespace NatureKind
 		return Kind::kNone;
 	}
 
+	// THE GAME'S OWN WORD FIRST (the audit's S17, his rule 1b): when the records say a model's element (GroundElement::OfRecorded's
+	// a_recorded), the frost question is theirs - frost is frost whatever the name, and fire or shock is never frost (a "novice" or
+	// "justice" in a name no longer decides it). Earth, water, wind and plant have no keyword of the game's: they stay the name's
+	[[nodiscard]] inline Kind KindFor(std::string_view a_path, GroundElement::Element a_recorded)
+	{
+		using GroundElement::Element;
+		if (a_recorded == Element::kFrost) {
+			return Kind::kFrost;
+		}
+		const auto byName = KindOf(a_path);
+		if (a_recorded == Element::kOther) {
+			return byName;
+		}
+		// fire or shock by the records: not frost, and a fire spell is no nature kind at all (as a fire word in its name)
+		if (a_recorded == Element::kFire || byName != Kind::kFrost) {
+			return a_recorded == Element::kFire ? Kind::kNone : byName;
+		}
+		// a shock spell whose name only guessed frost: the other kinds by name, frost left out
+		std::array<char, 260> buffer{};
+		const auto            keep = (std::min)(a_path.size(), buffer.size());
+		const auto            tail = a_path.substr(a_path.size() - keep);
+		for (std::size_t i = 0; i < keep; ++i) {
+			const char c = tail[i];
+			buffer[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+		}
+		const std::string_view low(buffer.data(), keep);
+		using GroundElement::HoldsOutside;
+		if (HoldsOutside(low, kEarthWords, kEarthNot)) {
+			return Kind::kEarth;
+		}
+		if (HoldsAny(low, kWaterWords)) {
+			return Kind::kWater;
+		}
+		if (HoldsOutside(low, kWindWords, kWindNot)) {
+			return Kind::kWind;
+		}
+		return HoldsOutside(low, kPlantWords, kPlantNot) ? Kind::kPlants : Kind::kNone;
+	}
+
 	// the index into kSettingKeys of a kind, or -1 for none
 	[[nodiscard]] inline int IndexOf(Kind a_kind) noexcept { return a_kind == Kind::kNone ? -1 : static_cast<int>(a_kind) - 1; }
 }

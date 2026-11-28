@@ -74,6 +74,43 @@ namespace GroundElement
 		return HoldsOutside(low, kShockWords, {}) ? Element::kShock : Element::kOther;
 	}
 
+	// THE GAME'S OWN WORD FIRST (the audit's S17, his rule 1b): a model's element as the game's records give it - each magic effect's
+	// MagicDamageFire / Frost / Shock keyword, else its resist value, carried to every model it shows (EffectElements.h, at data load;
+	// lagen reads the same off typescan's [MGEF-ELEMENT] rows). The name is only a guess for a model no record names.
+	// a_recorded: what the records say, kOther when none does or two say different ones
+
+	// two records' word on one model: the same element, or kOther when they differ (a guess then falls to the name)
+	[[nodiscard]] constexpr Element Merge(Element a_have, Element a_more, bool a_first) noexcept
+	{
+		return a_first ? a_more : (a_have == a_more ? a_have : Element::kOther);
+	}
+
+	// a model's element: the records' when they name one, else its name's
+	[[nodiscard]] inline Element OfRecorded(std::string_view a_name, Element a_recorded)
+	{
+		return a_recorded != Element::kOther ? a_recorded : Of(a_name);
+	}
+
+	// a model path as the records and the configs both key it: lower case, backslashes, no leading backslash, "data\" or "meshes\"
+	[[nodiscard]] inline std::string ModelKey(std::string_view a_path)
+	{
+		std::string key(a_path);
+		for (auto& c : key) {
+			c = c == '/' ? '\\' : (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+		}
+		const auto cut = [&key](std::string_view a_prefix) {
+			if (std::string_view(key).starts_with(a_prefix)) {
+				key.erase(0, a_prefix.size());
+			}
+		};
+		while (std::string_view(key).starts_with("\\")) {
+			key.erase(0, 1);
+		}
+		cut("data\\");
+		cut("meshes\\");
+		return key;
+	}
+
 	// a light copy's kind= text (lagen.row_kind): "ground-fire", "ground-frost", "ground-shock"; anything else is other
 	[[nodiscard]] inline Element OfKind(std::string_view a_kind)
 	{

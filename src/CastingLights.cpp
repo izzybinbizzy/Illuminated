@@ -14,6 +14,7 @@
 // A spell with none of them keeps what it has: no color is guessed.
 
 #include "CreatureSpells.h"
+#include "EffectElements.h"
 #include "NatureKind.h"
 #include "Plugin.h"
 
@@ -88,7 +89,7 @@ namespace Plugin
 	// a model of a nature kind whose switch is off (NatureKind.h, the same five as the rows' and RELight's): its spell stays unlit
 	bool NatureOff(std::string_view a_model)
 	{
-		const int i = NatureKind::IndexOf(NatureKind::KindOf(a_model));
+		const int i = NatureKind::IndexOf(NatureKind::KindFor(a_model, EffectElements::Of(a_model)));
 		return i >= 0 && SettingValue(std::string("Illuminated") + std::string(NatureKind::kSettingKeys[static_cast<std::size_t>(i)]), 1) == 0;
 	}
 
