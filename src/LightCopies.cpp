@@ -51,6 +51,10 @@
 #include "Plugin.h"
 #include "Fade.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 namespace Plugin
 {
 	namespace
@@ -77,10 +81,22 @@ namespace Plugin
 		std::atomic<int> gHandBudget{ 0 };  // the Hand lights for choice, read by every caster's update
 
 		// the casting lights the budget put out, by the fade they had: the game sets a steady one's fade once, when the spell
-		// is readied, so one left out keeps 0 until its caster is kept again (walks near) and it is given back
-		std::mutex                                    gBudgetLock;
-		std::unordered_map<const RE::NiLight*, float> gPutOut;
-		constexpr std::size_t                         kMostPutOut = 512;  // casters gone with their light out: dropped at this many
+		// is readied, so one left out keeps 0 until its caster is kept again (walks near) and it is given back. Keyed by its caster
+		// (the actor's form id and the hand), never by the light's address alone: a light freed with its caster left an entry a new
+		// light at the same address took for its own (the audit's I4). The light's address rides along only to tell whether the hand
+		// still wears that light; one the game made anew has its own fade and the entry goes. One entry per caster and hand at most
+		struct PutOutLight
+		{
+			const RE::NiLight* light{ nullptr };
+			float              fade{ 0.0f };
+		};
+		[[nodiscard]] std::uint64_t BudgetKey(RE::FormID a_actor, RE::MagicSystem::CastingSource a_source) noexcept
+		{
+			return (static_cast<std::uint64_t>(a_actor) << 8) | static_cast<std::uint8_t>(a_source);
+		}
+		std::mutex                                     gBudgetLock;
+		std::unordered_map<std::uint64_t, PutOutLight> gPutOut;
+		std::unordered_map<std::uint64_t, PutOutLight> gPutOutParked;  // the old world's, while a save loads (ParkHandBudget)
 
 		// the light budget: a hand light the Hand lights for choice leaves out is put out after the game wrote it this frame.
 		// HIS ANSWER 2026-10-13: only WITHOUT Light Placer (the record route), as its hover text says - with Light Placer the
@@ -104,20 +120,19 @@ namespace Plugin
 			} else if (budget == 2) {
 				keep = actor->IsPlayerTeammate();
 			}
+			const auto       key = BudgetKey(actor->GetFormID(), a_caster->GetCastingSource());
 			const auto       turn = LightKit::Turn();  // before gBudgetLock (LightKit.h's order)
 			auto&            fade = light->GetLightRuntimeData().fade;
 			std::scoped_lock lock{ gBudgetLock };
 			if (!keep) {
 				if (fade > 0.0f) {
-					if (gPutOut.size() >= kMostPutOut) {
-						gPutOut.clear();
-					}
-					gPutOut[light] = fade;  // what the game or RecordFlicker wrote this frame
+					gPutOut[key] = { light, fade };  // what the game or RecordFlicker wrote this frame
 				}
 				fade = 0.0f;
-			} else if (const auto it = gPutOut.find(light); it != gPutOut.end()) {
-				if (fade == 0.0f) {
-					fade = it->second;  // nobody wrote it since we put it out
+			} else if (const auto it = gPutOut.find(key); it != gPutOut.end()) {
+				// nobody wrote it since we put it out, and the hand still wears that light
+				if (fade == 0.0f && it->second.light == light) {
+					fade = it->second.fade;
 				}
 				gPutOut.erase(it);
 			}
@@ -534,7 +549,6 @@ namespace Plugin
 			{
 				const bool started = func(a_this);
 				NoteArtLook();
-				NoteStrayLook(StrayWhy::kArtStart);
 				if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
 					NoteFleshStarted(a_this);
 				}
@@ -566,18 +580,25 @@ namespace Plugin
 			}
 		};
 
+		// an effect leaving the game's list (the exe's 41463 detaches a finished one the same frame): the art lights walk again, so the
+		// lit list between walks only ever names effects still in the game's list (ArtLights.cpp TickArtLights)
+		template <class T>
 		struct ArtDetach
 		{
-			static void thunk(RE::ShaderReferenceEffect* a_this)
+			static void thunk(T* a_this)
 			{
-				NoteFleshStarted(a_this);
+				if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
+					NoteFleshStarted(a_this);
+					// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
+					LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
+				}
 				NoteArtLook();  // a shader taken off the game's list by this call is never marked finished: its body light goes at the walk
 				func(a_this);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 			static void                                    Install()
 			{
-				func = REL::Relocation<std::uintptr_t>(RE::ShaderReferenceEffect::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
+				func = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
 			}
 		};
 
@@ -590,11 +611,11 @@ namespace Plugin
 					// each pass times itself after its own early return (LightKit::Cost::Pass)
 					Frame();
 					TickSwapped(a_delta);  // the Dynamic Lighting swap's lights back to Light Placer's own verdict
+					TakeBodyNotes();       // the bodies that came or went on the game's loader threads (Events.cpp)
 					if (RecordRoute()) {
 						RefreshDrawn();
 					}
-					TickArtLights();    // before the fading module, which finds and fades them on the weapons (ArtLights.cpp)
-					StrayLightLooks();  // a light of ours left in the scene with no node (LightPlacerQueue.cpp)
+					TickArtLights();  // before the fading module, which finds and fades them on the weapons (ArtLights.cpp)
 					if (!RecordRoute()) {
 						NoteFleshRoots();  // for the flesh spells' Light Placer lights, recolored on the worker threads (FleshLights.cpp)
 					}
@@ -745,6 +766,12 @@ namespace Plugin
 			return SpellExplosion(a_expl) ? ArtFamily(a_expl, a_expl->GetModel()) : Family::kNone;
 		}
 
+		[[nodiscard]] RE::Color ByteColor(const RE::NiColor& a_c)
+		{
+			const auto byte = [](float a_v) { return static_cast<std::uint8_t>(std::lround(std::clamp(a_v, 0.0f, 1.0f) * 255.0f)); };
+			return RE::Color(byte(a_c.red), byte(a_c.green), byte(a_c.blue), 255);
+		}
+
 		// every light under a_root in a_color; how many
 		std::size_t PaintLightsUnder(RE::NiAVObject* a_root, const RE::Color& a_color)
 		{
@@ -782,6 +809,11 @@ namespace Plugin
 					it->second = ExplosionFamily(expl);
 				}
 				family = it->second;
+			}
+			// Radiant Bow's Hallowed Bolt burst wears its Sky impact pick (RadiantBowColors.cpp)
+			if (const auto pick = RadiantBowSkyColor(expl->GetModel() ? expl->GetModel() : "", false)) {
+				PaintLightsUnder(root, ByteColor(*pick));
+				return;
 			}
 			const auto                  color = family == Family::kNone ? std::nullopt : ArtHandLook(family);
 			[[maybe_unused]] const auto tinted = color ? PaintLightsUnder(root, *color) : 0;
@@ -836,7 +868,23 @@ namespace Plugin
 		{
 			const auto* base = a_hazard->GetBaseObject();
 			const auto* form = base ? base->As<RE::BGSHazard>() : nullptr;
-			const auto  family = form ? HazardFamily(form) : Family::kNone;
+			// Radiant Bow's Sky Rune flames wear its Sky impact pick (RadiantBowColors.cpp); with no pick, or all lights off, its own light
+			// back in its record's color, so a pick taken back while it burns leaves no stale tint
+			if (const char* model = form && form->GetModel() ? form->GetModel() : ""; form && RadiantBowSkyModel(model, true)) {
+				auto*      own = netimmerse_cast<RE::NiPointLight*>(a_hazard->GetHazardRuntimeData().light.get());
+				const auto pick = LightsOff() ? std::nullopt : RadiantBowSkyColor(model, true);
+				if (!pick && !form->data.light) {
+					return;
+				}
+				const RE::NiColor color = pick ? *pick : RE::NiColor{ form->data.light->data.color.red / 255.0f, form->data.light->data.color.green / 255.0f, form->data.light->data.color.blue / 255.0f };
+				if (own) {
+					const auto turn = LightKit::Turn();
+					own->GetLightRuntimeData().diffuse = color;
+				}
+				PaintLightsUnder(a_hazard->Get3D(), ByteColor(color));
+				return;
+			}
+			const auto family = form ? HazardFamily(form) : Family::kNone;
 			if (family == Family::kNone) {
 				return;
 			}
@@ -898,11 +946,12 @@ namespace Plugin
 			light->world = light->parent->world * light->local;
 		}
 
+		// the update call hands on the time step in XMM1 (the plugin framework, section 7): a wrap takes it and passes it on
 		struct ExplosionUpdate
 		{
-			static bool thunk(RE::Explosion* a_this)
+			static bool thunk(RE::Explosion* a_this, float a_delta)
 			{
-				const bool result = func(a_this);
+				const bool result = func(a_this, a_delta);
 				LightKit::Guarded("explosion update", [a_this]() {
 					LiftExplosionLight(a_this);
 					ScaleUnder(a_this);
@@ -931,11 +980,12 @@ namespace Plugin
 			}
 		}
 
+		// the time step rides in XMM1 here too, as in the explosion's update
 		struct HazardUpdate
 		{
-			static bool thunk(RE::Hazard* a_this)
+			static bool thunk(RE::Hazard* a_this, float a_delta)
 			{
-				const bool result = func(a_this);
+				const bool result = func(a_this, a_delta);
 				LightKit::Guarded("hazard update", [a_this]() {
 					PlaceHazardLight(a_this);
 					ScaleUnder(a_this);
@@ -976,11 +1026,13 @@ namespace Plugin
 			ArtInit<RE::ModelReferenceEffect>::Install();
 			ArtResume<RE::ShaderReferenceEffect>::Install();
 			ArtResume<RE::ModelReferenceEffect>::Install();
-			ArtDetach::Install();
+			ArtDetach<RE::ShaderReferenceEffect>::Install();
+			ArtDetach<RE::ModelReferenceEffect>::Install();
+			Fade::ShaderDetachHooked();  // the fading module keeps a glow by address only once every shader effect's end passes our hook
 			if (REL::Module::IsVR()) {
 				return;
 			}
-			// the trampoline is made once, in main.cpp's SKSE::Init (room for these three and the fading module's two)
+			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three and the Floor Light Fix's two (trampoline check.py)
 			constexpr std::string_view kFlickerLost = "its flickering lights keep their made-with strength";
 			WrapCall<ExplosionUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42664, 43836), 0x11 }, "explosion update", kFlickerLost);
 			WrapCall<HazardUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42791, 43959), REL::VariantOffset(0x11, 0x1F, 0x11) }, "hazard update",
@@ -1019,6 +1071,23 @@ namespace Plugin
 	{
 		std::scoped_lock lock{ gBudgetLock };
 		gPutOut.clear();
+		gPutOutParked.clear();
+	}
+
+	// while a save loads the list waits aside until the load is known - a failed one gets it back (a far caster's light comes back
+	// when he walks near), a good one drops it (the new world's casters wear lights of their own)
+	void ParkHandBudget()
+	{
+		std::scoped_lock lock{ gBudgetLock };
+		gPutOutParked = std::move(gPutOut);
+		gPutOut.clear();
+	}
+
+	void UnparkHandBudget()
+	{
+		std::scoped_lock lock{ gBudgetLock };
+		gPutOut = std::move(gPutOutParked);
+		gPutOutParked.clear();
 	}
 
 	// the configs name their base lights by editor ID, found in the game's own table: powerofthree's Tweaks (required) fills it
@@ -1040,6 +1109,14 @@ namespace Plugin
 				++failed;
 				SKSE::log::warn("[LIGHTCOPY-FAILED] {} | could not make a findable copy of {}", c.id, c.base);
 				continue;
+			}
+			// a copy of one of the game's 20 magic lights takes pass 0's dynamic flag and flicker strength, which its rows cannot state
+			if (const auto* look = PassZeroLookOf(base)) {
+				const auto dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
+				const auto flags = copy->data.flags.underlying();
+				copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(look->dynamic ? flags | dynamic : flags & ~dynamic);
+				copy->data.flickerIntensityAmplitude = look->flickerIntensity;
+				copy->data.flickerMovementAmplitude = look->flickerMovement;
 			}
 			c.form = copy;
 			c.startFade = c.fade > 0.0f ? c.fade : base->fade;

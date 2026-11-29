@@ -21,8 +21,10 @@
 // non-shadow light needs, and handing the light to the shadow scene node. The scene is only ever touched on the main thread
 // (3D built or released on a loader thread is queued for the next frame - StreamLightsFrame).
 
+#include "CreatureSpells.h"
 #include "Fade.h"
 #include "Plugin.h"
+#include "StrangeRunes.h"
 #include "StreamRows.h"
 
 // 🔁 HIS ANSWER 2026-10-20 (checklist 140): one light stretched along the beam - and "if you plain out cannot make part 1 of
@@ -35,6 +37,21 @@
 
 namespace Plugin
 {
+	// a projectile of a switched-off nature kind wears a dark copy of its own light, made once (main thread): a form field the game
+	// reads is never nulled. None to copy (a bolt with no light of its own) stays none, as the record has it
+	RE::TESObjectLIGH* DarkLightOf(RE::TESObjectLIGH* a_light)
+	{
+		static std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> dark;
+		if (!a_light) {
+			return nullptr;
+		}
+		auto [it, fresh] = dark.try_emplace(a_light, nullptr);
+		if (fresh) {
+			it->second = StrangeRunes::DarkCopy(a_light);
+		}
+		return it->second;
+	}
+
 	namespace
 	{
 		constexpr std::string_view kStreamSetting = "IlluminatedStreamLights";
@@ -56,10 +73,6 @@ namespace Plugin
 		constexpr float       kOwnShortestReach = 133.0f;
 		constexpr float       kOwnLowestCutoff = 0.01f;
 		constexpr std::size_t kMaxLivePerBase = 4;
-		// the creature bolts, cones and breaths Creatures 1.1 lights, by EditorID (lower case)
-		constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
-			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
-			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 
 		// a ward dome's light: one, where the dome sits, under its own setting
 		struct Recipe
@@ -224,10 +237,12 @@ namespace Plugin
 		// and it is the base that has to be capped
 		std::unordered_map<RE::FormID, std::size_t> gLiveCount;
 		std::mutex                                  gLiveLock;
-		// what a loader thread built or released, waiting for the main thread (under gLiveLock), held by refcount
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> gToHang;
-		std::vector<RE::NiPointer<RE::NiAVObject>>    gToDrop;
-		std::uint32_t                                 gSweepClock = 0;  // frames since the last sweep (main thread)
+		// what a loader thread built or released, waiting for the main thread (under gLiveLock). A load by the projectile's form id only:
+		// no note of ours keeps a projectile alive, and one released (or of a world a save load replaced) is looked up as nothing. A
+		// release by its root's address: gLive holds that root until the drop, so the address is the same 3D's when its turn comes
+		std::vector<RE::FormID>            gToHang;
+		std::vector<const RE::NiAVObject*> gToDrop;
+		std::uint32_t                      gSweepClock = 0;  // frames since the last sweep (main thread)
 
 		// every ward belongs to Dynamic Wards: when that mod is here, this pass does not light a ward
 		bool WardLightsOn()
@@ -426,12 +441,15 @@ namespace Plugin
 			if (OnMainThread()) {
 				Forget(root, LightKit::Scene());
 			} else {
-				gToDrop.emplace_back(root);
+				gToDrop.push_back(root);
 			}
 		}
 
 		// the per-frame pass runs from a projectile's 3D loading or going until nothing of it is left to move or let go
 		std::atomic<bool> gStreamsAwake{ true };
+		// from a save's pre-load to its post-load: a ward loaded on the main thread is noted by its id like a loader thread's and lit after
+		// the load, when the world it belongs to is the live one
+		std::atomic<bool> gSaveLoading{ false };
 
 		// ------------------------------------------------------------------ the two hooks
 		// Load3D builds a reference's 3D (vtable slot 0x6A); Release3DRelatedData takes it apart (0x6B)
@@ -442,11 +460,12 @@ namespace Plugin
 			{
 				auto* object = original(a_this, a_backgroundLoading);
 				LightKit::Guarded("ward light (3D load)", [&]() {
-					if (OnMainThread()) {
+					if (OnMainThread() && !gSaveLoading.load(std::memory_order_relaxed)) {
 						HangLights(a_this, object);
-					} else if (object) {
+					} else if (object && a_this) {
+						const auto      id = a_this->GetFormID();  // a plain read: nothing of the game is made or held on this thread
 						std::lock_guard l{ gLiveLock };
-						gToHang.emplace_back(a_this);  // held by its refcount, no handle made on this thread
+						gToHang.push_back(id);
 					}
 				});
 				gStreamsAwake.store(true, std::memory_order_relaxed);  // after the work: the pass goes to sleep only under gLiveLock
@@ -524,6 +543,8 @@ namespace Plugin
 		gOwnTint.clear();
 		const auto  sc = ReadSprayChoice();
 		std::size_t cones = 0, beams = 0, flames = 0, kept = 0, skipped = 0, creatures = 0;
+		// every projectile only creatures' spells fire (the Spriggan Matron's swarm sprays), read off the records like the hand light
+		const auto& creatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
 		for (auto* proj : LightKit::FormsOf<RE::BGSProjectile>()) {
 			if (!proj) {
 				continue;
@@ -545,7 +566,9 @@ namespace Plugin
 			}
 			// every creature light is Illuminated - Creature Lighting NG's: these creature projectiles' raised light and row are
 			// Creatures'; the player spells on the same models stay here
-			if (std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end()) {
+			if (std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end() || creatureProjectiles.contains(proj)) {
+				// which test caught it: the derived set is to cover the old list before the list goes
+				SKSE::log::info("[STREAM-CREATURE] {} | {}", id, creatureProjectiles.contains(proj) ? "creature spells only" : "the named list only");
 				++creatures;
 				continue;
 			}
@@ -667,16 +690,19 @@ namespace Plugin
 		ApplySprayColors();  // pass 4's sprays put back on their own light from the start - their rows light the length
 	}
 
+	void StreamsSaveLoading(bool a_loading) noexcept
+	{
+		gSaveLoading.store(a_loading, std::memory_order_relaxed);
+		StreamRows::SaveLoading(a_loading);
+	}
+
 	// once a frame, on the main thread - what the loader threads left to do
 	void DropStreamLights()
 	{
 		StreamRows::DropAll();
-		auto* scene = LightKit::Scene();
-		// every projectile this drops is let go after the lock: declared before it, so it goes last (L12)
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> letGo;
-		std::lock_guard                               l{ gLiveLock };
+		auto*           scene = LightKit::Scene();
+		std::lock_guard l{ gLiveLock };
 		ForgetIf(scene, [](const Live&) { return true; });
-		letGo.insert(letGo.end(), std::make_move_iterator(gToHang.begin()), std::make_move_iterator(gToHang.end()));
 		gToHang.clear();
 		gToDrop.clear();
 	}
@@ -692,7 +718,7 @@ namespace Plugin
 		if (!gStreamsAwake.load(std::memory_order_relaxed)) {
 			return;
 		}
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> hang;
+		std::vector<RE::FormID> hang;
 		{
 			std::lock_guard l{ gLiveLock };
 			// about every five seconds, the lights whose 3D is gone are let go even when no cap was reached
@@ -707,14 +733,16 @@ namespace Plugin
 				return;
 			}
 			auto* scene = LightKit::Scene();
-			for (const auto& root : gToDrop) {
-				Forget(root.get(), scene);
+			for (const auto* root : gToDrop) {
+				Forget(root, scene);
 			}
 			gToDrop.clear();
 			hang.swap(gToHang);
 		}
-		for (const auto& ref : hang) {
-			// a 3D released before this frame is gone (or another one now): lit only when the 3D it holds now is in the world
+		for (const auto id : hang) {
+			// looked up now: a projectile released since its note, or of a world a save load replaced, is no reference or another one; a
+			// live one is lit only when the 3D it holds now is in the world (HangLights asks its record)
+			const RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(id));
 			if (auto* root = ref ? ref->Get3D() : nullptr; root && root->parent) {
 				HangLights(ref.get(), root);
 			}
@@ -799,7 +827,7 @@ namespace Plugin
 				wanted = BorrowedLight(formID);
 			}
 			if (natureOff) {
-				wanted = nullptr;  // unlit, as the switch says
+				wanted = DarkLightOf(own);  // unlit, as the switch says
 			}
 			if (proj->data.light != wanted) {
 				proj->data.light = wanted;

@@ -10,6 +10,10 @@
 #include "FadeFormText.h"
 #include "Plugin.h"
 
+#include <exception>
+#include <new>
+#include <stdexcept>
+
 namespace Plugin
 {
 	namespace
@@ -34,8 +38,11 @@ namespace Plugin
 			if (spec.kind != FormText::Spec::Kind::kPluginAndID) {
 				return std::nullopt;
 			}
-			auto*      dh = RE::TESDataHandler::GetSingleton();
-			const auto id = dh ? dh->LookupFormID(spec.id, spec.plugin) : 0;
+			auto*       dh = RE::TESDataHandler::GetSingleton();
+			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
+			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
+			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
+			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, file->IsLight()), spec.plugin) : 0;
 			return id ? std::optional<RE::FormID>(id) : std::nullopt;
 		}
 
@@ -121,12 +128,25 @@ namespace Plugin
 				SKSE::log::warn("[CONFIG-UNREADABLE] {} | could not be opened; its lights are not counted", Fade::PathText(a_file.filename()));
 				return;
 			}
-			// the whole file in one read into one buffer
+			// the whole file in one read into one buffer, at any size, as Light Placer reads it; a file whose memory cannot be had or whose
+			// read stops part way is named with that reason and passed over, and the next file is read
 			const auto  size = static_cast<std::size_t>((std::max)(std::streamoff{ 0 }, static_cast<std::streamoff>(in.tellg())));
-			std::string text(size, '\0');
+			std::string text;
+			try {
+				text.resize(size);
+			} catch (const std::bad_alloc&) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | not enough memory to read its {} bytes; its lights are not counted", Fade::PathText(a_file.filename()), size);
+				return;
+			} catch (const std::length_error&) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | not enough memory to read its {} bytes; its lights are not counted", Fade::PathText(a_file.filename()), size);
+				return;
+			}
 			in.seekg(0);
 			in.read(text.data(), static_cast<std::streamsize>(size));
-			text.resize(static_cast<std::size_t>((std::max)(std::streamsize{ 0 }, in.gcount())));
+			if (in.gcount() != static_cast<std::streamsize>(size)) {
+				SKSE::log::warn("[CONFIG-UNREADABLE] {} | its read stopped part way; its lights are not counted", Fade::PathText(a_file.filename()));
+				return;
+			}
 			if (text.starts_with("\xEF\xBB\xBF")) {
 				text.erase(0, 3);  // a byte order mark
 			}
@@ -146,8 +166,13 @@ namespace Plugin
 			if (!a_stream) {
 				++a_cov.files;
 			}
+			std::size_t notEntries = 0;
 			for (const auto& entry : root.items) {
 				if (entry.kind != Json::Kind::kObject) {
+					// Light Placer skips such an item too: named once per file, so a typo in a hand-made config is found
+					if (notEntries++ == 0) {
+						SKSE::log::info("[CONFIG-ENTRY-SKIPPED] {} | an item that is not an entry (an object) is passed over", Fade::PathText(a_file.filename()));
+					}
 					continue;
 				}
 				// each light of the entry: the settings it waits on (and, for the game's own light records, the light itself)
@@ -309,7 +334,9 @@ namespace Plugin
 		const auto root = fs::current_path() / "Data" / "LightPlacer";
 		// the error code form throughout: a folder that cannot be stepped into (locked, broken under MO2's virtual
 		// files) ends the walk instead of throwing out of the game's message handler
-		const auto readFolder = [](const fs::path& a_dir, std::string_view a_name, const auto& a_read) {
+		// a_lightPlacer: a folder Light Placer reads too, so a file is taken exactly as it takes one (its Manager.cpp: an exact ".json");
+		// our own Streams folder, which Light Placer never reads, takes any case
+		const auto readFolder = [](const fs::path& a_dir, std::string_view a_name, bool a_lightPlacer, const auto& a_read) {
 			std::error_code ec;
 			if (!fs::is_directory(a_dir, ec)) {
 				return;
@@ -317,8 +344,15 @@ namespace Plugin
 			for (auto it = fs::recursive_directory_iterator(a_dir, fs::directory_options::skip_permission_denied, ec);
 				!ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
 				std::error_code one;  // one unreadable entry is skipped, the walk goes on
-				if (it->is_regular_file(one) && Lower(Fade::PathText(it->path().extension())) == ".json") {
-					a_read(it->path());
+				const auto      ext = it->path().extension();
+				if (it->is_regular_file(one) && (a_lightPlacer ? ext == ".json" : Lower(Fade::PathText(ext)) == ".json")) {
+					// each file on its own: one whose reading fails part way (its memory included) is named, and the next is read
+					try {
+						a_read(it->path());
+					} catch (const std::exception& e) {
+						SKSE::log::warn("[CONFIG-UNREADABLE] {} | its reading stopped part way ({}); what was read before that stays counted",
+							Fade::PathText(it->path().filename()), e.what());
+					}
 				}
 			}
 			if (ec) {
@@ -326,14 +360,14 @@ namespace Plugin
 			}
 		};
 		for (const auto folder : { kOurFolder, kCSFolder }) {
-			readFolder(LightPlacerDir(folder), folder, [&](const fs::path& a_file) {
+			readFolder(LightPlacerDir(folder), folder, true, [&](const fs::path& a_file) {
 				ReadConfig(a_file, gCoverage, false, folder == kOurFolder ? ConfigText::ConfigName(a_file, root) : std::string{});
 			});
 		}
 		// the beam rows (lagen move_beams): Data\SKSE\Plugins\Illuminated\Streams, a folder Light Placer never reads
 		decltype(gStreamRows){}.swap(gStreamRows);
 		decltype(gCloudModels){}.swap(gCloudModels);
-		readFolder(OurFolder() / "Streams", "the Streams folder", [](const fs::path& a_file) { ReadConfig(a_file, gCoverage, true); });
+		readFolder(OurFolder() / "Streams", "the Streams folder", false, [](const fs::path& a_file) { ReadConfig(a_file, gCoverage, true); });
 		const double total = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
 		const auto   dynamic = std::ranges::count_if(gTwinRows, [](const auto& a_kv) { return ConfigText::TwinOf(a_kv.second) == ConfigText::Twin::kDynamic; });
 		SKSE::log::info(

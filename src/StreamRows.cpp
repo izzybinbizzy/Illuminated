@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <format>
+#include <utility>
 
 namespace StreamRows
 {
@@ -106,11 +107,11 @@ namespace StreamRows
 		// a projectile dropped under gLiveLock is let go only after it: its last reference running the game's release (our hooked
 		// Release3DRelatedData) inside the lock would take it again on the same thread
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> gLetGo;
-		// what a loader thread built or released, waiting for the main thread (under gLiveLock): held by refcount, never a handle made
-		// off the main thread, and a queued 3D's address is never another's when its turn comes
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> gToHang;
-		std::vector<RE::NiPointer<RE::NiAVObject>>    gToDrop;
-		std::uint32_t                                 gSweepClock = 0;  // frames since the last sweep (main thread)
+		// the projectiles a loader thread built, waiting for the main thread (under gLiveLock): by form id only, never the object, so no
+		// note of ours keeps a projectile alive - one released, or the old world's after a save loads, is looked up as nothing (or as
+		// the live projectile that took its id, judged like any other)
+		std::vector<RE::FormID> gToHang;
+		std::uint32_t           gSweepClock = 0;  // frames since the last sweep (main thread)
 		// a projectile that flies while its row cannot hang (RowPark.h): held back by the cap, tried each frame; by its switch, tried
 		// again only when the switches move (Refresh), so a row switched off keeps no pass awake (main thread)
 		RowPark::Parked<RE::NiPointer<RE::TESObjectREFR>> gParked;
@@ -150,6 +151,9 @@ namespace StreamRows
 		constexpr std::uint32_t kCloudTries = 600;  // about ten seconds of frames: a cone's cast and its cloud's life
 
 		std::atomic<bool> gAwake{ true };
+		// from a save's pre-load to its post-load: a projectile loaded on the main thread is noted by its id like a loader thread's and
+		// hung after the load, when the world it belongs to is the live one
+		std::atomic<bool> gSaveLoading{ false };
 		// a 3D of ours was released: the parked projectiles are pruned on the next awake frame, not on every one
 		std::atomic<bool> gReleased{ false };
 
@@ -431,8 +435,9 @@ namespace StreamRows
 				return false;
 			}
 			auto* light = LightKit::CloneLight();
+			// a light that could not be made is tried again while the cone waits, as RELight's own copy does
 			if (!light) {
-				return true;
+				return false;
 			}
 			light->name = gHost.cloudName;
 			Dress(light, { 1.0f, 1.0f, 1.0f }, 0.0f, 1.0f, InverseSquare());
@@ -725,7 +730,7 @@ namespace StreamRows
 				if (!object || !a_this) {
 					return object;
 				}
-				if (OnMainThread()) {
+				if (OnMainThread() && !gSaveLoading.load(std::memory_order_relaxed)) {
 					const auto* base = a_this->GetBaseObject();
 					if (base && gRows.contains(base->GetFormID())) {
 						LightKit::Guarded("stream row (3D load)", [&]() { HangFor(a_this, object); });
@@ -734,10 +739,12 @@ namespace StreamRows
 					}
 					return object;
 				}
-				// off the main thread nothing of the game is read: queued by its refcount, the main thread asks its record (HangFor)
-				LightKit::Guarded("stream row (3D load)", [&]() {
+				// off the main thread (or while a save loads) nothing of the game is read: its form id is noted, and the main thread looks it up
+				// and asks its record (HangFor)
+				const auto id = a_this->GetFormID();
+				LightKit::Guarded("stream row (3D load)", [id]() {
 					std::lock_guard l{ gLiveLock };
-					gToHang.emplace_back(a_this);
+					gToHang.push_back(id);
 					gAwake.store(true, std::memory_order_relaxed);
 				});
 				return object;
@@ -908,7 +915,7 @@ namespace StreamRows
 		if (!gClouds.empty()) {
 			MoveClouds();  // a cone's cloud light: on its path, then where the cloud is, fading out
 		}
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> hang;
+		std::vector<RE::FormID> hang;
 		{
 			std::lock_guard l{ gLiveLock };
 			// about every five seconds, the lights whose 3D is gone are let go even when no cap was reached
@@ -919,26 +926,42 @@ namespace StreamRows
 			if (gRowLights) {
 				MoveRows();  // every row follows its real length this frame
 			}
-			if (gToHang.empty() && gToDrop.empty()) {
+			if (gToHang.empty()) {
 				if (gLive.empty() && gLetGo.empty() && !gParked.KeepsAwake() && gCloudWait.empty() && gClouds.empty() &&
 					!gReleased.load(std::memory_order_relaxed)) {
 					gAwake.store(false, std::memory_order_relaxed);
 				}
 				return;
 			}
-			auto* scene = LightKit::Scene();
-			for (const auto& root : gToDrop) {
-				Forget(root.get(), scene);
-			}
-			gToDrop.clear();
 			hang.swap(gToHang);
 		}
 		gHungFresh = gHungFresh || !hang.empty();
-		for (const auto& ref : hang) {
-			// a 3D released before this frame is gone (or another one now): lit only when the 3D it holds now is in the world
-			if (auto* root = ref ? ref->Get3D() : nullptr; root && root->parent) {
+		for (const auto id : hang) {
+			// looked up now: a projectile released since its note, or one of a world a save load replaced, is no reference or another
+			// one; a live one is lit only when its base still wears a row and the 3D it holds now is in the world, and once
+			const RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(id));
+			const auto*                            base = ref ? ref->GetBaseObject() : nullptr;
+			auto*                                  root = base && gRows.contains(base->GetFormID()) ? ref->Get3D() : nullptr;
+			if (!root || !root->parent) {
+				continue;
+			}
+			bool lit = false;
+			{
+				std::lock_guard l{ gLiveLock };
+				lit = gLive.contains(root);
+			}
+			if (!lit) {
 				HangFor(ref.get(), root);
 			}
+		}
+	}
+
+	// the projectiles noted while a save loaded are hung on the first frame after it (main thread)
+	void SaveLoading(bool a_loading) noexcept
+	{
+		gSaveLoading.store(a_loading, std::memory_order_relaxed);
+		if (!a_loading) {
+			gAwake.store(true, std::memory_order_relaxed);
 		}
 	}
 
@@ -949,9 +972,7 @@ namespace StreamRows
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> letGo;
 		std::lock_guard                               l{ gLiveLock };
 		ForgetIf(scene, [](const Live&) { return true; });
-		letGo.insert(letGo.end(), std::make_move_iterator(gToHang.begin()), std::make_move_iterator(gToHang.end()));
 		gToHang.clear();
-		gToDrop.clear();
 		for (auto& cloud : gClouds) {
 			DropCloud(cloud, scene);
 			letGo.push_back(std::move(cloud.ref));

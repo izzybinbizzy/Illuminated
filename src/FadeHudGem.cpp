@@ -1,6 +1,7 @@
 #include "FadeHudGem.h"
 
 #include "Fade.h"
+#include "LightKit.h"
 
 #include <algorithm>
 #include <atomic>
@@ -75,7 +76,11 @@ namespace Fade::HudGem
 				return;
 			}
 			if (auto* tasks = SKSE::GetTaskInterface()) {
-				tasks->AddUITask([] { Ask(); });
+				// every UI task's body is guarded: a throw there would end the game; a lost ask lets the next one try
+				tasks->AddUITask([] {
+					LightKit::Guarded("HUD gem: find the clip", [] { Ask(); });
+					asking.store(false, std::memory_order_relaxed);
+				});
 			} else {
 				asking.store(false, std::memory_order_relaxed);
 			}
@@ -141,9 +146,11 @@ namespace Fade::HudGem
 		if (!sent.any || a_look != sent.look) {
 			const Look l = a_look;
 			tasks->AddUITask([l] {
-				Call<6>("setLook", { RE::GFxValue(static_cast<double>(std::clamp(l.scale, 0.5f, 2.0f))),
-									   RE::GFxValue(static_cast<double>(std::clamp(l.alpha, 0.1f, 1.0f) * 100.0f)),
-									   RE::GFxValue(l.percent ? 1.0 : 0.0), RE::GFxValue(0.0), RE::GFxValue(0.0), RE::GFxValue(l.place == 1 ? 1.0 : 0.0) });
+				LightKit::Guarded("HUD gem: look", [&l] {
+					Call<6>("setLook", { RE::GFxValue(static_cast<double>(std::clamp(l.scale, 0.5f, 2.0f))),
+										   RE::GFxValue(static_cast<double>(std::clamp(l.alpha, 0.1f, 1.0f) * 100.0f)),
+										   RE::GFxValue(l.percent ? 1.0 : 0.0), RE::GFxValue(0.0), RE::GFxValue(0.0), RE::GFxValue(l.place == 1 ? 1.0 : 0.0) });
+				});
 			});
 		}
 		if (!sent.any || a_hide != sent.hide) {
@@ -153,7 +160,7 @@ namespace Fade::HudGem
 				if (!h && off.load(std::memory_order_relaxed)) {
 					return;
 				}
-				Call<1>("setHidden", { RE::GFxValue(h ? 1.0 : 0.0) });
+				LightKit::Guarded("HUD gem: hide", [h] { Call<1>("setHidden", { RE::GFxValue(h ? 1.0 : 0.0) }); });
 			});
 		}
 		for (std::size_t i = 0; i < a_gems.size(); ++i) {
@@ -165,8 +172,10 @@ namespace Fade::HudGem
 			}
 			sent.gems[i] = g;
 			tasks->AddUITask([i, g] {
-				Call<4>("setGem", { RE::GFxValue(static_cast<double>(i)), RE::GFxValue(g.shown ? 1.0 : 0.0),
-									  RE::GFxValue(static_cast<double>(g.fill)), RE::GFxValue(static_cast<double>(g.rgb)) });
+				LightKit::Guarded("HUD gem: fill", [i, &g] {
+					Call<4>("setGem", { RE::GFxValue(static_cast<double>(i)), RE::GFxValue(g.shown ? 1.0 : 0.0),
+										  RE::GFxValue(static_cast<double>(g.fill)), RE::GFxValue(static_cast<double>(g.rgb)) });
+				});
 			});
 		}
 		sent.look = a_look;
@@ -193,7 +202,7 @@ namespace Fade::HudGem
 		if (auto* tasks = SKSE::GetTaskInterface()) {
 			tasks->AddUITask([] {
 				if (live.load(std::memory_order_relaxed)) {
-					Call<1>("setHidden", { RE::GFxValue(1.0) });
+					LightKit::Guarded("HUD gem: stand down", [] { Call<1>("setHidden", { RE::GFxValue(1.0) }); });
 				}
 				live.store(false, std::memory_order_relaxed);
 			});

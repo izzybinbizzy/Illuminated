@@ -111,8 +111,9 @@ namespace Fade
 				a_nodes[first ? 1 : 0] = root->GetObjectByName(name);
 			}
 		}
-		const auto source = a_left ? RE::MagicSystem::CastingSource::kLeftHand : RE::MagicSystem::CastingSource::kRightHand;
-		if (auto* caster = skyrim_cast<RE::ActorMagicCaster*>(a_actor->GetMagicCaster(source)); caster && caster->light) {
+		// straight off the actor: this runs on the caster's update thread, where GetMagicCaster could make a missing caster
+		const auto slot = a_left ? RE::Actor::SlotTypes::kLeftHand : RE::Actor::SlotTypes::kRightHand;
+		if (auto* caster = a_actor->GetActorRuntimeData().magicCasters[slot]; caster && caster->light) {
 			a_casterLight = netimmerse_cast<RE::NiPointLight*>(caster->light->light.get());
 		}
 	}

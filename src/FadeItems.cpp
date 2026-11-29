@@ -5,7 +5,7 @@
 // LIGHTS BY ITEM - HIS ORDER: "completely remove own light for unlit weapons option. put that as an entirely new main
 // menu and make it work for spells and weapons. have it be to where the user can search for the weapon/spell and change it's
 // lights. so basically dynamic wards feature." His picks the same morning: a search over every spell, staff and weapon, an on /
-// off switch per item, a color per item (Auto = the light's own, or one the player picks), "in my hands now", reset one / reset
+// off switch per item, a color per item (Auto = the light's own, or one the player picks), "in hand now", reset one / reset
 // all - and "no slider per item, they all work with the main sliders".
 //
 // An item's choice is applied where its light is: once a frame on the main thread, at the end of the fading module's pass (so
@@ -25,6 +25,7 @@
 #include "FadeFormText.h"
 #include "FadePickerAPI.h"
 #include "LightKit.h"
+#include "SettingsFile.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #	define WIN32_LEAN_AND_MEAN
@@ -49,6 +50,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -74,7 +78,7 @@ namespace Fade::Items
 			}
 		};
 
-		// one item in the menu's list (built once at data load, main thread; read-only after)
+		// one item in the menu's list
 		struct Item
 		{
 			RE::FormID  id{ 0 };
@@ -86,15 +90,24 @@ namespace Fade::Items
 			bool        external{ false };  // another DLL's (FadePickerAPI.h)
 		};
 
-		std::vector<Item>              gCatalog;
-		std::unordered_set<RE::FormID> gCatalogIds;  // the same items, to refuse a choice for anything else (read-only after load)
+		// the list the page shows, published whole and never changed after: a change (the data load's list, another mod's items at any
+		// time) makes a new one and swaps it in, so the page, a save and another mod's call each read one list that stays as it was for
+		// as long as they hold it (the audit's S26 / S6: the list was changed in place under the page)
+		struct Catalog
+		{
+			std::vector<Item>                           items;
+			std::unordered_set<RE::FormID>              ids;             // the same items, to refuse a choice for anything else
+			std::vector<Item>                           external;        // another DLL's items, in the order they came
+			std::unordered_map<std::string, RE::FormID> externalIds;     // by key
+			bool                                        built{ false };  // the data load's list is in
+		};
+		std::atomic<std::shared_ptr<const Catalog>>  gCatalog{ std::make_shared<const Catalog>() };
+		std::mutex                                   gCatalogWrite;  // one change at a time; readers never wait on it
+		[[nodiscard]] std::shared_ptr<const Catalog> CatalogNow() { return gCatalog.load(std::memory_order_acquire); }
 		// a shield of light a spell wears (the Sunlight Targe): shield ARMO -> the spell of the same name, made with the catalog
 		std::unordered_map<RE::FormID, RE::FormID> gShieldSpell;
-		bool                                       gCatalogBuilt{ false };
 		// another DLL's items: ids of their own, far above any form the catalog holds, so a lookup needs no table
-		constexpr RE::FormID                        kExternalFirst = 0xFFFE0000;
-		std::vector<Item>                           gExternalItems;
-		std::unordered_map<std::string, RE::FormID> gExternalIds;  // by key
+		constexpr RE::FormID kExternalFirst = 0xFFFE0000;
 		void (*gExternalListener)(){ nullptr };
 
 		[[nodiscard]] constexpr bool           IsExternal(RE::FormID a_id) noexcept { return a_id >= kExternalFirst; }
@@ -102,7 +115,13 @@ namespace Fade::Items
 		std::unordered_map<RE::FormID, Choice> gChoices;
 		std::atomic<bool>                      gAnyChoice{ false };
 		std::atomic<std::uint32_t>             gGeneration{ 0 };  // bumped on every change; the main thread copies on a change
-		std::array<std::atomic<RE::FormID>, 2> gInHands{};        // the player's left / right item now, for "in my hands now"
+		// the player's choices alone (an edit or a read of the file): a save's retry is let go only when these moved on
+		std::atomic<std::uint32_t>             gChoiceGeneration{ 0 };
+		std::array<std::atomic<RE::FormID>, 2> gInHands{};  // the player's left / right item now, for "in hand now"
+		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
+		// at data load only
+		std::vector<std::string> gKeptLines;
+		std::atomic<bool>        gItemsUnread{ false };  // the file is there and was not read whole: never written over this session
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
 		// Illuminated #6 / RELight #8: a color drag changes the choice every frame)
 		std::atomic<bool>         gDirty{ false };
@@ -121,6 +140,9 @@ namespace Fade::Items
 		{
 			return std::ranges::any_of(gChoices, [](const auto& a_entry) { return !IsExternal(a_entry.first); });
 		}
+
+		// another mod's own color pick for its item (Radiant Bow's), under gLock: worn while the player's choice is Auto, never saved
+		std::unordered_map<RE::FormID, RE::NiColor> gAutoColors;
 
 		// main thread only: this frame's copy of the choices, and every light a choice is on now
 		std::unordered_map<RE::FormID, Choice> gApplied;
@@ -158,7 +180,8 @@ namespace Fade::Items
 
 		[[nodiscard]] RE::FormID FormOfKey(std::string_view a_key)
 		{
-			if (const auto it = gExternalIds.find(std::string(a_key)); it != gExternalIds.end()) {
+			const auto catalog = CatalogNow();
+			if (const auto it = catalog->externalIds.find(std::string(a_key)); it != catalog->externalIds.end()) {
 				return it->second;
 			}
 			if (!FormShaped(a_key)) {
@@ -202,15 +225,23 @@ namespace Fade::Items
 			return c;
 		}
 
-		// a copy of the choices, written outside every lock (main thread, an SKSE task); false when the file was not written
-		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices)
+		// a copy of the choices and the kept lines, written outside every lock (main thread, an SKSE task); false when the file was not written
+		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices, const std::vector<std::string>& a_kept)
 		{
+			// a file that was not read whole is left as it is this session: nothing to try again
+			if (gItemsUnread.load(std::memory_order_relaxed)) {
+				static std::atomic<bool> told{ false };
+				if (!told.exchange(true)) {
+					SKSE::log::warn("lights by item: not saved this session - {} was not read whole", Mod::kItemsPath);
+				}
+				return true;
+			}
 			std::ostringstream text;
 			text << "; " << Mod::kName << " - Lights by Item, written by its menu. One line per item that is not Auto:\n"
 				 << ";   Plugin.esp|0x00ABCD=off           its light is off\n"
 				 << ";   Plugin.esp|0x00ABCD=255,128,0     its light in this color\n"
 				 << ";   Plugin.esp|0x00ABCD=off,255,128,0 off, and in this color when it is switched on again\n[Items]\n";
-			for (const auto& item : gCatalog) {
+			for (const auto& item : CatalogNow()->items) {
 				const auto it = a_choices.find(item.id);
 				if (it == a_choices.end() || it->second.Auto()) {
 					continue;
@@ -222,6 +253,10 @@ namespace Fade::Items
 					value = c.colored ? "off," + rgb : std::string("off");  // off, and the color it takes when switched on again
 				}
 				text << item.key << "=" << value << "\n";
+			}
+			// a choice for an item not in this load order (its mod off for a session) is kept word for word
+			for (const auto& line : a_kept) {
+				text << line << "\n";
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
@@ -247,6 +282,7 @@ namespace Fade::Items
 		void MarkChanged()
 		{
 			gGeneration.fetch_add(1, std::memory_order_relaxed);
+			gChoiceGeneration.fetch_add(1, std::memory_order_relaxed);
 			gSaveFailures.store(0, std::memory_order_relaxed);
 			gChangedAt.store(NowMs(), std::memory_order_relaxed);
 			gDirty.store(true, std::memory_order_release);
@@ -278,23 +314,27 @@ namespace Fade::Items
 				return;  // no task to write it with: kept dirty for the next try, never written under the lock
 			}
 			gDirty.store(false, std::memory_order_relaxed);
-			const auto                             generation = gGeneration.load(std::memory_order_relaxed);
+			const auto                             generation = gChoiceGeneration.load(std::memory_order_relaxed);
 			std::unordered_map<RE::FormID, Choice> copy;
+			std::vector<std::string>               kept;
 			{
+				// the kept lines are rebuilt by Load under this lock (another mod's late items read the file again): copied with the choices
 				std::lock_guard lock(gLock);
 				copy = gChoices;
+				kept = gKeptLines;
 			}
 			// a failed write is tried again after kSaveQuietMs, up to kSaveRetries times, then at the next change. A copy that a
-			// newer change or a read of the file has passed is not tried again: the newer choices are saved with their own tries.
-			tasks->AddTask([c = std::move(copy), generation]() {
+			// newer choice or a read of the file has passed is not tried again: the newer choices are saved with their own tries.
+			// Another mod's auto color is never saved, so it does not count here.
+			tasks->AddTask([c = std::move(copy), k = std::move(kept), generation]() {
 				bool saved = false;
-				LightKit::Guarded("lights by item save", [&c, &saved]() { saved = Save(c); });  // a throw is a failed write, tried again below
+				LightKit::Guarded("lights by item save", [&c, &k, &saved]() { saved = Save(c, k); });  // a throw is a failed write, tried again below
 				LightKit::Guarded("lights by item save retry", [saved, generation]() {
 					if (saved) {
 						gSaveFailures.store(0, std::memory_order_relaxed);
 						return;
 					}
-					if (generation != gGeneration.load(std::memory_order_relaxed)) {
+					if (generation != gChoiceGeneration.load(std::memory_order_relaxed)) {
 						return;
 					}
 					if (gSaveFailures.fetch_add(1, std::memory_order_relaxed) < kSaveRetries) {
@@ -465,58 +505,88 @@ namespace Fade::Items
 
 	namespace
 	{
-		void SortCatalog()
+		// a new list sorted, its ids made, and published (under gCatalogWrite)
+		void Publish(Catalog&& a_next)
 		{
-			std::ranges::sort(gCatalog, [](const Item& a, const Item& b) { return std::make_tuple(a.external, !a.spell, a.group, a.lower) < std::make_tuple(b.external, !b.spell, b.group, b.lower); });
-			gCatalogIds.clear();
-			for (const auto& item : gCatalog) {
-				gCatalogIds.insert(item.id);
+			std::ranges::sort(a_next.items, [](const Item& a, const Item& b) { return std::make_tuple(a.external, !a.spell, a.group, a.lower) < std::make_tuple(b.external, !b.spell, b.group, b.lower); });
+			a_next.ids.clear();
+			for (const auto& item : a_next.items) {
+				a_next.ids.insert(item.id);
 			}
+			gCatalog.store(std::make_shared<const Catalog>(std::move(a_next)), std::memory_order_release);
+		}
+	}
+
+	bool Unread() noexcept { return gItemsUnread.load(std::memory_order_relaxed); }
+
+	namespace
+	{
+		// the file read into the choices; the caller holds gLock
+		void ReadUnderLock()
+		{
+			gChoices.clear();
+			gKeptLines.clear();
+			const auto from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
+			// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
+			// file is never written at all, so one that cannot be read leaves the new file free to be made
+			const auto file = SettingsFile::Whole(from);
+			if (file.Unreadable()) {
+				// set for the session: a later read of a repaired file is never written over with what this session missed
+				if (from == Mod::kItemsPath) {
+					gItemsUnread.store(true, std::memory_order_relaxed);
+				}
+				SKSE::log::warn("lights by item: {} is there but {}: no choice is read from it this session", from, file.why);
+			}
+			std::istringstream in(file.text);
+			std::string        line;
+			std::size_t        read = 0, missing = 0;
+			const auto         catalog = CatalogNow();
+			for (bool first = true; std::getline(in, line); first = false) {
+				if (first && line.starts_with("\xEF\xBB\xBF")) {
+					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first item, then carry the mark into every save
+				}
+				const auto t = SettingsText::Trim(line);
+				if (t.empty() || t.front() == ';' || t.front() == '[') {
+					continue;
+				}
+				const auto eq = t.find('=');
+				if (eq == std::string_view::npos) {
+					continue;
+				}
+				const auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
+				if (!id || !catalog->ids.contains(id)) {
+					++missing;  // not in this load order, or not an item the list holds: kept for the next save, as written
+					gKeptLines.emplace_back(t);
+					continue;
+				}
+				const auto c = ParseChoice(t.substr(eq + 1));
+				if (!c || c->Auto()) {
+					continue;
+				}
+				gChoices[id] = *c;
+				++read;
+			}
+			gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
+			gGeneration.fetch_add(1, std::memory_order_relaxed);
+			gChoiceGeneration.fetch_add(1, std::memory_order_relaxed);
+			SKSE::log::info("lights by item: {} choice(s) read from {} ({} name an item not in this load order's list)", read, from, missing);
 		}
 	}
 
 	void Load()
 	{
 		std::lock_guard lock(gLock);
-		gChoices.clear();
-		const auto    from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
-		std::ifstream in(from);
-		std::string   line;
-		std::size_t   read = 0, missing = 0;
-		while (std::getline(in, line)) {
-			const auto t = SettingsText::Trim(line);
-			if (t.empty() || t.front() == ';' || t.front() == '[') {
-				continue;
-			}
-			const auto eq = t.find('=');
-			if (eq == std::string_view::npos) {
-				continue;
-			}
-			const auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
-			if (!id || !gCatalogIds.contains(id)) {
-				++missing;  // not in this load order, or not an item the list holds
-				continue;
-			}
-			const auto c = ParseChoice(t.substr(eq + 1));
-			if (!c || c->Auto()) {
-				continue;
-			}
-			gChoices[id] = *c;
-			++read;
-		}
-		gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
-		gGeneration.fetch_add(1, std::memory_order_relaxed);
-		SKSE::log::info("lights by item: {} choice(s) read from {} ({} name an item not in this load order's list)", read, from, missing);
+		ReadUnderLock();
 	}
 
 	void BuildCatalog()
 	{
 		static constexpr const char* kSchools[]{ "Destruction", "Restoration", "Conjuration", "Alteration", "Illusion" };
-		gCatalog.clear();
-		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto*                        dh = RE::TESDataHandler::GetSingleton();
 		if (!dh) {
 			return;
 		}
+		std::vector<Item> items;
 		for (auto* spell : dh->GetFormArray<RE::SpellItem>()) {
 			if (!spell || spell->GetSpellType() != RE::MagicSystem::SpellType::kSpell || spell->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect) {
 				continue;
@@ -530,12 +600,12 @@ namespace Fade::Items
 			if (key.empty()) {
 				continue;
 			}
-			gCatalog.push_back({ spell->GetFormID(), key, name, Lower(name), kind.school >= 0 ? kSchools[kind.school] : "Other spells", true, false });
+			items.push_back({ spell->GetFormID(), key, name, Lower(name), kind.school >= 0 ? kSchools[kind.school] : "Other spells", true, false });
 		}
 		gShieldSpell.clear();
 		// every spell of a name: two mods may each have one, and a shield belongs to its own mod's
 		std::unordered_map<std::string, std::vector<std::pair<RE::FormID, const RE::TESFile*>>> spellsByName;
-		for (const auto& item : gCatalog) {
+		for (const auto& item : items) {
 			if (item.spell) {
 				const auto* form = RE::TESForm::LookupByID(item.id);
 				spellsByName[item.lower].emplace_back(item.id, form ? form->GetFile(0) : nullptr);
@@ -572,14 +642,21 @@ namespace Fade::Items
 			if (key.empty()) {
 				continue;
 			}
-			gCatalog.push_back({ weapon->GetFormID(), key, name, Lower(name), staff ? "Staves" : bound ? "Bound weapons" :
-																										 "Enchanted weapons",
+			items.push_back({ weapon->GetFormID(), key, name, Lower(name), staff ? "Staves" : bound ? "Bound weapons" :
+																									  "Enchanted weapons",
 				false, false });
 		}
-		gCatalog.insert(gCatalog.end(), gExternalItems.begin(), gExternalItems.end());
-		SortCatalog();
-		gCatalogBuilt = true;
-		SKSE::log::info("lights by item: {} spells and weapons in the list, {} added by another mod", gCatalog.size() - gExternalItems.size(), gExternalItems.size());
+		std::size_t external = 0;
+		{
+			std::lock_guard write(gCatalogWrite);
+			Catalog         next = *CatalogNow();  // another mod's items, added before or after this, are kept
+			external = next.external.size();
+			items.insert(items.end(), next.external.begin(), next.external.end());
+			next.items = std::move(items);
+			next.built = true;
+			Publish(std::move(next));
+		}
+		SKSE::log::info("lights by item: {} spells and weapons in the list, {} added by another mod", CatalogNow()->items.size() - external, external);
 	}
 
 	void Apply()
@@ -590,6 +667,11 @@ namespace Fade::Items
 			{
 				std::lock_guard lock(gLock);
 				gApplied = gChoices;
+				for (const auto& [id, color] : gAutoColors) {
+					if (const auto it = gApplied.find(id); it == gApplied.end() || it->second.Auto()) {
+						gApplied[id] = Choice{ false, true, color };
+					}
+				}
 			}
 			gAppliedGen = gen;
 			std::unordered_map<RE::FormID, Choice> external;
@@ -642,7 +724,7 @@ namespace Fade::Items
 	bool SetFromText(RE::FormID a_id, std::string_view a_choice)
 	{
 		const auto c = ParseChoice(a_choice);
-		if (!c || !gCatalogIds.contains(a_id)) {
+		if (!c || !CatalogNow()->ids.contains(a_id)) {
 			return false;  // not a choice, or an item the page could not show (the list is the catalog)
 		}
 		Set(a_id, *c);
@@ -669,6 +751,26 @@ namespace Fade::Items
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
+	}
+
+	void SetAutoColor(RE::FormID a_id, std::optional<RE::NiColor> a_color)
+	{
+		{
+			std::lock_guard lock(gLock);
+			const auto      it = gAutoColors.find(a_id);
+			if (a_color ? (it != gAutoColors.end() && it->second.red == a_color->red && it->second.green == a_color->green && it->second.blue == a_color->blue) :
+						  it == gAutoColors.end()) {
+				return;
+			}
+			if (a_color) {
+				gAutoColors[a_id] = *a_color;
+			} else {
+				gAutoColors.erase(it);
+			}
+		}
+		gGeneration.fetch_add(1, std::memory_order_relaxed);
+		// only the hands' pass applies it (Apply), and it may rest with nothing else to wake it
+		WakeHands();
 	}
 
 	bool AnyChoice() noexcept
@@ -707,6 +809,8 @@ namespace Fade::Items
 	// spells, staves and weapons on one page, Choose Your Own Color
 	void Render()
 	{
+		// one list for the whole frame: another mod's items added meanwhile come in the next frame, and nothing it holds moves under it
+		const auto catalog = CatalogNow();
 		using namespace ImGuiMCP;
 		const MenuStyle::Page page;
 		static char           search[64]{};
@@ -721,12 +825,12 @@ namespace Fade::Items
 		}
 		SameLine();
 		TextDisabled("%s", T("Type part of a name to find it."));
-		if (Button(T("In my hands now"))) {
+		if (Button(T("In hand now"))) {
 			handsOnly = true;
 			search[0] = '\0';
 		}
 		SameLine();
-		TextDisabled("%s", T("Lists only what you hold right now."));
+		TextDisabled("%s", T("Lists only what is in hand right now."));
 		if (Button(T("Reset all"))) {
 			{
 				std::lock_guard lock(gLock);
@@ -748,7 +852,7 @@ namespace Fade::Items
 		std::string           group;
 		std::size_t           shown = 0;
 		constexpr std::size_t kMaxShown = 240;  // a search narrows it; the whole load order is thousands
-		for (const auto& item : gCatalog) {
+		for (const auto& item : catalog->items) {
 			const bool inHands = item.id && (item.id == hands[0] || item.id == hands[1]);
 			const bool changed = choices.contains(item.id);
 			if (handsOnly ? !inHands : (needle.empty() ? !changed : item.lower.find(needle) == std::string::npos)) {
@@ -797,7 +901,7 @@ namespace Fade::Items
 			PopID();
 		}
 		if (shown == 0) {
-			TextDisabled("%s", handsOnly      ? T("Nothing with a light in your hands right now.") :
+			TextDisabled("%s", handsOnly      ? T("Nothing with a light in hand right now.") :
 							   needle.empty() ? T("Nothing changed yet - search above.") :
 												T("Nothing by that name."));
 		}
@@ -813,33 +917,65 @@ namespace Fade::Items
 
 		void AddExternalItems(const FadePicker::Item* a_items, std::uint32_t a_count, const char* a_group) noexcept
 		{
+			// at any time, from any thread: a new list with the items is made and swapped in (Publish), so the page drawing the old one
+			// is never moved under
 			LightKit::Guarded("lights by item: added items", [&]() {
 				const std::string group = a_group ? a_group : "";
-				const auto        before = gExternalItems.size();
-				for (std::uint32_t i = 0; a_items && i < a_count; ++i) {
-					const auto& item = a_items[i];
-					if (!item.key || !*item.key || !item.name || !*item.name || gExternalIds.contains(item.key)) {
-						continue;
+				bool              added = false, built = false;
+				RE::FormID        firstNew = 0, endNew = 0;  // the ids these items took
+				{
+					std::lock_guard write(gCatalogWrite);
+					Catalog         next = *CatalogNow();
+					const auto      before = next.external.size();
+					for (std::uint32_t i = 0; a_items && i < a_count; ++i) {
+						const auto& item = a_items[i];
+						if (!item.key || !*item.key || !item.name || !*item.name || next.externalIds.contains(item.key)) {
+							continue;
+						}
+						if (!SavesAsIs(item.key)) {
+							SKSE::log::warn("Choose Your Own Color: an added item's key '{}' cannot be saved as it is - left out", item.key);
+							continue;
+						}
+						// the page's own items are saved under their form's key: an added item shaped like one would share its saved line
+						if (FormShaped(item.key)) {
+							SKSE::log::warn("Choose Your Own Color: an added item's key '{}' is shaped like a game form's - left out", item.key);
+							continue;
+						}
+						const auto id = kExternalFirst + static_cast<RE::FormID>(next.external.size());
+						Item       made{ id, item.key, item.name, Lower(item.name), group, false, true };
+						next.external.push_back(made);
+						next.externalIds.emplace(item.key, id);
+						if (next.built) {
+							next.items.push_back(std::move(made));  // the data load's list holds every item; before it, BuildCatalog takes them in
+						}
 					}
-					if (!SavesAsIs(item.key)) {
-						SKSE::log::warn("Choose Your Own Color: an added item's key '{}' cannot be saved as it is - left out", item.key);
-						continue;
+					added = next.external.size() != before;
+					firstNew = kExternalFirst + static_cast<RE::FormID>(before);
+					endNew = kExternalFirst + static_cast<RE::FormID>(next.external.size());
+					built = next.built;
+					if (added) {
+						Publish(std::move(next));
 					}
-					// the page's own items are saved under their form's key: an added item shaped like one would share its saved line
-					if (FormShaped(item.key)) {
-						SKSE::log::warn("Choose Your Own Color: an added item's key '{}' is shaped like a game form's - left out", item.key);
-						continue;
-					}
-					const auto id = kExternalFirst + static_cast<RE::FormID>(gExternalItems.size());
-					gExternalItems.push_back({ id, item.key, item.name, Lower(item.name), group, false, true });
-					gExternalIds.emplace(item.key, id);
 				}
-				// the file's lines for these were dropped as unknown if it has been read already
-				if (gCatalogBuilt && gExternalItems.size() != before) {
-					gCatalog.insert(gCatalog.end(), gExternalItems.begin() + static_cast<std::ptrdiff_t>(before), gExternalItems.end());
-					SortCatalog();
-					Load();
+				// the file's lines for these were kept as unknown if it has been read already: read again, they find their items. On the
+				// main thread, where the file's keys may be looked up in the game (this call can come from any thread)
+				auto* tasks = added && built ? SKSE::GetTaskInterface() : nullptr;
+				if (!tasks) {
+					return;
 				}
+				tasks->AddTask([firstNew, endNew]() {
+					LightKit::Guarded("lights by item: added items read", [firstNew, endNew]() {
+						std::lock_guard lock(gLock);
+						const auto      unsaved = gChoices;
+						ReadUnderLock();
+						// from the file only the lines of the items just added; every other choice is the one in memory, an Auto reset too
+						std::erase_if(gChoices, [firstNew, endNew](const auto& a_entry) { return a_entry.first < firstNew || a_entry.first >= endNew; });
+						gChoices.insert(unsaved.begin(), unsaved.end());
+						gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
+						// told after the merge, and saved again: the file does not hold the choices kept from memory
+						MarkChanged();
+					});
+				});
 			});
 		}
 
@@ -847,8 +983,9 @@ namespace Fade::Items
 		{
 			bool found = false;
 			LightKit::Guarded("lights by item: a choice read", [&]() {
-				const auto id = a_key ? gExternalIds.find(a_key) : gExternalIds.end();
-				if (id == gExternalIds.end()) {
+				const auto catalog = CatalogNow();
+				const auto id = a_key ? catalog->externalIds.find(a_key) : catalog->externalIds.end();
+				if (id == catalog->externalIds.end()) {
 					return;
 				}
 				std::lock_guard lock(gLock);

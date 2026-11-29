@@ -3,7 +3,7 @@
 //
 // All creature lighting is Creatures' (Illuminated - Creature Lighting NG): a spell only creatures cast - the Spriggan Matron's
 // swarm, the Ice Wraith's bite - gets no automatic hand light from us. An effect counts as a creature's when every magic item
-// that carries it is a spell held only by creatures (a race or an NPC with the Creature or Animal keyword, in its spell list or
+// that carries it is a spell held only by creatures (a race or an NPC with the Creature, Animal or Dwarven keyword, in its spell list or
 // cast by one of its attacks): no person carries
 // it, no book teaches it, no shout, scroll, staff, enchantment or potion holds it. A spell nothing carries (a quest's, a
 // script's, a perk's) stays the player's. Read once at data load from the records: no hook and no pass.
@@ -19,17 +19,26 @@
 
 namespace CreatureSpells
 {
-	// Skyrim.esm's ActorTypeCreature and ActorTypeAnimal
+	// Skyrim.esm's ActorTypeCreature, ActorTypeAnimal and ActorTypeDwarven (the automatons carry only the last)
 	inline constexpr RE::FormID kCreatureKeyword = 0x13795;
 	inline constexpr RE::FormID kAnimalKeyword = 0x13798;
+	inline constexpr RE::FormID kDwarvenKeyword = 0x1397A;
+
+	// a form with one of the three keywords above: its lights are Creatures'
+	[[nodiscard]] inline bool CreatureKeyworded(const RE::BGSKeywordForm* a_form)
+	{
+		return a_form && (a_form->HasKeywordID(kCreatureKeyword) || a_form->HasKeywordID(kAnimalKeyword) || a_form->HasKeywordID(kDwarvenKeyword));
+	}
+
+	// a creature by its race's or its own keyword, the same test as the spells below: its lights are Creatures'
+	[[nodiscard]] inline bool IsCreature(RE::Actor* a_actor)
+	{
+		return a_actor && !a_actor->IsPlayerRef() && (CreatureKeyworded(a_actor->GetRace()) || CreatureKeyworded(a_actor->GetActorBase()));
+	}
 
 	[[nodiscard]] inline std::unordered_set<const RE::EffectSetting*> CreatureOnlyEffects()
 	{
-		const auto* creature = RE::TESForm::LookupByID<RE::BGSKeyword>(kCreatureKeyword);
-		const auto* animal = RE::TESForm::LookupByID<RE::BGSKeyword>(kAnimalKeyword);
-		const auto  isCreature = [&](const RE::BGSKeywordForm* a_form) {
-			return a_form && ((creature && a_form->HasKeyword(creature)) || (animal && a_form->HasKeyword(animal)));
-		};
+		const auto                               isCreature = [](const RE::BGSKeywordForm* a_form) { return CreatureKeyworded(a_form); };
 		std::unordered_set<const RE::SpellItem*> byCreature;
 		std::unordered_set<const RE::SpellItem*> byPerson;
 		const auto                               note = [&](const RE::TESSpellList::SpellData* a_list, bool a_creature) {
@@ -147,5 +156,102 @@ namespace CreatureSpells
 			}
 		}
 		return out;
+	}
+
+	// a projectile is Creatures' when every magic effect that fires it is a creature's (the set above): the Spriggan Matron's swarm
+	// sprays; one a person's effect also fires stays ours
+	[[nodiscard]] inline std::unordered_set<const RE::BGSProjectile*> CreatureOnlyProjectiles(
+		const std::unordered_set<const RE::EffectSetting*>& a_creatureEffects)
+	{
+		std::unordered_map<const RE::BGSProjectile*, bool> theirs;
+		for (const auto* effect : LightKit::FormsOf<RE::EffectSetting>()) {
+			const auto* projectile = effect ? effect->data.projectileBase : nullptr;
+			if (!projectile) {
+				continue;
+			}
+			const bool creature = a_creatureEffects.contains(effect);
+			auto [it, fresh] = theirs.try_emplace(projectile, creature);
+			if (!fresh) {
+				it->second = it->second && creature;
+			}
+		}
+		std::unordered_set<const RE::BGSProjectile*> out;
+		for (const auto& [projectile, creatureOnly] : theirs) {
+			if (creatureOnly) {
+				out.insert(projectile);
+			}
+		}
+		return out;
+	}
+
+	// the explosions and hazards only creatures' spells reach: an explosion every effect and projectile naming it is a creature's (an
+	// effect's own explosion, a projectile's explosion type), a hazard every effect that spawns it is. Any other user keeps it ours
+	[[nodiscard]] inline std::unordered_set<const RE::TESForm*> CreatureOnlyBursts(const std::unordered_set<const RE::EffectSetting*>& a_effects,
+		const std::unordered_set<const RE::BGSProjectile*>&                                                                            a_projectiles)
+	{
+		std::unordered_map<const RE::TESForm*, bool> theirs;
+		const auto                                   note = [&theirs](const RE::TESForm* a_form, bool a_creature) {
+			if (a_form) {
+				auto [it, fresh] = theirs.try_emplace(a_form, a_creature);
+				if (!fresh) {
+					it->second = it->second && a_creature;
+				}
+			}
+		};
+		for (const auto* effect : LightKit::FormsOf<RE::EffectSetting>()) {
+			if (!effect) {
+				continue;
+			}
+			const bool creature = a_effects.contains(effect);
+			note(effect->data.explosion, creature);
+			if (effect->GetArchetype() == RE::EffectSetting::Archetype::kSpawnHazard && effect->data.associatedForm) {
+				note(effect->data.associatedForm->As<RE::BGSHazard>(), creature);
+			}
+		}
+		for (const auto* projectile : LightKit::FormsOf<RE::BGSProjectile>()) {
+			if (projectile) {
+				note(projectile->data.explosionType, a_projectiles.contains(projectile));
+			}
+		}
+		// a hazard an explosion places on impact belongs to that explosion's users: noted beside its direct spawns, so a person's
+		// use of either keeps it ours (CommonLib types the field as a reference; the record holds a base form)
+		std::vector<std::pair<const RE::TESForm*, bool>> placed;
+		for (const auto& [form, creatureOnly] : theirs) {
+			const auto* explosion = form ? form->As<RE::BGSExplosion>() : nullptr;
+			const auto* object = explosion ? reinterpret_cast<const RE::TESForm*>(explosion->data.impactPlacedObject) : nullptr;
+			if (const auto* hazard = object ? object->As<RE::BGSHazard>() : nullptr) {
+				placed.emplace_back(hazard, creatureOnly);
+			}
+		}
+		for (const auto& [hazard, creatureOnly] : placed) {
+			note(hazard, creatureOnly);
+		}
+		std::unordered_set<const RE::TESForm*> out;
+		for (const auto& [form, creatureOnly] : theirs) {
+			if (creatureOnly) {
+				out.insert(form);
+			}
+		}
+		return out;
+	}
+
+	struct CreatureForms
+	{
+		std::unordered_set<const RE::EffectSetting*> effects;
+		std::unordered_set<const RE::BGSProjectile*> projectiles;
+		std::unordered_set<const RE::TESForm*>       bursts;  // explosions and hazards
+	};
+
+	// the three sets, walked once and shared by every pass: call it only from data load on (the records are all read by then)
+	[[nodiscard]] inline const CreatureForms& AtDataLoad()
+	{
+		static const CreatureForms forms = [] {
+			CreatureForms f;
+			f.effects = CreatureOnlyEffects();
+			f.projectiles = CreatureOnlyProjectiles(f.effects);
+			f.bursts = CreatureOnlyBursts(f.effects, f.projectiles);
+			return f;
+		}();
+		return forms;
 	}
 }

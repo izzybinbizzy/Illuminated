@@ -22,6 +22,10 @@
 #include "Fade.h"
 
 #include "FadeRulesText.h"
+#include "SettingsFile.h"
+
+#include <cstddef>
+#include <exception>
 
 namespace Fade
 {
@@ -194,8 +198,14 @@ namespace Fade
 			std::vector<std::filesystem::path> files;
 			// increment(ec), not a range-for: the range-for's ++ throws on an error reading the folder
 			for (auto it = std::filesystem::directory_iterator(kDir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+				if (Lower(PathText(it->path().extension())) != ".json") {
+					continue;
+				}
+				// each entry's own error code: one that cannot be looked at is reported and the walk goes on
 				std::error_code fileEc;
-				if (it->is_regular_file(fileEc) && Lower(PathText(it->path().extension())) == ".json") {
+				if (const bool regular = it->is_regular_file(fileEc); fileEc) {
+					loaded.problems.push_back(PathText(it->path().filename()) + ": could not be looked at (" + fileEc.message() + ")");
+				} else if (regular) {
 					files.push_back(it->path());
 				}
 			}
@@ -204,17 +214,23 @@ namespace Fade
 			}
 			std::ranges::sort(files, {}, [](const auto& a_p) { return Lower(PathText(a_p.filename())); });
 			for (const auto& path : files) {
-				const auto    file = PathText(path.filename());
-				std::ifstream in(path, std::ios::binary);
-				if (!in) {
-					loaded.problems.push_back(file + ": cannot be read");
+				const auto file = PathText(path.filename());
+				// read whole at any size (UTF-16 turned into UTF-8); a file that cannot be read, or whose reading fails part way (memory
+				// included), is named with its reason and the next file is read
+				const auto read = SettingsFile::Whole(path);
+				if (read.Unreadable()) {
+					loaded.problems.push_back(file + ": could not be read (" + read.why + ")");
 					continue;
 				}
-				const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
-				const auto        before = loaded.rules.size();
-				if (RulesText::ReadFile(text, file, ResolveForm, loaded)) {
-					++filesRead;
-					SKSE::log::info("rules: {} - {} rule(s) in effect", file, loaded.rules.size() - before);
+				const auto before = loaded.rules.size();
+				try {
+					if (RulesText::ReadFile(read.text, file, ResolveForm, loaded)) {
+						++filesRead;
+						SKSE::log::info("rules: {} - {} rule(s) in effect", file, loaded.rules.size() - before);
+					}
+				} catch (const std::exception& e) {
+					loaded.rules.erase(loaded.rules.begin() + static_cast<std::ptrdiff_t>(before), loaded.rules.end());
+					loaded.problems.push_back(file + ": could not be read to its end (" + e.what() + "); none of its rules is used");
 				}
 			}
 		}

@@ -7,6 +7,7 @@
 // its own light, or that light in the art pick's color (ApplySprayColors). It answers to that setting only: his answer
 // 2026-10-13 - Streams off does not touch the sprays Spray Lights lights, two settings, each doing one thing.
 
+#include "CreatureSpells.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -93,7 +94,8 @@ namespace Plugin
 		}
 		SKSE::log::info("spray lights: the markers say {}| radius {} | fade {} | frost fade {} | falloff {}", sc.found,
 			sc.radiusAbs, sc.fade, sc.frostFade, sc.falloff);
-		std::size_t seen = 0, raised = 0, noLight = 0, poison = 0, named = 0, failed = 0;
+		std::size_t seen = 0, raised = 0, noLight = 0, poison = 0, named = 0, failed = 0, creature = 0;
+		const auto& creatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
 		for (auto* proj : LightKit::FormsOf<RE::BGSProjectile>()) {
 			if (!proj) {
 				continue;
@@ -111,6 +113,13 @@ namespace Plugin
 			}
 			if (std::ranges::find(kNotSpellProjectiles, low) != kNotSpellProjectiles.end()) {
 				++named;
+				continue;
+			}
+			// a spray only creatures cast keeps the game's own light: every creature light is Creatures'
+			const bool bySpells = creatureProjectiles.contains(proj);
+			if (bySpells || std::ranges::find(kCreatureProjectiles, low) != kCreatureProjectiles.end()) {
+				++creature;
+				SKSE::log::info("[SPRAY-CREATURE] {} | {} - not raised", Label(proj), bySpells ? "creature spells only" : "the named list only");
 				continue;
 			}
 			auto* bulb = proj->data.light;
@@ -163,8 +172,8 @@ namespace Plugin
 		}
 		SKSE::log::info(
 			"spray lights: {} spray projectiles seen; {} raised, {} with no light of their own, {} poison left to pass 2, "
-			"{} named as not spray spells, {} failed",
-			seen, raised, noLight, poison, named, failed);
+			"{} named as not spray spells, {} left to Creatures, {} failed",
+			seen, raised, noLight, poison, named, creature, failed);
 	}
 
 	void ApplySprayColors()
@@ -180,6 +189,11 @@ namespace Plugin
 		for (const auto& s : gCopies) {
 			HoldFlicker(s.original, FlickerOn());  // Flicker off: no flicker on the spray either (the record itself, so the sliders reach it)
 			Recolor(s, sc);
+			// a switched-off nature kind is fully dark, as pass 6 leaves its streams: a dark copy of its own light, not its own either
+			if (!LightsOff() && NatureOff(s.proj->GetModel() ? s.proj->GetModel() : "")) {
+				s.proj->data.light = DarkLightOf(s.original);
+				continue;
+			}
 			// the record's own color is vanilla's: on the game's art the spray wears it in the copy's color, unless all lights are off
 			if (s.tint && !LightsOff()) {
 				s.tint->data.color = s.copy->data.color;

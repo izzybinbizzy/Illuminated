@@ -2,8 +2,7 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.txt and the notice at the top of main.cpp.
 //
-// THE VFX SWITCHER (his order 2026-10-19: "i want spell mods to be selectable and changable", and his yes to the design the same
-// day: "yes add the vfx switcher"). A spell VFX pack copied by `vfx pack convert.py` sits under paths of its own
+// THE VFX SWITCHER: installed spell VFX packs, selectable in game. A spell VFX pack copied by `vfx pack convert.py` sits under paths of its own
 // (meshes\VFX Packs\<pack>\...) with a list beside it, Data\SKSE\Plugins\VFX Packs\<pack>.json: its element, a word of the art
 // pick it belongs to, and each original model -> its copy. At data load every spell form wearing one of those originals is noted
 // with its own model; the art pick of its element (Fire / Frost / Shock / Healing Art) then decides which model it wears - the
@@ -12,6 +11,7 @@
 // objects (statics, activators, lights, movable statics) are never touched: this switches spells, not a torch on a wall.
 // NormalPath (Text.cpp) reads a pack's copy as the model it stands in for, so every pass still finds a switched spell.
 
+#include "Fade.h"
 #include "Plugin.h"
 
 #include <nlohmann/json.hpp>
@@ -79,7 +79,8 @@ namespace Plugin
 				return;
 			}
 			for (const auto& entry : fs::directory_iterator(folder, ec)) {
-				if (!entry.is_regular_file(ec) || Lower(entry.path().extension().string()) != ".json") {
+				// the path's own UTF-8, as every other reader takes it: a name the code page cannot hold throws in string()
+				if (!entry.is_regular_file(ec) || Lower(Fade::PathText(entry.path().extension())) != ".json") {
 					continue;
 				}
 				try {

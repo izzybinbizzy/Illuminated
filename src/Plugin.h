@@ -53,6 +53,10 @@ namespace Plugin
 	// projectiles that spray but are no spell (a trap's spotlight, a cloak's): passes 4 and 6 leave them alone
 	inline constexpr std::array<std::string_view, 2> kNotSpellProjectiles{ "trapspotlightprojectile",
 		"sum_any_projectile_defaultcloakprojectile" };
+	// the creature bolts, cones and breaths Creatures 1.1 lights, by EditorID (lower case): passes 4 and 6 leave them alone
+	inline constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
+		"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
+		"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 
 	// ------------------------------------------------------------------ Lighting.cpp: which lighting the game draws with
 	enum class Lighting : int
@@ -125,6 +129,16 @@ namespace Plugin
 		RE::OBJ_LIGH             madeData{};
 	};
 
+	// what pass 0 gives a light copy made from one of the game's 20 magic lights (LightSettings.cpp): the dynamic flag and the
+	// flicker strength a Light Placer config cannot state, on our copy - the game's record itself is never written
+	struct PassZeroLook
+	{
+		bool  dynamic{ false };
+		float flickerIntensity{ 0.0f };
+		float flickerMovement{ 0.0f };
+	};
+	[[nodiscard]] const PassZeroLook* PassZeroLookOf(const RE::TESObjectLIGH* a_record);  // nullptr: not one of the 20
+
 	struct SprayMarker
 	{
 		std::string                      name;
@@ -139,6 +153,7 @@ namespace Plugin
 	void                                          ApplyGlobals();
 	[[nodiscard]] bool                            SetLightPlacerRoute(bool a_lightPlacerDraws);  // the route global every Light Placer row waits on (his answer Q7); false = it could not be made
 	void                                          SaveSettings();
+	[[nodiscard]] bool                            IniUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
 	void                                          SetSetting(std::size_t a_index, int a_value, bool a_save = true);
 	[[nodiscard]] std::vector<Setting>&           Settings();
 	[[nodiscard]] const std::vector<MenuNote>&    Notes();
@@ -171,6 +186,7 @@ namespace Plugin
 	[[nodiscard]] bool StreamLightsOn();                                                                 // StreamLights.cpp: the setting
 	void               ApplyStreamLights(bool a_log);                                                    // StreamLights.cpp: the setting, on or off
 	void               DropStreamLights();                                                               // a game loads, or a new one starts: every row and ward light the old game had
+	void               StreamsSaveLoading(bool a_loading) noexcept;                                      // true at kPreLoadGame, false at the post-load: no 3D load noted between
 	void               StreamLightsFrame();                                                              // StreamLights.cpp: once a frame, what a loader thread left to do
 	void               ApplyLightStrength(bool a_log, bool a_quiet = false);                             // LightCopies.cpp: the sliders onto the copies (a flicker's Brightness as it is drawn); a_quiet: a daylight step, no log line
 	void               RequestRefresh();                                                                 // LightCopies.cpp: RefreshLights at the next frame, on the main thread
@@ -217,24 +233,14 @@ namespace Plugin
 	// LightCopies.cpp to swap each pair at once when the setting moves
 	[[nodiscard]] ConfigText::Twin DynamicTwinOf(const std::string& a_configAndLight);
 
-	// ------------------------------------------------------------------ LightPlacerQueue.cpp: stray lights of ours, the scene's queue
+	// ------------------------------------------------------------------ LightPlacerQueue.cpp: the scene's queue, Light Placer's version
 	// the scene's lights waiting to be added, copied under the scene's queue lock (the game and Light Placer add to it)
 	[[nodiscard]] std::vector<RE::NiPointer<RE::BSLight>> QueuedLights(RE::ShadowSceneNode* a_scene);
-	void                                                  WatchStrayLights();  // at data load, with Light Placer loaded
-	void                                                  StrayLightLooks();   // once a frame, main thread: returns at once with no look asked
-	enum class StrayWhy : std::uint8_t
-	{
-		kEffectEnd,
-		kAction,
-		kBodyGone,
-		kArtStart,
-		kCount,
-	};
-	inline constexpr std::array<const char*, static_cast<std::size_t>(StrayWhy::kCount)> kStrayWhyNames{ "effect end", "action", "body gone", "art start" };
-	void                                                                                 NoteStrayLook(StrayWhy a_why) noexcept;  // any thread: what can leave a light of ours with no node
-	[[nodiscard]] std::uint32_t                                                          StrayNotes(std::size_t a_why) noexcept;  // devbench's instrument: each kind's count
-	void                                                                                 ForgetStrayLights();                     // a game loads: the last place seen is the old game's
-	void                                                                                 DropHandBudget();                        // LightCopies.cpp, a game loads: the casting lights the budget put out are the old game's
+	void                                                  CheckLightPlacer();                       // at data load: a log line when Light Placer is older than 5.2.0
+	void                                                  DropHandBudget();                         // LightCopies.cpp, a game loads: the casting lights the budget put out are the old game's
+	void                                                  ParkHandBudget();                         // a save's pre-load: the put-out list set aside, so no new light meets an old address
+	[[nodiscard]] RE::TESObjectLIGH*                      DarkLightOf(RE::TESObjectLIGH* a_light);  // StreamLights.cpp, main thread: its dark copy, made once (none for none)
+	void                                                  UnparkHandBudget();                       // the save did not load: the old world's put-out list back
 
 	// ------------------------------------------------------------------ RecordLights.cpp: the game's own light records (no Light Placer)
 	void                             DecideRecordRoute();      // before ReadCoverage, after ReadLighting: Vanilla / ENB, or no Light Placer
@@ -264,6 +270,7 @@ namespace Plugin
 	// Events.cpp: SKSE's weapon draw events - the actors with drawn hands, for the record route's per-actor passes
 	void                                         WatchDraws();                                   // data load, record route
 	void                                         WatchActors3D();                                // data load: each actor's 3D, in and out, and the loading screen
+	void                                         TakeBodyNotes();                                // main thread, once a frame: what the 3D slots noted
 	void                                         RefreshDrawn();                                 // main thread, once a frame before the art lights
 	[[nodiscard]] const std::vector<RE::Actor*>& DrawnActors();                                  // this frame's: the player first, then every actor with drawn hands
 	void                                         ForgetDrawn();                                  // a game loads, or a new one starts
@@ -297,13 +304,17 @@ namespace Plugin
 	[[nodiscard]] std::size_t GroundLightsMade();
 	[[nodiscard]] std::size_t GroundLightsLeftHidden();  // GroundLights.cpp: casting lights the game holds hidden on a caster whose hands are down
 	// HerShadow.cpp: with the Bottled Shaders shadow download, both her hands' lights at one point between her hands (one shadow)
-	void               PlaceHerShadow();                                        // the player update, after every pass wrote its fades (main thread)
-	void               WatchBurningBanners();                                   // data load: Burn'em Banners on Vanilla - a burning banner's fire light (BurningBanners.cpp)
-	void               TickBurningBanners();                                    // the player update: the banners the game said started or stopped burning (main thread)
-	void               RetuneBurningBanners();                                  // a slider moved: the burning banners' lights under the new values (main thread)
-	void               DropBurningBanners();                                    // a load or a loading screen: every banner light let go (main thread)
-	void               DropHerShadow();                                         // a game loads, or a new one starts
-	[[nodiscard]] bool IsOurLightPlacerLight(const RE::NiPointLight& a_light);  // LightCopies.cpp: Light Placer's light of one of our copies
+	void                                     PlaceHerShadow();                                             // the player update, after every pass wrote its fades (main thread)
+	void                                     WatchBurningBanners();                                        // data load: Burn'em Banners on Vanilla - a burning banner's fire light (BurningBanners.cpp)
+	void                                     WatchRadiantBow();                                            // data load: our Radiant Bow lights follow its color picks (RadiantBowColors.cpp)
+	[[nodiscard]] std::uint32_t              RadiantBowGeneration();                                       // moves on with each read of its picks
+	[[nodiscard]] std::optional<RE::NiColor> RadiantBowSkyColor(std::string_view a_model, bool a_hazard);  // its Sky impact pick on our light, or none
+	[[nodiscard]] bool                       RadiantBowSkyModel(std::string_view a_model, bool a_hazard);  // one of the two Sky models our rows light
+	void                                     TickBurningBanners();                                         // the player update: the banners the game said started or stopped burning (main thread)
+	void                                     RetuneBurningBanners();                                       // a slider moved: the burning banners' lights under the new values (main thread)
+	void                                     DropBurningBanners();                                         // a load or a loading screen: every banner light let go (main thread)
+	void                                     DropHerShadow();                                              // a game loads, or a new one starts
+	[[nodiscard]] bool                       IsOurLightPlacerLight(const RE::NiPointLight& a_light);       // LightCopies.cpp: Light Placer's light of one of our copies
 	// automatic lights (his go-to pick): a light of ours in a_color, at the middle strength and reach of the tuned
 	// hand lights a_tuned (made once per color, at data load; follows the sliders)
 	[[nodiscard]] RE::TESObjectLIGH* AutoLight(RE::Color a_color, const std::vector<const RE::TESObjectLIGH*>& a_tuned);

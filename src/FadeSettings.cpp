@@ -10,6 +10,7 @@
 // switches hooks read per call are mirrored in atomics whenever the copy changes.
 
 #include "Fade.h"
+#include "SettingsFile.h"
 
 #include <sstream>
 
@@ -20,6 +21,7 @@ namespace Fade
 		std::mutex        gLock;
 		Settings          gSettings;
 		std::atomic<bool> gDebugLog{ false };
+		std::atomic<bool> gUnread{ false };  // the file is there and was not read whole: never written over this session
 
 		void Mirror(const Settings& a_s) noexcept
 		{
@@ -63,7 +65,14 @@ namespace Fade
 		Settings                 s;
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
-		if (std::ifstream in(from); in) {
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over (an old-name
+		// file is never written at all, so the new one may still be made)
+		const auto file = SettingsFile::Whole(from);
+		if (file.Unreadable()) {
+			gUnread = from == Mod::kSettingsPath;
+			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
+		} else if (file.state == SettingsFile::State::kRead) {
+			std::istringstream in(file.text);
 			read = SettingsText::Read(in, s);
 		}
 		for (const auto& p : read.problems) {
@@ -83,8 +92,17 @@ namespace Fade
 			static_cast<int>(s.who), s.dimShader);
 	}
 
+	bool FilesUnread() noexcept { return gUnread.load(std::memory_order_relaxed) || Items::Unread(); }
+
 	void SaveSettings()
 	{
+		if (gUnread) {
+			static std::atomic<bool> told{ false };
+			if (!told.exchange(true)) {
+				SKSE::log::warn("settings: not saved this session - {} was not read whole", Mod::kSettingsPath);
+			}
+			return;
+		}
 		std::ostringstream text;
 		SettingsText::Write(text, Config());
 		// written beside the file, then moved over it: a crash or a full disk mid-write leaves the old settings, never half a file

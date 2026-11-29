@@ -59,6 +59,7 @@ namespace StreamRows
 	bool                           Awake();                                               // something to move or let go: the host's player update calls Frame only while this is true
 	void                           Frame();                                               // main thread
 	void                           DropAll();                                             // kPreLoadGame / kNewGame
+	void                           SaveLoading(bool a_loading) noexcept;                  // true at kPreLoadGame, false at kPostLoadGame: loads between are hung after
 	[[nodiscard]] bool             Claims(RE::FormID a_base);                             // this plugin claimed it
 	[[nodiscard]] std::string_view Owner(RE::FormID a_base);                              // the module that draws it: the first carrier in the rank that claims it
 	[[nodiscard]] bool             IsRowLight(const RE::NiLight* a_light);

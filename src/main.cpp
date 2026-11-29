@@ -51,6 +51,7 @@
 //                      shared word for word with our other plugins
 
 #include "BeamRow.h"
+#include "EffectElements.h"
 #include "Fade.h"
 #include "FloorLightFix.h"
 #include "GroundElement.h"
@@ -118,12 +119,14 @@ namespace
 			"How far every other spell left on the ground reaches, on top of GroundReach.", GroundElement::gTune.elementReach[0]);
 		LoadSettings();  // first: Light Placer reads the settings' globals in its conditions
 		ReadLighting();  // before pass 0: on ENB and Vanilla its lights are made plain
+		// the element each model's own magic effects give it (their keywords, else their resist values): the nature switches ask it first
+		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		RegisterMenu();
 		Fade::OnDataLoaded();  // the fading module: lights follow charge and magicka (its own settings, rules, hooks, menu pages)
 		RegisterMenuTail();    // Lights by Item / Spell, then Performance last, below the fading pages (his order 2026-10-20)
 		LightSettings();
 		MakeLightCopies();                   // after pass 0 (the copies take its flags), before Light Placer reads its configs
-		WatchStrayLights();                  // a light of ours left in the scene with no node (LightPlacerQueue.cpp)
+		CheckLightPlacer();                  // Light Placer 5.2.0 or newer (LightPlacerQueue.cpp)
 		VaerSwirls();                        // pass 7: VAER Reborn's swirls - the settings are loaded by now (HIS CALL)
 		Wards();                             // before pass 1: an effect it silences must not be followed by the casting-light pass
 		DecideRecordRoute();                 // Vanilla / ENB, or no Light Placer: the configs light the game's own light records (RecordLights.cpp)
@@ -142,6 +145,7 @@ namespace
 		}
 		WatchWeaponGlows();     // a glowing weapon's light at the weapon's middle on every route (HerShadow.cpp)
 		WatchBurningBanners();  // Burn'em Banners: a burning banner's fire light where that mod gives none (Vanilla)
+		WatchRadiantBow();      // Radiant Bow: our lights on its bow and Sky Rune follow its color picks
 		if (cov.files == 0) {
 			SKSE::log::warn(
 				"no Illuminated configs were found under Data\\LightPlacer: passes 1 to 4 skipped (pass 0, VAER, the wards and "
@@ -192,14 +196,39 @@ namespace
 		ForgetDrawn();
 		DropHerShadow();
 		DropStreamLights();
-		ForgetStrayLights();
-		DropHandBudget();
 		DropFleshRoots();
 		Fade::OnGameLoading();
 	}
 
+	// with RELight - Spell Lighting NG installed too, neither mod runs and one message tells the player to remove one: the two light
+	// the same spells, so both at once would light everything twice (RELight shows the same box)
+	std::atomic<bool> gBothLightingMods{ false };
+
+	// RELight's DLL: its name since 2.6, or RelightSpellAddon.dll up to 2.5
+	[[nodiscard]] HMODULE RelightModule()
+	{
+		const auto module = GetModuleHandleA("RELightSpellLightingNG.dll");
+		return module ? module : GetModuleHandleA("RelightSpellAddon.dll");
+	}
+
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
 	{
+		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && RelightModule()) {
+			gBothLightingMods = true;
+			SKSE::log::critical("RELight - Spell Lighting NG is installed too: Illuminated - Spell Lighting NG does not run this session");
+		}
+		if (gBothLightingMods) {
+			// RELight from 4.2 shows the one box itself; an older RELight runs on and says nothing, so the box is ours then
+			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
+				std::array<wchar_t, MAX_PATH> path{};
+				const auto                    module = RelightModule();
+				const auto                    version = module && GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0 ? REL::GetFileVersion(path.data()) : std::nullopt;
+				if (!version || *version < REL::Version(4, 2, 0, 0)) {
+					RE::DebugMessageBox("Illuminated - Spell Lighting NG and RELight - Spell Lighting NG are both installed, so Illuminated does not run. Remove one of them.");
+				}
+			}
+			return;
+		}
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			Fade::OnPluginLoad();  // every editor ID comes from powerofthree's Tweaks (required): the log says whether it keeps them
@@ -211,15 +240,21 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			StreamsSaveLoading(true);  // the old world's loads still finishing are not noted from here to the post-load
 			ForgetOldGame();
+			ParkHandBudget();
 			LightKit::Cost::Reset();  // the worst times start again with each game
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
+			StreamsSaveLoading(false);
 			// a save that did not load (SKSE passes its success as the data) leaves the old game: what kPreLoadGame let go comes back
 			if (a_msg->type == SKSE::MessagingInterface::kPostLoadGame && !a_msg->data) {
 				SKSE::log::warn("the save did not load: this game's lights are made again");
 				RenewAfterFailedLoad();
+				UnparkHandBudget();  // the old world stays: a far caster's light the budget put out comes back when he walks near
+			} else {
+				DropHandBudget();
 			}
 			// a save holds the plugin's globals as they were when it was made; the settings file is the truth
 			ApplyGlobals();

@@ -93,8 +93,10 @@ namespace MenuStyle
 	{
 		using namespace ImGuiMCP;
 		Spacing();
+		// made before the font is pushed: a throw here leaves no font on the stack
+		const auto icon = FontAwesome::UnicodeToUtf8(a_icon);
 		FontAwesome::PushSolid();
-		TextColored(gTheme.accent, "%s", FontAwesome::UnicodeToUtf8(a_icon).c_str());
+		TextColored(gTheme.accent, "%s", icon.c_str());
 		FontAwesome::Pop();
 		SameLine();
 		TextColored(gTheme.accent, "%s", a_text);
@@ -109,6 +111,21 @@ namespace MenuStyle
 		TextColored(kMuted, "%s", a_text);
 		PopTextWrapPos();
 	}
+
+	// a line the player must see (a settings file that could not be read): wrapped, in the warning red
+	inline void Warning(const char* a_text)
+	{
+		using namespace ImGuiMCP;
+		PushTextWrapPos(0.0f);
+		TextColored(kBad, "%s", a_text);
+		PopTextWrapPos();
+	}
+
+	// the line every page of a mod shows while one of its settings files is held unread (SettingsFile.h): its changes work this
+	// session and are not saved, so the player's file is never written over with defaults
+	inline constexpr const char* kUnreadNotice =
+		"A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, "
+		"and the file is left as it was.";
 
 	// a hover tooltip on the item just drawn, wrapped to a readable width so a long one never runs past the screen
 	inline void Tip(const char* a_text)

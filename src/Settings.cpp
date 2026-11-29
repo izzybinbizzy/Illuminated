@@ -12,6 +12,7 @@
 #include "Fade.h"
 #include "EnbShaderLights.h"
 #include "Plugin.h"
+#include "SettingsFile.h"
 #include "StrangeRunes.h"
 
 #include <fstream>
@@ -159,6 +160,8 @@ namespace Plugin
 						gSettings.push_back(std::move(s));
 					} else if (!s.id.empty() && !shapeOk) {
 						SKSE::log::warn("[SETTING-SKIPPED] {} in {} | its choices or slider range do not fit", s.id, Fade::PathText(a_file.filename()));
+					} else if (!s.id.empty()) {
+						SKSE::log::info("[SETTING-SKIPPED] {} in {} | another settings file read first has this setting", s.id, Fade::PathText(a_file.filename()));
 					}
 				} else if (kind == "light") {
 					LightCopy c;
@@ -232,12 +235,20 @@ namespace Plugin
 			return RegisterEditorID(g, a_id) && RE::TESForm::LookupByEditorID<RE::TESGlobal>(a_id) == g ? g : nullptr;
 		}
 
+		// the file is there and was not read whole (locked, UTF-16, too big, cut short): the defaults this session, never written over
+		std::atomic_bool gIniUnread{ false };
+
 		std::map<std::string, std::map<std::string, std::string>> ReadIni()
 		{
 			std::map<std::string, std::map<std::string, std::string>> out;
-			std::ifstream                                             in(IniPath());
-			std::string                                               line, section;
-			bool                                                      first = true;
+			const auto                                                file = SettingsFile::Whole(IniPath());
+			if (file.Unreadable() && !gIniUnread.exchange(true)) {
+				SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is",
+					Fade::PathText(IniPath()), file.why);
+			}
+			std::istringstream in(file.text);
+			std::string        line, section;
+			bool               first = true;
 			while (std::getline(in, line)) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section, then be saved over
@@ -553,13 +564,27 @@ namespace Plugin
 		return gRoute != nullptr;
 	}
 
+	bool IniUnread() noexcept { return gIniUnread.load(std::memory_order_relaxed); }
+
 	void SaveSettings()
 	{
+		if (gIniUnread) {
+			static std::atomic_bool told{ false };
+			if (!told.exchange(true)) {
+				SKSE::log::warn("settings: not saved this session - {} was not read whole", Fade::PathText(IniPath()));
+			}
+			return;
+		}
 		std::lock_guard l{ gSettingsLock };
 		std::error_code ec;
 		fs::create_directories(IniPath().parent_path(), ec);
 		// keep every line of a section this plugin does not own
-		const auto         old = ReadIni();
+		const auto old = ReadIni();
+		// the re-read just now may have found the file unreadable: then it is not written over either
+		if (gIniUnread) {
+			SKSE::log::warn("settings: not saved this session - {} could not be read again before the save", Fade::PathText(IniPath()));
+			return;
+		}
 		std::ostringstream out;  // written beside the file and moved over it (below)
 		out << "[" << kSettingsSection << "]\n";
 		for (const auto& s : gSettings) {

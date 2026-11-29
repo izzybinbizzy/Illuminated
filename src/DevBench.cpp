@@ -31,7 +31,7 @@ namespace Plugin
 		constexpr const char* kKey = "illuminated";
 
 		constexpr const char* kInspect =
-			R"json({"description":"Illuminated - every setting's value, and every light copy (id, base light, flicker, the fade, radius and cutoff it holds now and the ones it was made with). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
+			R"json({"description":"Illuminated - every setting's value, and every light copy (id, its own form id in hex, base light, flicker, the fade, radius and cutoff it holds now and the ones it was made with). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
 
 		constexpr const char* kTool =
 			R"json({"description":"Illuminated (spell, weapon and effect lights on Vanilla, ENB or Community Shaders, with an SKSE menu): change its settings. action=setting sets one setting by its id or INI key to a whole number exactly as the menu does (saved, applied at the next frame) and replies with the value it now holds; action=settings lists every setting with its id, INI key, value, range and menu page; action=item sets one spell's or weapon's Lights by Item choice (form, choice = auto, off or r,g,b) as the page does; action=lights lists every light hung on the player (its place from her root, fade, radius x / y / size, diffuse, culled, the two words Community Shaders reads: flags and cutoff), read only; action=menupage value=<page index, -1 closes> draws one menu page in a window of its own for a test (never saved). Read the lights with inspect kind=illuminated.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["setting","settings","item","lights","menupage"]},"key":{"type":"string","description":"setting: a setting id or INI key (action=settings lists them)"},"value":{"type":"number","description":"setting: a whole number (a switch 0/1, a choice's index, a slider's percent)"},"form":{"type":"string","description":"item: the spell's or weapon's form id, e.g. 0x0002B96B"},"choice":{"type":"string","description":"item: auto, off, or a color r,g,b (0-255 each)"}},"required":["action"]}})json";
@@ -52,7 +52,8 @@ namespace Plugin
 			out["copies"] = json::array();
 			for (const auto& c : LightCopies()) {
 				if (c.form) {
-					out["copies"].push_back({ { "id", c.id }, { "base", c.base }, { "flicker", c.flicker }, { "fade", c.form->fade },
+					// formId: the copy's own id, so a test can look it up again after a load (the audit's S30)
+					out["copies"].push_back({ { "id", c.id }, { "formId", std::format("{:08X}", c.form->GetFormID()) }, { "base", c.base }, { "flicker", c.flicker }, { "fade", c.form->fade },
 						{ "radius", c.form->data.radius }, { "cutoff", c.form->data.fallofExponent }, { "madeFade", c.startFade },
 						{ "madeRadius", c.startRadius }, { "madeCutoff", c.startCutoff } });
 				}
@@ -64,10 +65,6 @@ namespace Plugin
 						{ "usMax", s.usMax.load(std::memory_order_relaxed) },
 						{ "calls", s.calls.load(std::memory_order_relaxed) } });
 				}
-			}
-			out["strayNotes"] = json::object();  // what armed the stray look, by kind (LightPlacerQueue.cpp)
-			for (std::size_t i = 0; i < kStrayWhyNames.size(); ++i) {
-				out["strayNotes"][kStrayWhyNames[i]] = StrayNotes(i);
 			}
 			return out;
 		}
