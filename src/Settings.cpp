@@ -582,6 +582,7 @@ namespace Plugin
 		const auto old = ReadIni();
 		// the re-read just now may have found the file unreadable: then it is not written over either
 		if (gIniUnread) {
+			SKSE::log::warn("settings: not saved this session - {} could not be read again before the save", Fade::PathText(IniPath()));
 			return;
 		}
 		std::ostringstream out;  // written beside the file and moved over it (below)
