@@ -121,7 +121,6 @@ namespace Fade::Items
 		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
 		// at data load only
 		std::vector<std::string> gKeptLines;
-		constexpr std::size_t    kMostKeptLines = 4096;
 		std::atomic<bool>        gItemsUnread{ false };  // the file is there and was not read whole: never written over this session
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
 		// Illuminated #6 / RELight #8: a color drag changes the choice every frame)
@@ -552,9 +551,7 @@ namespace Fade::Items
 			const auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
 			if (!id || !catalog->ids.contains(id)) {
 				++missing;  // not in this load order, or not an item the list holds: kept for the next save, as written
-				if (gKeptLines.size() < kMostKeptLines) {
-					gKeptLines.emplace_back(t);
-				}
+				gKeptLines.emplace_back(t);
 				continue;
 			}
 			const auto c = ParseChoice(t.substr(eq + 1));
