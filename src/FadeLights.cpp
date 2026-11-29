@@ -97,12 +97,12 @@ namespace Fade
 		// (BeforeShaderDetach), so an entry here always names a live effect and its add-ons
 		struct ShaderSeen
 		{
-			RE::ShaderReferenceEffect* effect{ nullptr };
-			Glow::Scaled               fill, rim;
-			RE::NiAVObject*            enbGlow{ nullptr };  // ENB Lights For Effect Shaders' particle add-on on this glow, one of the effect's own
-			Glow::Scaled               glowScale;
-			bool                       enbSearched{ false };
-			std::uint32_t              frame{ 0 };
+			RE::ShaderReferenceEffect*    effect{ nullptr };
+			Glow::Scaled                  fill, rim;
+			RE::NiPointer<RE::NiAVObject> enbGlow;  // ENB Lights For Effect Shaders' particle add-on node, held: the effect may rebuild its add-ons
+			Glow::Scaled                  glowScale;
+			bool                          enbSearched{ false };
+			std::uint32_t                 frame{ 0 };
 		};
 
 		constexpr std::string_view kEnbGlowNode = "po3_ENBLightGlow";
@@ -1626,7 +1626,7 @@ namespace Fade
 			seen.enbSearched = true;
 			for (const auto& addon : a_effect->addonObjects) {
 				if (auto* node = addon ? addon->GetObjectByName(kEnbGlowNode) : nullptr) {
-					seen.enbGlow = node;
+					seen.enbGlow.reset(node);
 					break;
 				}
 			}

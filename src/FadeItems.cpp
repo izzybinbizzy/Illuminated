@@ -528,8 +528,8 @@ namespace Fade::Items
 		// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
 		// file is never written at all, so one that cannot be read leaves the new file free to be made
 		const auto file = SettingsFile::Whole(from);
+		gItemsUnread.store(file.Unreadable() && from == Mod::kItemsPath, std::memory_order_relaxed);
 		if (file.Unreadable()) {
-			gItemsUnread.store(from == Mod::kItemsPath, std::memory_order_relaxed);
 			SKSE::log::warn("lights by item: {} is there but {}: no choice is read from it this session", from, file.why);
 		}
 		std::istringstream in(file.text);
@@ -944,7 +944,17 @@ namespace Fade::Items
 				}
 				// the file's lines for these were kept as unknown if it has been read already: read again, they find their items
 				if (added && built) {
+					// the choices made since the last save are not in the file yet: kept over what the file says
+					std::unordered_map<RE::FormID, Choice> unsaved;
+					{
+						std::lock_guard lock(gLock);
+						unsaved = gChoices;
+					}
 					Load();
+					std::lock_guard lock(gLock);
+					// from the file only the lines the new items found; every other choice is the one in memory
+					std::erase_if(gChoices, [&unsaved](const auto& a_entry) { return !IsExternal(a_entry.first) || unsaved.contains(a_entry.first); });
+					gChoices.insert(unsaved.begin(), unsaved.end());
 				}
 			});
 		}

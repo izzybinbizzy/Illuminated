@@ -199,7 +199,8 @@ namespace Plugin
 			bool a_hers, const RE::NiColor* a_hue = nullptr, float a_fec = 1.0f)
 		{
 			auto* root = a_model ? a_model->AsNode() : nullptr;
-			if (!a_key || !root || !a_record) {
+			// a model with no parent left the world (its art finished after the game's lock was let go): nothing is hung on it
+			if (!a_key || !root || !root->parent || !a_record) {
 				return;
 			}
 			auto& kept = gKept[a_key];
