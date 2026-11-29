@@ -530,8 +530,11 @@ namespace Fade::Items
 			// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
 			// file is never written at all, so one that cannot be read leaves the new file free to be made
 			const auto file = SettingsFile::Whole(from);
-			gItemsUnread.store(file.Unreadable() && from == Mod::kItemsPath, std::memory_order_relaxed);
 			if (file.Unreadable()) {
+				// set for the session: a later read of a repaired file is never written over with what this session missed
+				if (from == Mod::kItemsPath) {
+					gItemsUnread.store(true, std::memory_order_relaxed);
+				}
 				SKSE::log::warn("lights by item: {} is there but {}: no choice is read from it this session", from, file.why);
 			}
 			std::istringstream in(file.text);
@@ -919,6 +922,7 @@ namespace Fade::Items
 			LightKit::Guarded("lights by item: added items", [&]() {
 				const std::string group = a_group ? a_group : "";
 				bool              added = false, built = false;
+				RE::FormID        firstNew = 0, endNew = 0;  // the ids these items took
 				{
 					std::lock_guard write(gCatalogWrite);
 					Catalog         next = *CatalogNow();
@@ -946,25 +950,32 @@ namespace Fade::Items
 						}
 					}
 					added = next.external.size() != before;
+					firstNew = kExternalFirst + static_cast<RE::FormID>(before);
+					endNew = kExternalFirst + static_cast<RE::FormID>(next.external.size());
 					built = next.built;
 					if (added) {
 						Publish(std::move(next));
 					}
 				}
-				// the file's lines for these were kept as unknown if it has been read already: read again, they find their items
-				if (added && built) {
-					// the choices made since the last save are not in the file yet: kept over what the file says
-					std::lock_guard lock(gLock);
-					const auto      unsaved = gChoices;
-					ReadUnderLock();
-					// from the file only the lines the new items found; every other choice is the one in memory
-					std::erase_if(gChoices, [&unsaved](const auto& a_entry) { return !IsExternal(a_entry.first) || unsaved.contains(a_entry.first); });
-					gChoices.insert(unsaved.begin(), unsaved.end());
-					// told after the merge: a light that read the file's choices during the reload reads these
-					gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
-					gGeneration.fetch_add(1, std::memory_order_relaxed);
-					gChoiceGeneration.fetch_add(1, std::memory_order_relaxed);
+				// the file's lines for these were kept as unknown if it has been read already: read again, they find their items. On the
+				// main thread, where the file's keys may be looked up in the game (this call can come from any thread)
+				auto* tasks = added && built ? SKSE::GetTaskInterface() : nullptr;
+				if (!tasks) {
+					return;
 				}
+				tasks->AddTask([firstNew, endNew]() {
+					LightKit::Guarded("lights by item: added items read", [firstNew, endNew]() {
+						std::lock_guard lock(gLock);
+						const auto      unsaved = gChoices;
+						ReadUnderLock();
+						// from the file only the lines of the items just added; every other choice is the one in memory, an Auto reset too
+						std::erase_if(gChoices, [firstNew, endNew](const auto& a_entry) { return a_entry.first < firstNew || a_entry.first >= endNew; });
+						gChoices.insert(unsaved.begin(), unsaved.end());
+						gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
+						// told after the merge, and saved again: the file does not hold the choices kept from memory
+						MarkChanged();
+					});
+				});
 			});
 		}
 

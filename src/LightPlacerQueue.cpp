@@ -32,7 +32,18 @@ namespace Plugin
 		if (!info || REL::Version::unpack(info->version) >= REL::Version{ 5, 2, 0 }) {
 			return;
 		}
-		const auto have = REL::Version::unpack(info->version).string();
+		// Light Placer's SE / VR query reports its major number only (5): the DLL's own file version tells 5.2.0 from 5.1
+		std::optional<REL::Version> file;
+		if (const auto module = GetModuleHandleW(L"po3_LightPlacer.dll")) {
+			std::array<wchar_t, MAX_PATH> path{};
+			if (GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0) {
+				file = REL::GetFileVersion(path.data());
+			}
+		}
+		if (file && *file >= REL::Version{ 5, 2, 0 }) {
+			return;
+		}
+		const auto have = (file ? *file : REL::Version::unpack(info->version)).string();
 		SKSE::log::error("light placer: Illuminated needs 5.2.0 or newer, this one reads as {}", have);
 		// one box at data load, Po3Tweaks' way: an older Light Placer skips every file of ours holding CenterOnBounds, spells included.
 		// Not on 1.5.97, where SKSE packs the number differently and it reads lower

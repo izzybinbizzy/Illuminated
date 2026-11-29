@@ -1111,7 +1111,12 @@ namespace Fade
 				});
 				// a read that threw is asked again by the next pass
 				if (!read) {
-					gBoxesAsked.store(false, std::memory_order_relaxed);
+					// the same session asks again on its next frame with gems; an old session's failed task leaves the new one's ask alone
+					const std::scoped_lock lock{ gBoxLock };
+					if (session == gHudSession.load(std::memory_order_relaxed)) {
+						gHudNew.store(true, std::memory_order_relaxed);
+						gBoxesAsked.store(false, std::memory_order_relaxed);
+					}
 				}
 			});
 		}

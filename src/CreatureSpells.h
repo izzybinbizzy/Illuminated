@@ -213,6 +213,19 @@ namespace CreatureSpells
 				note(projectile->data.explosionType, a_projectiles.contains(projectile));
 			}
 		}
+		// a hazard an explosion places on impact belongs to that explosion's users: noted beside its direct spawns, so a person's
+		// use of either keeps it ours (CommonLib types the field as a reference; the record holds a base form)
+		std::vector<std::pair<const RE::TESForm*, bool>> placed;
+		for (const auto& [form, creatureOnly] : theirs) {
+			const auto* explosion = form ? form->As<RE::BGSExplosion>() : nullptr;
+			const auto* object = explosion ? reinterpret_cast<const RE::TESForm*>(explosion->data.impactPlacedObject) : nullptr;
+			if (const auto* hazard = object ? object->As<RE::BGSHazard>() : nullptr) {
+				placed.emplace_back(hazard, creatureOnly);
+			}
+		}
+		for (const auto& [hazard, creatureOnly] : placed) {
+			note(hazard, creatureOnly);
+		}
 		std::unordered_set<const RE::TESForm*> out;
 		for (const auto& [form, creatureOnly] : theirs) {
 			if (creatureOnly) {

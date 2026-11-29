@@ -579,7 +579,11 @@ namespace Plugin
 		std::error_code ec;
 		fs::create_directories(IniPath().parent_path(), ec);
 		// keep every line of a section this plugin does not own
-		const auto         old = ReadIni();
+		const auto old = ReadIni();
+		// the re-read just now may have found the file unreadable: then it is not written over either
+		if (gIniUnread) {
+			return;
+		}
 		std::ostringstream out;  // written beside the file and moved over it (below)
 		out << "[" << kSettingsSection << "]\n";
 		for (const auto& s : gSettings) {

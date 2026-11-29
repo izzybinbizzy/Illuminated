@@ -198,6 +198,10 @@ namespace SettingsFile
 		if (in.gcount() != static_cast<std::streamsize>(size)) {
 			return { State::kUnreadable, {}, "it stopped part way" };
 		}
+		// a file that grew after its size was read (another program writing it) is not whole yet
+		if (in.peek() != std::char_traits<char>::eof()) {
+			return { State::kUnreadable, {}, "it was being written while it was read" };
+		}
 		return Judge(std::move(text));
 	}
 }

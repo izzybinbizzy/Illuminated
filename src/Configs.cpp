@@ -334,7 +334,9 @@ namespace Plugin
 		const auto root = fs::current_path() / "Data" / "LightPlacer";
 		// the error code form throughout: a folder that cannot be stepped into (locked, broken under MO2's virtual
 		// files) ends the walk instead of throwing out of the game's message handler
-		const auto readFolder = [](const fs::path& a_dir, std::string_view a_name, const auto& a_read) {
+		// a_lightPlacer: a folder Light Placer reads too, so a file is taken exactly as it takes one (its Manager.cpp: an exact ".json");
+		// our own Streams folder, which Light Placer never reads, takes any case
+		const auto readFolder = [](const fs::path& a_dir, std::string_view a_name, bool a_lightPlacer, const auto& a_read) {
 			std::error_code ec;
 			if (!fs::is_directory(a_dir, ec)) {
 				return;
@@ -342,8 +344,8 @@ namespace Plugin
 			for (auto it = fs::recursive_directory_iterator(a_dir, fs::directory_options::skip_permission_denied, ec);
 				!ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
 				std::error_code one;  // one unreadable entry is skipped, the walk goes on
-				// exactly as Light Placer takes a file (its Manager.cpp: an exact ".json"): a ".JSON" it never reads lights nothing
-				if (it->is_regular_file(one) && it->path().extension() == ".json") {
+				const auto      ext = it->path().extension();
+				if (it->is_regular_file(one) && (a_lightPlacer ? ext == ".json" : Lower(Fade::PathText(ext)) == ".json")) {
 					// each file on its own: one whose reading fails part way (its memory included) is named, and the next is read
 					try {
 						a_read(it->path());
@@ -358,14 +360,14 @@ namespace Plugin
 			}
 		};
 		for (const auto folder : { kOurFolder, kCSFolder }) {
-			readFolder(LightPlacerDir(folder), folder, [&](const fs::path& a_file) {
+			readFolder(LightPlacerDir(folder), folder, true, [&](const fs::path& a_file) {
 				ReadConfig(a_file, gCoverage, false, folder == kOurFolder ? ConfigText::ConfigName(a_file, root) : std::string{});
 			});
 		}
 		// the beam rows (lagen move_beams): Data\SKSE\Plugins\Illuminated\Streams, a folder Light Placer never reads
 		decltype(gStreamRows){}.swap(gStreamRows);
 		decltype(gCloudModels){}.swap(gCloudModels);
-		readFolder(OurFolder() / "Streams", "the Streams folder", [](const fs::path& a_file) { ReadConfig(a_file, gCoverage, true); });
+		readFolder(OurFolder() / "Streams", "the Streams folder", false, [](const fs::path& a_file) { ReadConfig(a_file, gCoverage, true); });
 		const double total = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
 		const auto   dynamic = std::ranges::count_if(gTwinRows, [](const auto& a_kv) { return ConfigText::TwinOf(a_kv.second) == ConfigText::Twin::kDynamic; });
 		SKSE::log::info(

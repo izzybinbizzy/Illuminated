@@ -1112,9 +1112,9 @@ namespace Plugin
 			}
 			// a copy of one of the game's 20 magic lights takes pass 0's dynamic flag and flicker strength, which its rows cannot state
 			if (const auto* look = PassZeroLookOf(base)) {
-				if (look->dynamic) {
-					copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(copy->data.flags.underlying() | static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic));
-				}
+				const auto dynamic = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic);
+				const auto flags = copy->data.flags.underlying();
+				copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(look->dynamic ? flags | dynamic : flags & ~dynamic);
 				copy->data.flickerIntensityAmplitude = look->flickerIntensity;
 				copy->data.flickerMovementAmplitude = look->flickerMovement;
 			}
