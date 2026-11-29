@@ -242,7 +242,7 @@ namespace Plugin
 		// release by its root's address: gLive holds that root until the drop, so the address is the same 3D's when its turn comes
 		std::vector<RE::FormID>            gToHang;
 		std::vector<const RE::NiAVObject*> gToDrop;
-		std::uint32_t                                 gSweepClock = 0;  // frames since the last sweep (main thread)
+		std::uint32_t                      gSweepClock = 0;  // frames since the last sweep (main thread)
 
 		// every ward belongs to Dynamic Wards: when that mod is here, this pass does not light a ward
 		bool WardLightsOn()
@@ -700,7 +700,7 @@ namespace Plugin
 	void DropStreamLights()
 	{
 		StreamRows::DropAll();
-		auto* scene = LightKit::Scene();
+		auto*           scene = LightKit::Scene();
 		std::lock_guard l{ gLiveLock };
 		ForgetIf(scene, [](const Live&) { return true; });
 		gToHang.clear();

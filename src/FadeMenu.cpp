@@ -1047,13 +1047,15 @@ namespace Fade
 			return;
 		}
 		// under the mod's own section; the colour scheme is the plugin's (its Menu.cpp sets it first): one DLL, one theme
-		SKSEMenuFramework::SetSection(Translation::MenuName(Mod::kName));
 		// the mod's own pages up to Configs come before these; Choose Your Own Color and the rest after them (its RegisterMenuTail)
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("HUD"), LightKit::GuardedDraw<RenderHudSettings>);
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Fading"), LightKit::GuardedDraw<RenderSettings>);
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName(Mod::kName));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("HUD"), LightKit::GuardedDraw<RenderHudSettings>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Fading"), LightKit::GuardedDraw<RenderSettings>);
 #ifdef FADE_DEBUG_PAGE
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Fading - debug"), LightKit::GuardedDraw<RenderDebug>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Fading - debug"), LightKit::GuardedDraw<RenderDebug>);
 #endif
+		});
 		SKSEMenuFramework::AddHudElement(LightKit::GuardedDraw<RenderHud>);
 		SKSE::log::info("settings pages added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}

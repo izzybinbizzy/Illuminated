@@ -15,6 +15,7 @@
 #include <atomic>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "Fade.h"
 #include "Plugin.h"
@@ -669,7 +670,8 @@ namespace Plugin
 		MenuStyle::gTheme = MenuStyle::MakeTheme(0xFFC94D);  // candle gold
 		// the framework may keep the pointer: the text lives for the whole session (a temporary's c_str() would dangle)
 		static const std::string kSection(kOurFolder);
-		SKSEMenuFramework::SetSection(Translation::MenuName(kSection.c_str()));
+		// the pages are added on the main thread, where their names are read off the game's translator (Translation::WhenReady)
+		std::vector<std::pair<const char*, SKSEMenuFramework::Model::RenderFunction>> added;
 		// Praedy's Staves only with Praedy's Staves AIO loaded (its settings file ships in the main download since the merge, so
 		// only its plugin says it is installed: "Praedy's StavesAIO..." - read off his install, the Legacy of the Dragonborn
 		// version -, or a Patch Hub patch, "Praedystaves..." / "PraedyStaves...", which needs it as a master - his "yes, fix it"
@@ -680,7 +682,7 @@ namespace Plugin
 			if (gPages[i] == kItemsPage) {
 				gItemsAt = i;
 				// his order: "an entirely new main menu ... search for the weapon/spell and change it's lights" (FadeItems.cpp)
-				SKSEMenuFramework::AddSectionItem(Translation::MenuName(kItemsPage.data()), LightKit::GuardedDraw<ItemsPage>);
+				added.emplace_back(kItemsPage.data(), LightKit::GuardedDraw<ItemsPage>);
 				continue;
 			}
 			if (gPages[i] == kPerformancePage) {
@@ -690,8 +692,14 @@ namespace Plugin
 				SKSE::log::info("menu: no Praedy's Staves AIO plugin loaded - its page is left out");
 				continue;
 			}
-			SKSEMenuFramework::AddSectionItem(Translation::MenuName(gPages[i].c_str()), kPageFunctions[i]);
+			added.emplace_back(gPages[i].c_str(), kPageFunctions[i]);
 		}
+		Translation::WhenReady([added = std::move(added)]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName(kSection.c_str()));
+			for (const auto& [name, draw] : added) {
+				SKSEMenuFramework::AddSectionItem(Translation::MenuName(name), draw);
+			}
+		});
 		gTestWindow = SKSEMenuFramework::AddWindow(LightKit::GuardedDraw<DrawTestWindow>, false);
 		SKSE::log::info("menu: {} page(s) added to SKSE Menu Framework {}", gPages.size(), SKSEMenuFramework::GetMenuFrameworkVersion());
 	}
@@ -703,15 +711,17 @@ namespace Plugin
 			return;
 		}
 		static const std::string kSection(kOurFolder);
-		SKSEMenuFramework::SetSection(Translation::MenuName(kSection.c_str()));
-		for (std::size_t i = 0; i < gPages.size(); ++i) {
-			if (gPages[i] == kPerformancePage) {
-				SKSEMenuFramework::AddSectionItem(Translation::MenuName(gPages[i].c_str()), kPageFunctions[i]);
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName(kSection.c_str()));
+			for (std::size_t i = 0; i < gPages.size(); ++i) {
+				if (gPages[i] == kPerformancePage) {
+					SKSEMenuFramework::AddSectionItem(Translation::MenuName(gPages[i].c_str()), kPageFunctions[i]);
+				}
 			}
-		}
 #ifdef FADE_DEBUG_PAGE
-		SKSEMenuFramework::SetSection(Translation::MenuName(kSection.c_str()));
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Diagnostics"), LightKit::GuardedDraw<RenderDiagnostics>);
+			SKSEMenuFramework::SetSection(Translation::MenuName(kSection.c_str()));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Diagnostics"), LightKit::GuardedDraw<RenderDiagnostics>);
 #endif
+		});
 	}
 }

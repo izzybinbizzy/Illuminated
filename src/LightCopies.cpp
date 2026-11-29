@@ -94,7 +94,7 @@ namespace Plugin
 		{
 			return (static_cast<std::uint64_t>(a_actor) << 8) | static_cast<std::uint8_t>(a_source);
 		}
-		std::mutex                                   gBudgetLock;
+		std::mutex                                     gBudgetLock;
 		std::unordered_map<std::uint64_t, PutOutLight> gPutOut;
 		std::unordered_map<std::uint64_t, PutOutLight> gPutOutParked;  // the old world's, while a save loads (ParkHandBudget)
 

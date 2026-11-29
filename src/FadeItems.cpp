@@ -96,13 +96,13 @@ namespace Fade::Items
 		struct Catalog
 		{
 			std::vector<Item>                           items;
-			std::unordered_set<RE::FormID>              ids;       // the same items, to refuse a choice for anything else
-			std::vector<Item>                           external;  // another DLL's items, in the order they came
-			std::unordered_map<std::string, RE::FormID> externalIds;  // by key
+			std::unordered_set<RE::FormID>              ids;             // the same items, to refuse a choice for anything else
+			std::vector<Item>                           external;        // another DLL's items, in the order they came
+			std::unordered_map<std::string, RE::FormID> externalIds;     // by key
 			bool                                        built{ false };  // the data load's list is in
 		};
-		std::atomic<std::shared_ptr<const Catalog>> gCatalog{ std::make_shared<const Catalog>() };
-		std::mutex                                  gCatalogWrite;  // one change at a time; readers never wait on it
+		std::atomic<std::shared_ptr<const Catalog>>  gCatalog{ std::make_shared<const Catalog>() };
+		std::mutex                                   gCatalogWrite;  // one change at a time; readers never wait on it
 		[[nodiscard]] std::shared_ptr<const Catalog> CatalogNow() { return gCatalog.load(std::memory_order_acquire); }
 		// a shield of light a spell wears (the Sunlight Targe): shield ARMO -> the spell of the same name, made with the catalog
 		std::unordered_map<RE::FormID, RE::FormID> gShieldSpell;
@@ -573,7 +573,7 @@ namespace Fade::Items
 	void BuildCatalog()
 	{
 		static constexpr const char* kSchools[]{ "Destruction", "Restoration", "Conjuration", "Alteration", "Illusion" };
-		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto*                        dh = RE::TESDataHandler::GetSingleton();
 		if (!dh) {
 			return;
 		}
@@ -634,7 +634,7 @@ namespace Fade::Items
 				continue;
 			}
 			items.push_back({ weapon->GetFormID(), key, name, Lower(name), staff ? "Staves" : bound ? "Bound weapons" :
-																										 "Enchanted weapons",
+																									  "Enchanted weapons",
 				false, false });
 		}
 		std::size_t external = 0;

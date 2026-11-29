@@ -111,7 +111,7 @@ namespace StreamRows
 		// note of ours keeps a projectile alive - one released, or the old world's after a save loads, is looked up as nothing (or as
 		// the live projectile that took its id, judged like any other)
 		std::vector<RE::FormID> gToHang;
-		std::uint32_t                                 gSweepClock = 0;  // frames since the last sweep (main thread)
+		std::uint32_t           gSweepClock = 0;  // frames since the last sweep (main thread)
 		// a projectile that flies while its row cannot hang (RowPark.h): held back by the cap, tried each frame; by its switch, tried
 		// again only when the switches move (Refresh), so a row switched off keeps no pass awake (main thread)
 		RowPark::Parked<RE::NiPointer<RE::TESObjectREFR>> gParked;

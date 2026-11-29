@@ -3,10 +3,11 @@
 //
 // The standard Skyrim translation files: each mod ships Data\Interface\Translations\<name>_ENGLISH.txt (UTF-16 with a byte order
 // mark, one "$Key<TAB>text" line per menu line, made by translationfiles.py from the menu's own lines). A translator copies it to
-// <name>_<LANGUAGE>.txt - the game's own language word: GERMAN, FRENCH, RUSSIAN ... - and changes the text after the tab. At data load
-// CommonLib's SKSE::Translation reads the file of the language the game runs in into the game's own translator, and a menu line is
-// asked of it by its key the first time it is shown. A missing file or line keeps the English; a translation whose placeholders do
-// not match its English line is not used and the log names it (TranslationText.h Usable).
+// <name>_<LANGUAGE>.txt - the game's own language word: GERMAN, FRENCH, RUSSIAN ... - and changes the text after the tab. SKSE reads
+// every such file of the language the game runs in into the game's own translator when the game makes its interface loader, and a
+// menu line is asked of it (CommonLib's SKSE::Translation::Translate) by its key on the main thread the first time it is shown. A
+// missing file or line keeps the English; a translation whose placeholders do not match its English line is not used and the log
+// names it (TranslationText.h Usable).
 #pragma once
 
 #include "TranslationText.h"
@@ -41,9 +42,11 @@ namespace Translation
 			std::mutex                                                          lock;
 			std::string                                                         name;
 			std::unordered_map<std::string, std::string, Hash, std::equal_to<>> lines;   // a line's cache key (CacheKey) -> what the menu shows
-			std::thread::id                                                     main{};  // Load's thread: the game's main thread
+			std::thread::id                                                     main{};  // the game's main thread, the one place the translator is read
 			std::unordered_set<std::string>                                     asked;   // cache keys asked for off it (copied: a caller's text may not outlive the call)
+			std::vector<std::function<void()>>                                  later;   // WhenReady work waiting for the main thread
 			bool                                                                queued{ false };
+			bool                                                                read{ false };  // the main thread has run Load's task
 		};
 
 		[[nodiscard]] inline State& Get()
@@ -70,12 +73,12 @@ namespace Translation
 			return { a_key, Shown::kGuess };
 		}
 
-		// CommonLib's SKSE::Translation::ParseTranslation and ::Translate (our pin, Translation.cpp 46 / 129) take a reference on the
-		// game's translator and do not give it back. It is not given back here either: the game keeps the translator for the whole
+		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) takes a reference on the game's translator and does
+		// not give it back. It is not given back here either: the game keeps the translator for the whole
 		// session, so a reference too many never reaches zero, while one Release too many - a path of the helper that took none, a
 		// CommonLib that fixed its leak - frees the translator under the game
 
-		// the file ParseTranslation opens (its own path and language, Translation.cpp 55-63), through the game's loader, so a file
+		// the file SKSE reads for this mod (CommonLib's ParseTranslation builds the same path, Translation.cpp 55-63), through the game's loader, so a file
 		// packed in an archive is measured too; 0 when there is none. For the log only: a translation of any size is read, as the
 		// game reads its own (holding every line is what a translation file is for)
 		[[nodiscard]] inline std::uint64_t FileBytes(std::string_view a_name, std::string& a_path)
@@ -89,7 +92,41 @@ namespace Translation
 		}
 	}
 
-	// at data load, before the menu is registered: the game's translator reads <a_name>_<its language>.txt. Returns what to log
+	namespace Detail
+	{
+		// on the main thread, once: from here the translator is read only on this thread, then the WhenReady work runs in its order
+		inline void BecomeReady() noexcept
+		{
+			std::vector<std::function<void()>> work;
+			try {
+				auto&           s = Get();
+				std::lock_guard g{ s.lock };
+				s.main = std::this_thread::get_id();
+				s.read = true;
+				s.asked.clear();
+				s.queued = false;
+				work.swap(s.later);
+			} catch (...) {
+			}
+			std::size_t ran = 0;
+			for (auto& job : work) {
+				try {
+					job();
+					++ran;
+				} catch (...) {
+				}
+			}
+			try {
+				SKSE::log::info("translation: {} of {} menu registration(s) run on the main thread", ran, work.size());
+			} catch (...) {
+			}
+		}
+	}
+
+	// at data load, before the menu is registered. SKSE already read <a_name>_<its language>.txt into the game's translator when
+	// the game made its interface loader, so nothing is written to the translator here: a second write from the init thread could
+	// meet the main thread's own use of that table. Its lines are read on the main thread only, from one task queued here; the page
+	// names wait for it through WhenReady, and data load does not. Returns what to log
 	inline std::string Load(std::string_view a_name)
 	{
 		auto& state = Detail::Get();
@@ -97,15 +134,41 @@ namespace Translation
 			std::lock_guard l{ state.lock };
 			state.name = a_name;
 			state.lines.clear();
-			state.main = std::this_thread::get_id();
+			state.asked.clear();
+			state.later.clear();
+			state.read = false;
 		}
 		std::string path;
 		const auto  bytes = Detail::FileBytes(a_name, path);
-		SKSE::Translation::ParseTranslation(std::string(a_name));
+		auto*       tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			Detail::BecomeReady();
+			return std::format("translation: no task interface - the menu stays English ({})", path);
+		}
+		tasks->AddTask([]() { Detail::BecomeReady(); });
 		if (bytes == 0) {
 			return std::format("translation: no {} - the menu stays English", path);
 		}
-		return std::format("translation: the menu's lines come from {} ({} bytes); a missing line stays English", path, bytes);
+		return std::format("translation: the menu's lines come from {} ({} bytes, read by SKSE at game start), asked of the game's translator on the main thread; a missing line stays English", path, bytes);
+	}
+
+	// work that names menu lines at data load - the page names given to SKSE Menu Framework: run on the main thread once Load's task
+	// has run, in the order given, so every name comes from the translator without data load waiting for it. Before Load, or with
+	// no task interface, it runs at once and its names stay English
+	inline void WhenReady(std::function<void()> a_work)
+	{
+		auto& state = Detail::Get();
+		{
+			std::lock_guard l{ state.lock };
+			if (!state.read && !state.name.empty()) {
+				state.later.push_back(std::move(a_work));
+				return;
+			}
+		}
+		try {
+			a_work();
+		} catch (...) {
+		}
 	}
 
 	namespace Detail
@@ -141,7 +204,7 @@ namespace Translation
 	{
 		auto&           state = Detail::Get();
 		std::lock_guard l{ state.lock };
-		if (state.name.empty()) {
+		if (state.name.empty() || !state.read) {
 			return a_english;
 		}
 		// a guessed line is looked up by its own text, so a draw makes no string

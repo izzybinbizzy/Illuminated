@@ -49,9 +49,10 @@ namespace EffectElements
 			static const auto* const fire = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("MagicDamageFire");
 			static const auto* const frost = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("MagicDamageFrost");
 			static const auto* const shock = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("MagicDamageShock");
-			const bool isFire = fire && a_effect.HasKeyword(fire), isFrost = frost && a_effect.HasKeyword(frost), isShock = shock && a_effect.HasKeyword(shock);
+			const bool               isFire = fire && a_effect.HasKeyword(fire), isFrost = frost && a_effect.HasKeyword(frost), isShock = shock && a_effect.HasKeyword(shock);
 			if (static_cast<int>(isFire) + static_cast<int>(isFrost) + static_cast<int>(isShock) == 1) {
-				return isFire ? Element::kFire : isFrost ? Element::kFrost : Element::kShock;
+				return isFire ? Element::kFire : isFrost ? Element::kFrost :
+				                                           Element::kShock;
 			}
 			if (isFire || isFrost || isShock) {
 				return Element::kOther;  // two elements on one effect: no single word

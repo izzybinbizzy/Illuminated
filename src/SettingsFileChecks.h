@@ -26,7 +26,7 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFE\xFF\0[\0S\0]", 8)).text == "[S]");
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[\0S\0]\0\r\0\n\0A\0=\0"
 														   "1\0",
-													   16))
+												   16))
 							   .text == "[S]\nA=1");
 		// a broken pair (a lone high surrogate) is a damaged file, and a stray zero in UTF-8 is no text: both unreadable
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0\x00\xD8", 6)).Unreadable());
