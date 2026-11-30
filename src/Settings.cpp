@@ -33,7 +33,7 @@ namespace Plugin
 		// take no lock. The lock keeps two writers (the menu, DevBench on the main thread) from writing the file at once.
 		std::recursive_mutex gSettingsLock;
 
-		// the route global (his answer 2026-10-13, Q7 - RecordLights.cpp DecideRecordRoute): every Light Placer row waits on it
+		// the route global: every Light Placer row waits on it
 		// first (lagen.py route_switch). Not a setting: no settings file names it, the menu never shows it, nothing saves it
 		constexpr const char* kRouteGlobal = "IlluminatedLightPlacerRoute";
 		RE::TESGlobal*        gRoute = nullptr;
@@ -67,7 +67,7 @@ namespace Plugin
 		// his Performance switch: "a toggle to turn off lights completely for the entire mod" - Light Placer then
 		// draws none of ours (the route global held at 0) and every pass treats every config as unlit (Coverage::ModelLit)
 		constexpr std::string_view kLightsOff = "IlluminatedLightsOff";
-		constexpr std::string_view kQuality = "IlluminatedQuality";  // 0 Quality, 1 Performance (his order 2026-10-20)
+		constexpr std::string_view kQuality = "IlluminatedQuality";  // 0 Quality, 1 Performance
 		// the strengths beside the main sliders (lagen.STRENGTH_IDS), 25-200 %
 		constexpr std::string_view kExplosionStrength = "IlluminatedExplosionStrength";
 		constexpr std::string_view kStreamStrength = "IlluminatedStreamStrength";
@@ -448,7 +448,7 @@ namespace Plugin
 				SKSE::log::warn("[SETTING-FAILED] {} | could not make its global; lights that read it stay at 0", s.id);
 			}
 		}
-		// the route global (his answer Q7): made here with the settings' globals, before Light Placer reads its configs'
+		// the route global: made here with the settings' globals, before Light Placer reads its configs'
 		// conditions; DecideRecordRoute sets its value once the lighting is known (0 until then)
 		if (!gRoute) {
 			gRoute = MakeGlobal(kRouteGlobal);

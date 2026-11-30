@@ -2,7 +2,7 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
-// Fire sporadic, absorb a heartbeat, healing a calm breath and the rest - one shape per kind of spell, as he picked.
+// Fire sporadic, absorb a heartbeat, healing a calm breath and the rest - one shape per kind of spell.
 // Stateless: the factor is worked out from the time and the light's seed alone, so it is safe on any thread and needs no memory
 // per light; "random" is value noise from a hash of (seed, step), so it never repeats and two lights never move together.
 // Game-free and byte-identical in Illuminated and RELight - Spell Lighting NG (`PC Runner\fade copies check.py`); tested off

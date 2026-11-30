@@ -20,7 +20,7 @@ namespace Plugin
 {
 	namespace
 	{
-		// OFF in this release (Plugin.h kVfxSwitcherOn - his order 2026-10-19): the art picks keep only their light color
+		// OFF in this release (Plugin.h kVfxSwitcherOn): the art picks keep only their light color
 		constexpr bool kSwitcherOn = kVfxSwitcherOn;
 
 		constexpr std::string_view kPackFolder = "VFX Packs";

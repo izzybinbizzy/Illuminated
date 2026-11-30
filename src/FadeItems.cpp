@@ -2,11 +2,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
-// LIGHTS BY ITEM - HIS ORDER: "completely remove own light for unlit weapons option. put that as an entirely new main
-// menu and make it work for spells and weapons. have it be to where the user can search for the weapon/spell and change it's
-// lights. so basically dynamic wards feature." His picks the same morning: a search over every spell, staff and weapon, an on /
+// LIGHTS BY ITEM: a page of its own, as Dynamic Wards' each-ward list is: a search over every spell, staff and weapon, an on /
 // off switch per item, a color per item (Auto = the light's own, or one the player picks), "in hand now", reset one / reset
-// all - and "no slider per item, they all work with the main sliders".
+// all - and no slider per item: every item answers to the main sliders.
 //
 // An item's choice is applied where its light is: once a frame on the main thread, at the end of the fading module's pass (so
 // after the sliders and the fading, before a ground twin copies the hand light), on every light at the hand that holds it -
@@ -817,8 +815,7 @@ namespace Fade::Items
 		static bool           handsOnly = false;
 		MenuStyle::Header(MenuStyle::Icon::kBulb, T("Choose Your Own Color"));
 		TextWrapped("%s", T("Find a spell, staff or weapon and switch its light off or give it a color of its own."));
-		// his list: "explain the buttons in light by item and make them one above the other" - each control on its own line,
-		// what it does beside it
+		// each control on its own line, one above the other, what it does beside it
 		SetNextItemWidth(260.0f);
 		if (InputTextWithHint("##itemSearch", T("Search a spell, staff or weapon"), search, sizeof(search))) {
 			handsOnly = false;

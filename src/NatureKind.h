@@ -1,7 +1,7 @@
 // Which nature kind a spell's art is - shared by izzydoingit's lighting plugins (master: Tools\Shared Plugin Code).
 // Copyright (C) 2026 izzydoingit. GPL-3.0-or-later.
 //
-// His answer 2026-11-22 ("all 5 named"): frost, earth and stone, water, wind and plant spells each have a switch that leaves them unlit.
+// Frost, earth and stone, water, wind and plant spells each have a switch that leaves them unlit.
 // A spell's kind is read off its model's name: the first kind whose words the name holds outside that kind's not-words (names that hold
 // a kind's word by chance - "voice" holds "ice"), never with a fire word. One list for both mods: Illuminated's build (lagen
 // NATURE_KINDS) reads these arrays off this file, RELight's plugin calls KindOf. Game-free, tested off the game.
@@ -88,7 +88,7 @@ namespace NatureKind
 		return Kind::kNone;
 	}
 
-	// THE GAME'S OWN WORD FIRST (the audit's S17, his rule 1b): when the records say a model's element (GroundElement::OfRecorded's
+	// THE GAME'S OWN WORD FIRST: when the records say a model's element (GroundElement::OfRecorded's
 	// a_recorded), the frost question is theirs - frost is frost whatever the name, and fire or shock is never frost (a "novice" or
 	// "justice" in a name no longer decides it). Earth, water, wind and plant have no keyword of the game's: they stay the name's
 	[[nodiscard]] inline Kind KindFor(std::string_view a_path, GroundElement::Element a_recorded)

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
-// The audit's S17 and his rule 1b (the real fix, never a bandage): a spell's element was guessed from its model's name, and a not-word
+// The cause, not a patch over it: a spell's element was guessed from its model's name, and a not-word
 // list ("apprentice", "novice") hid the guesses that went wrong while the guessing stayed. The game says it itself: a destruction
 // effect carries the keyword MagicDamageFire, MagicDamageFrost or MagicDamageShock, and its resist value is FireResist, FrostResist or
 // ElectricResist. At data load every magic effect that says one gives it to each model it shows - its casting, hit and enchant art,

@@ -2,14 +2,12 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
-// HIS ANSWER 2026-10-20 (checklist 140): one light that stretches along the beam first - and "if you plain out cannot make
-// part 1 of 140 to happen then revert to this as a backup plan", the row of lights. One stretched light cannot be drawn by any
-// lighting our mods run under (the game, ENB and Community Shaders draw single points only - his research page, part 8), so
-// this is the row: lights no farther apart than ~70 units (3 at least), each reaching 2.2x the spacing but never under 140 or
-// over 160 units, the two end ones halved for soft ends once there are 5 or more, every strength scaled so the ground under
-// the middle of the beam glows as one light of the target strength would. The game tests of 2026-10-20 set those numbers: at
-// ~125 apart reaching 260-440 the light lit the steps and walls beside her as well as the beam (17:11, 18:03); the scratch
-// model for these: spots under 3 % along a long beam (under 7 % on a short one), nothing 200 units to the side.
+// A row of lights in place of one light stretched along the beam: no lighting our mods run under draws a stretched light (the
+// game, ENB and Community Shaders draw single points only), so the row: lights no farther apart than ~70 units (3 at least),
+// each reaching 2.2x the spacing but never under 140 or over 160 units, the two end ones halved for soft ends once there are 5
+// or more, every strength scaled so the ground under the middle of the beam glows as one light of the target strength would.
+// The game tests set those numbers: at ~125 apart reaching 260-440 the light lit the steps and walls beside her as well as the
+// beam; the scratch model for these: spots under 3 % along a long beam (under 7 % on a short one), nothing 200 units to the side.
 // Worked out with the game's smooth falloff (1 - d / R)^2 and the ground's cosine (h / d), the research's `ripple vanilla.py`:
 // 12 lights at 125 apart leave spots of 2-5 % and spill 120-230 units to the side.
 // Game-free and byte-identical in Illuminated and RELight - Spell Lighting NG (`PC Runner\fade copies check.py`); tested off

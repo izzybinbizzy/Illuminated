@@ -55,7 +55,7 @@ namespace Plugin
 		Coverage       gCoverage;
 		bool           gKeepLights = false;
 		ConfigLightMap gConfigLights;
-		// the beam rows Light Placer never sees (lagen move_beams, his rule "RELIGHT'S METHOD"): model -> its rows, read for their
+		// the beam rows Light Placer never sees (lagen move_beams, RELight's method): model -> its rows, read for their
 		// color by pass 6, which raises the beam's own light instead of hanging lights along it
 		std::unordered_map<std::string, std::vector<ConfigLight>> gStreamRows;
 		std::unordered_set<std::string>                           gCloudModels;  // Streams rows marked "cloud": a cone whose light stays where its cloud is

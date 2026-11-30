@@ -52,8 +52,8 @@ namespace Fade
 {
 	namespace
 	{
-		// Reticle Arcs is loaded: the module's bars are offered to it (FadeArcs.cpp) - since his order of 2026-10-19 the only
-		// reticle there is. Written once on the main thread at SKSE's post-load
+		// Reticle Arcs is loaded: the module's bars are offered to it (FadeArcs.cpp) - the only reticle there is. Written once
+		// on the main thread at SKSE's post-load
 		std::atomic<bool> gOtherReticle{ false };
 	}
 
@@ -78,7 +78,7 @@ namespace Fade
 	{
 		Po3Tweaks::Judge(Mod::kName);  // powerofthree's Tweaks is required for every editor ID: the log line, and one box without it
 		LoadSettings();
-		// the advanced settings file (his rule): the fading module's own values, then the file and the player's Custom file read
+		// the advanced settings file: the fading module's own values, then the file and the player's Custom file read
 		// (the mod registered its own values before this - its main.cpp)
 		using namespace Tuning;
 		Register("Fading with Magicka", "MinReach", 0.35f, 0.0f, 1.0f, "How much of its reach a fading light keeps at empty charge or magicka, as a share (0.35 is about a third).", gMinReach);

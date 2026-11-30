@@ -313,7 +313,7 @@ namespace LightKit
 		}
 	}
 
-	// THE TURN (his checklist 317, item 1 - one turn-taking rule for every light write): every pass that writes a light's
+	// THE TURN (one turn-taking rule for every light write): every pass that writes a light's
 	// fields does it inside a turn, so a game thread and the main thread never write one light at the same moment. Its order:
 	// the dim locks, then the fading module's, then the turn, then the small list locks (the handshakes, the flicker
 	// list). Inside a turn nothing waits on a game lock, and nothing after it asks for it or for an earlier lock - a turn can
@@ -533,7 +533,7 @@ namespace LightKit
 	}
 
 	// An art model's color off the emissive colors of its effect shaders (LightMath.h ChromaMean), for an automatic hand light
-	// whose spell has no light of its own and fires no lit projectile (his order of 2026-10-18). The model is read through the
+	// whose spell has no light of its own and fires no lit projectile. The model is read through the
 	// game's own model loader, once per model for the session, and only while a_load is true (the data load): later callers may
 	// hold a lock a game thread waits on, so they get only what was read before. Main thread only. Not on VR: kept SE / AE
 	// only, untested there - the loader itself resolves on VR (id 74040 is in the VR Address Library).

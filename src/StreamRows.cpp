@@ -511,7 +511,7 @@ namespace StreamRows
 		}
 
 		// ------------------------------------------------------------------ who draws a beam
-		// the carriers in their fixed rank: Creatures first (every creature light is Creatures', his 2026-11-12 rule), then Illuminated,
+		// the carriers in their fixed rank: Creatures first (every creature light is Creatures'), then Illuminated,
 		// then RELight - the first loaded one that claims a base draws it
 		constexpr std::array<const wchar_t*, 3> kCarriers{ L"IlluminatedCreatureLightingNG.dll", L"Illuminated.dll", L"RELightSpellLightingNG.dll" };
 		constexpr std::array<const char*, 3>    kCarrierNames{ "IlluminatedCreatureLightingNG.dll", "Illuminated.dll", "RELightSpellLightingNG.dll" };

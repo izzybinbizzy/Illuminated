@@ -2,8 +2,8 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.txt and the notice at the top of main.cpp.
 //
-// Lights on ART and WEAPON models, without Light Placer (Vanilla and ENB). HIS REPORT: "bound weapons not lighting
-// up on vanilla." A config that lights a model the game shows as an ART OBJECT (a bound weapon's enchantment art, an
+// Lights on ART and WEAPON models, without Light Placer (Vanilla and ENB): else bound weapons stay dark there.
+// A config that lights a model the game shows as an ART OBJECT (a bound weapon's enchantment art, an
 // enchanted weapon's art) or as a weapon's own mesh (the bound bow) has no light record slot to point at: the game gives light
 // records to magic effects, projectiles, explosions and hazards only (RecordLights.cpp). Light Placer hangs a light on such a
 // model by itself; without it nothing did. So here, once a frame on the main thread: every magic art effect in the world whose
@@ -68,7 +68,7 @@ namespace Plugin
 		std::atomic<std::size_t>                             gMade{ 0 };       // the testing DLL's Diagnostics page reads these two
 		std::atomic<std::size_t>                             gKeptCount{ 0 };  // from the render thread
 		std::atomic<std::size_t>                             gLitCount{ 0 };
-		// the Performance cap on glows on people (his checklist 336): how many of gKept are lit now, the cap this frame
+		// the Performance cap on glows on people: how many of gKept are lit now, the cap this frame
 		std::size_t gLit{ 0 };
 		std::size_t gCap{ (std::numeric_limits<std::size_t>::max)() };
 		bool        gCapLogged{ false };

@@ -2,9 +2,7 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
-// THE ALL-IN-ONE ADVANCED SETTINGS FILE - HIS RULE: "illuminated and relight should also both be dumping inis for all
-// settings that can be changed that make sense like illuminated does for fading. nothing that the skse menu already handles
-// though. make them aio and seperated by category such as fading." So: ONE file per mod (Mod::kAdvancedPath), a section per
+// THE ALL-IN-ONE ADVANCED SETTINGS FILE: ONE file per mod (Mod::kAdvancedPath), a section per
 // category, holding the values worth tuning that the menu does NOT show - the menu's settings stay in the menu and its own files.
 // The main download ships the file, every line explained (the generators write it from the Register calls). At data load it is
 // read, then the player's own file beside it (Mod::kAdvancedCustomPath, in no download) whose lines win; a value out of range is
@@ -39,7 +37,7 @@ namespace Fade::Tuning
 		}
 
 		// values an older version wrote ("section|key", lower case): passed over quietly and left out of a rewritten file - the
-		// reticle's, his order 2026-10-19 ("completely remove our reticle options ... no settings in our mod")
+		// reticle's (no reticle of ours, and no setting for one)
 		constexpr std::string_view kRetired[]{ "hud|reticlegap", "hud|reticlelength", "hud|crosshairbarwidth", "hud|crossfirebarwidth",
 			"hud|crosshairbardrop", "hud|crossfirebardrop", "hud|emptypulsespeed", "hud|fullpulseseconds", "hud|reticleholdseconds" };
 

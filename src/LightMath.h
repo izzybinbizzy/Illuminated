@@ -125,8 +125,8 @@ namespace LightKit
 		return a_fov >= 50.0f ? kLightSize : std::clamp(a_fov, 0.01f, 50.0f);
 	}
 
-	// the fade a raised light takes so it is never dimmer at its source than the light it was raised from (his answer
-	// 2026-10-13: a bolt's raised light is never dimmer than its own original). An inverse-square light's peak is
+	// the fade a raised light takes so it is never dimmer at its source than the light it was raised from (a bolt's raised light
+	// is never dimmer than its own original). An inverse-square light's peak is
 	// fade x K / size², so the original's fade is first carried to the raised light's size; a_ownSize 0 (a light not drawn
 	// inverse square) compares the two fades as they are
 	[[nodiscard]] inline float NeverDimmer(float a_raisedFade, float a_raisedSize, float a_ownFade, float a_ownSize) noexcept
@@ -196,7 +196,7 @@ namespace LightKit
 	// on it (LightKit.h FleshFx finds that in the load order). FleshFX turns the shader's glowing rim black and dresses the
 	// skin in its own textures, laid OVER the skin, so a light in the vanilla rim's hue colors a glow that is not there. These
 	// are the textures' own hues as the shader shows them, at the flesh rows' subtle top channel of 184 (the color rework's
-	// findings, the flesh section). HIS CALL: "do the changes proposed with the dim light in its own color".
+	// findings, the flesh section): the dim light in the skin's own color.
 	struct FleshLook
 	{
 		std::uint32_t               skyrimFormID{ 0 };  // the shader's form in Skyrim.esm
@@ -269,7 +269,7 @@ namespace LightKit
 	[[nodiscard]] inline float DimmerShare(float a_t0, float a_v0, float a_t1, float a_v1, float a_ranFor, bool a_fresh) noexcept
 	{
 		const float top = (std::max)(a_v0, a_v1);
-		// a bad key time reads 1 as well: a NaN span would leave k at 1 and clamp a fading-out light to 0 (CodeRabbit on the core's PR 1)
+		// a bad key time reads 1 as well: a NaN span would leave k at 1 and clamp a fading-out light to 0
 		if (!std::isfinite(a_v0) || !std::isfinite(a_v1) || !std::isfinite(a_t0) || !std::isfinite(a_t1)) {
 			return 1.0f;
 		}

@@ -74,7 +74,7 @@ namespace GroundElement
 		return HoldsOutside(low, kShockWords, {}) ? Element::kShock : Element::kOther;
 	}
 
-	// THE GAME'S OWN WORD FIRST (the audit's S17, his rule 1b): a model's element as the game's records give it - each magic effect's
+	// THE GAME'S OWN WORD FIRST: a model's element as the game's records give it - each magic effect's
 	// MagicDamageFire / Frost / Shock keyword, else its resist value, carried to every model it shows (EffectElements.h, at data load;
 	// lagen reads the same off typescan's [MGEF-ELEMENT] rows). The name is only a guess for a model no record names.
 	// a_recorded: what the records say, kOther when none does or two say different ones

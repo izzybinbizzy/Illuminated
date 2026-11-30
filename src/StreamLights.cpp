@@ -4,14 +4,14 @@
 //
 // Pass 6: the light of a spray, a stream or a bolt - and a ward dome's light.
 //
-// HIS RULE (Illuminated's CLAUDE.md, "RELIGHT'S METHOD"): a spray, stream or bolt keeps the PROJECTILE'S OWN LIGHT RECORD;
-// his checklist 140 fallback (below) adds a row of small lights along its length. Each cone, beam and flamethrower projectile
+// RELight's method (Illuminated's CLAUDE.md): a spray, stream or bolt keeps the PROJECTILE'S OWN LIGHT RECORD;
+// a row of small lights (below) lights its length. Each cone, beam and flamethrower projectile
 // keeps its own light, Streams on or off; an in-memory copy of that light carries the color its row wears, picked again on
 // every settings refresh: a BEAM's row in the Streams folder whose settings hold (the data's color - the build moves every beam
 // row out of Light Placer, lagen move_beams, because on Community Shaders the data's six points stopped half way along Sparks,
 // measured 2026-10-13), else the spray markers (frost, shock), else the record's own; a beam with no light of its own wears
-// its row's light. A spray model pass 4 copied (the Spray Lights setting) is left to that setting alone - his answer
-// 2026-10-13: Streams off does not touch the sprays Spray Lights lights, two settings, each doing one thing.
+// its row's light. A spray model pass 4 copied (the Spray Lights setting) is left to that setting alone: Streams off does
+// not touch the sprays Spray Lights lights - two settings, each doing one thing.
 // `PC Runner\stream rule check.py` fails a build that hangs lights on these projectiles anywhere but the shared StreamRows rows (BeamRow.h).
 //
 // A ward dome (Dynamic Wards absent) is the one projectile this pass still hangs a light on: its Load3D / Release3D hooks,
@@ -27,9 +27,7 @@
 #include "StrangeRunes.h"
 #include "StreamRows.h"
 
-// 🔁 HIS ANSWER 2026-10-20 (checklist 140): one light stretched along the beam - and "if you plain out cannot make part 1 of
-// 140 to happen then revert to this as a backup plan", a row of lights. One stretched light cannot be drawn inside our mods
-// (his research page, part 8), so a bolt, a flame spray and a cone wear a ROW of small lights spread over their real length
+// One stretched light cannot be drawn inside our mods, so a bolt, a flame spray and a cone wear a ROW of small lights spread over their real length
 // every frame (BeamRow.h: no two farther apart than BeamRow::kSpacing, spots under 5 %, the light staying near the beam), beside
 // their own light at its own size; a cone the data lights as a cloud gets one light where its cloud is (HangCloud). The row's
 // moving parts are the old ladder's (local branch beam-ladder): lights hung off the projectile's root along its path (PathOf: a
@@ -183,7 +181,7 @@ namespace Plugin
 		// a_copy (a copy of a_base) raised the RELight way - the numbers at the top; its color is PickColor's
 		Raised Raise(RE::TESObjectLIGH* a_copy, const RE::TESObjectLIGH* a_base, float a_range)
 		{
-			// never dimmer than the light it was raised from (his answer 2026-10-13): the numbers it was made with, before the
+			// never dimmer than the light it was raised from: the numbers it was made with, before the
 			// sliders (a copy's start fade; a record of the game's own is never scaled), its size where it is drawn inverse square
 			const auto  made = std::ranges::find_if(LightCopies(), [&](const LightCopy& a_c) { return a_c.form == a_base; });
 			const float ownFade = made != LightCopies().end() ? made->startFade : a_base->fade;
@@ -221,7 +219,7 @@ namespace Plugin
 
 		bool RowOn(const StreamRows::Recipe& a_rec)
 		{
-			return !PerformanceMode() && (a_rec.spray ? gSprayRows : StreamLightsOn());  // Performance: no rows (his order 2026-10-20)
+			return !PerformanceMode() && (a_rec.spray ? gSprayRows : StreamLightsOn());  // Performance: no rows
 		}
 
 		// One lit ward dome, keyed by its 3D ROOT, not its reference ID: a projectile's reference is temporary and the game hands its ID
@@ -578,8 +576,8 @@ namespace Plugin
 				++skipped;
 				continue;
 			}
-			// HIS RULE (CLAUDE.md, "RELIGHT'S METHOD"): the projectile keeps its OWN light record; its length is lit by a row of
-			// small lights (StreamRows.cpp, his checklist 140 fallback). One with neither a light of its own nor a row light is left as it is.
+			// RELight's method (CLAUDE.md): the projectile keeps its OWN light record; its length is lit by a row of
+			// small lights (StreamRows.cpp). One with neither a light of its own nor a row light is left as it is.
 			// a beam whose rows the build moved out of Light Placer (lagen move_beams): the data's color for it, and its light when
 			// the projectile has none of its own (taken again on every settings refresh - ApplyStreamLights)
 			// a cone the data lights as a cloud (a Streams row marked "cloud", lagen): its row's light on every route, held where
@@ -593,9 +591,9 @@ namespace Plugin
 				++skipped;
 				continue;
 			}
-			// pass 4 stretched a spray model's light already (the old patcher's spray lights, his settled numbers, under the Spray
-			// Lights setting): that copy is this way's copy, and it is LEFT to that setting - his answer 2026-10-13 (CodeRabbit's
-			// point on #13 answered no): Streams off does not touch the sprays Spray Lights brightens, two settings, each doing
+			// pass 4 stretched a spray model's light already (the old patcher's spray lights, settled numbers, under the Spray
+			// Lights setting): that copy is this way's copy, and it is LEFT to that setting.
+			// Streams off does not touch the sprays Spray Lights brightens, two settings, each doing
 			// one thing. Any other copy (pass 0's look, a record light) is the light the projectile wears - raised here.
 			if (own && SprayOriginal(proj)) {
 				// his 2026-10-20 "Do the flame sprays and cones in Illuminated first": it wears a row of small lights along its aim
@@ -618,7 +616,7 @@ namespace Plugin
 			const auto&  color = gStreamColor[proj->GetFormID()] = { model, family, beam, ColorAsMade(base), own ? nullptr : base, range,
 				VanillaArtModel(model), cloud };
 			PickColor(color, copy, sc);  // and again on every refresh (ApplyStreamLights)
-			// his checklist 140: a bolt wears a row of lights (BeamRow.h) whose middle glows as its OWN light would right under
+			// a bolt wears a row of lights (BeamRow.h) whose middle glows as its OWN light would right under
 			// it - never the raised copy's numbers: matched to those (run cs 2026-10-20 16:59) the row lit the whole courtyard,
 			// steps and walls, his "reach the entire universe"
 			// (and since his 2026-10-20 "Do the flame sprays and cones in Illuminated first", a flame spray and a cone the same way,
@@ -761,7 +759,7 @@ namespace Plugin
 			if (copy == gStreamCopy.end() || !copy->second) {
 				continue;
 			}
-			// HIS ANSWER 2026-10-14 ("bolt should switch at once"): a beam with no light of its own takes the light its row's
+			// a beam with no light of its own takes the light its row's
 			// settings choose NOW, at once, as its color does - raised again from that light. (No row holding = it keeps the one
 			// it wears; it was never left dark by a setting before either.)
 			if (const auto* now = c.borrowed ? RowLight(StreamRowFor(c.model)) : nullptr; now && now != c.borrowed) {

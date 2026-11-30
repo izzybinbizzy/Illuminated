@@ -6,7 +6,7 @@
 // settings keep that art lit. Each effect's own light is remembered, so switching an option off gives it back.
 // Without Light Placer (RecordLights.cpp) the effect is pointed at the record light made for its art instead of losing
 // its light, and an effect that had no casting light gets one.
-// AUTOMATIC LIGHTS (his go-to pick, "do all of them"), without Light Placer: a spell whose casting
+// AUTOMATIC LIGHTS, without Light Placer: a spell whose casting
 // art no config lights - another mod's spell Illuminated has no patch for - gets a light of ours too, behind the setting
 // "Spells without a patch", at the middle strength and reach of the tuned hand lights. Its color, for every spell:
 // its own casting light's, else the light of the projectile it fires, else its art's (the emissive colors of the art's
@@ -183,7 +183,7 @@ namespace Plugin
 					++byElement[t.effect->data.resistVariable][pack(record->data.color)];
 				}
 			}
-			// HIS RULING 2026-10-18 (it reverses his 2026-10-13 "fire, frost and shock only"): every resistance group's color; a
+			// every resistance group's color, not fire, frost and shock only; a
 			// spell no resistance applies to (healing, wards, utility) is in no group and keeps the game's own light
 			const auto groupColor = [&](RE::ActorValue a_av) -> std::optional<RE::Color> {
 				if (a_av == RE::ActorValue::kNone) {

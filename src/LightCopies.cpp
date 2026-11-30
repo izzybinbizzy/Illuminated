@@ -75,7 +75,7 @@ namespace Plugin
 			return gKindScale[static_cast<std::size_t>(a_kind)].load(std::memory_order_relaxed);
 		}
 
-		// HIS GO-TO PICK ("do all of them"): a light budget
+		// a light budget
 		constexpr std::string_view kHandLights = "IlluminatedHandLights";  // 0 everyone, 1 nearby, 2 + followers, 3 player only
 		// "about forty paces" in game units: the advanced settings file's [Lights] NearbyDistance (gNearby, Plugin.h)
 		std::atomic<int> gHandBudget{ 0 };  // the Hand lights for choice, read by every caster's update
@@ -99,7 +99,7 @@ namespace Plugin
 		std::unordered_map<std::uint64_t, PutOutLight> gPutOutParked;  // the old world's, while a save loads (ParkHandBudget)
 
 		// the light budget: a hand light the Hand lights for choice leaves out is put out after the game wrote it this frame.
-		// HIS ANSWER 2026-10-13: only WITHOUT Light Placer (the record route), as its hover text says - with Light Placer the
+		// only WITHOUT Light Placer (the record route), as its hover text says - with Light Placer the
 		// game's casting light on a far caster's unpatched spell is left as the game makes it
 		void ApplyHandBudget(RE::ActorMagicCaster* a_caster)
 		{
@@ -336,8 +336,8 @@ namespace Plugin
 			}
 		}
 
-		// THE DYNAMIC LIGHTING SWITCH AT ONCE - his report 2026-10-17: "it also takes an entire second to switch from dynamic to
-		// static". Light Placer tests a light's conditions once a second (its PlacedLights.cpp, UpdateTimer(a_delta, 1.0f)), so the
+		// THE DYNAMIC LIGHTING SWITCH AT ONCE, not a second late.
+		// Light Placer tests a light's conditions once a second (its PlacedLights.cpp, UpdateTimer(a_delta, 1.0f)), so the
 		// switch showed up to a second late. On the frame the setting moves, each Dynamic Lighting light in the scene and its
 		// steady twin - the light of the same config hanging at the same place, the k-th of each kind there by Light Placer's own
 		// numbering (ConfigText.h) - are shown / hidden here the way Light Placer's next test will (SwapTwins); only what is drawn:
@@ -963,8 +963,8 @@ namespace Plugin
 		};
 
 		// Without Light Placer a hazard's light is the game's own, made from the record light pass 2 gave it (EffectLights.cpp).
-		// MEASURED 2026-10-17 (his report "a lot of people saying fire hazards are not working", a testing-DLL probe of the
-		// hazard lights on a Vanilla copy): on a model with no AttachLight node (the burning-ground fires, Effects\FXFire01New.nif /
+		// MEASURED (fire hazards lit nothing; a testing-DLL probe of the hazard lights on a Vanilla copy):
+		// on a model with no AttachLight node (the burning-ground fires, Effects\FXFire01New.nif /
 		// 02New, and the copies mods make of them) the game hangs the light on the model's root and never works out where it is -
 		// 90 frames on it was in the scene's light list, under the fire, at the world's origin (0,0,0), lighting nothing; on the
 		// fire walls (an AttachLight node) it sat on the wall. So each update the light is put where its parent is.
@@ -1188,7 +1188,7 @@ namespace Plugin
 	{
 		const int brightness = SettingValue(kBrightness, 100);
 		const int reach = SettingValue(kReach, 100);
-		// Performance (his order 2026-10-20): hand lights stay with the player and followers at most
+		// Performance: hand lights stay with the player and followers at most
 		gHandBudget = PerformanceMode() ? (std::max)(SettingValue(kHandLights, 0), 2) : SettingValue(kHandLights, 0);
 		// Vanilla's lights a third brighter, under the slider
 		const float vanilla = LightingFound() == Lighting::kVanilla ? gVanillaStrength.load(std::memory_order_relaxed) : 1.0f;

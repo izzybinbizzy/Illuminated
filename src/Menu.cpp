@@ -46,7 +46,7 @@ namespace Plugin
 		// (the settings files list an author's mods by mod name, among the other authors', so drawn in file order an author's
 		// heading came back for each run of its mods - his "yes, fix it" 2026-10-18)
 		std::array<std::vector<std::size_t>, kMaxPages> gOrder;
-		// his orders: Performance the last page (2026-10-20), Choose Your Own Color right below Lights (2026-10-31) - the pages
+		// Performance the last page, Choose Your Own Color right below Lights - the pages
 		// up to Praedy's Staves are added in the settings files' order (RegisterMenu), Performance after the fading module's
 		// pages (RegisterMenuTail); lagen.py names them
 		constexpr std::string_view kPraedyPage = "Praedy's Staves";
@@ -59,7 +59,7 @@ namespace Plugin
 		using Translation::T;
 
 		// "Default to ENB Light Settings" sits under the Version heading, greyed where it does nothing: ENB Light not loaded, or
-		// Vanilla, which draws no ENB light (his word 2026-10-31: it "needs to work for CS users too who might be using ENB Light")
+		// Vanilla, which draws no ENB light
 		constexpr std::string_view kYieldENBId = "IlluminatedYieldENBLight";
 		constexpr std::string_view kVersionGroup = "Version";  // lagen.py: the first heading on Lights
 
@@ -98,8 +98,8 @@ namespace Plugin
 		}
 
 #ifdef FADE_DEBUG_PAGE
-		// THE STATUS CARD AND THE DIAGNOSTICS PAGE - only in the TESTING DLL (his word: "only in testing dll"; built with
-		// FADE_DEBUG_PAGE, shipped in the PDB and Source download): what the plugin found and made, for a bug report
+		// THE STATUS CARD AND THE DIAGNOSTICS PAGE - only in the TESTING DLL (built with FADE_DEBUG_PAGE, shipped in the PDB
+		// and Source download): what the plugin found and made, for a bug report
 		void DrawStatusCard()
 		{
 			const auto& cov = LastCoverage();
@@ -114,7 +114,7 @@ namespace Plugin
 			const auto&           cov = LastCoverage();
 			MenuStyle::Header(MenuStyle::Icon::kBulb, T("Found"));
 			ImGuiMCP::Text(T("Lighting: %s (inverse square lights: %s)"), T(LightingName(LightingFound())), InverseSquare() ? T("yes") : T("no"));
-			// his answer 2026-10-13 (Q7): Vanilla and ENB always take the game's own records, Light Placer or not
+			// Vanilla and ENB always take the game's own records, Light Placer or not
 			ImGuiMCP::Text(T("Route: %s (%s)"), RecordRoute() ? T("the game's own light records") : T("Light Placer"), RecordRouteWhy());
 			ImGuiMCP::Text(T("CS Light: %s"), gCSLight.empty() ? T("not loaded") : gCSLight.c_str());
 			ImGuiMCP::Text(T("Configs: %zu file(s), %zu lit model(s), %zu shader name(s)"), cov.files, cov.models.size(), cov.shaders.size());
@@ -178,8 +178,8 @@ namespace Plugin
 			const bool greyed = a_s.id == kYieldENBId && !YieldUsable();
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
-				// live while it is dragged, on its step (his report: "the sliders also stopped working live during sliding and only
-				// work after the click is released") - SetSetting queues one task however many steps it moves
+				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however
+				// many steps it moves
 				int v = a_s.value.load();
 				ImGuiMCP::SliderInt(T(a_s.label.c_str()), &v, a_s.minValue, a_s.maxValue, "%d%%");
 				const bool released = ImGuiMCP::IsItemDeactivatedAfterEdit();
@@ -235,8 +235,8 @@ namespace Plugin
 		}
 
 		// ------------------------------------------------------------------ the player's own presets, one set per lighting
-		// HIS WORD: "any presets users make need to be version dependant so they can have presets per version if they
-		// switch to say, enb to community shaders mid save." A preset is every setting's value, saved under a name in
+		// a player's presets belong to the lighting they were made on, so a switch of lighting mid save keeps each set apart.
+		// A preset is every setting's value, saved under a name in
 		// Presets.ini beside the settings file, in a section of the lighting it was made on ([Vanilla|My preset]); the menu
 		// shows only the presets of the lighting found now. The file is read once on the main thread (RegisterMenu) and
 		// written by an SKSE task from a copy - never file work on the menu's thread; the list in memory is under a lock.
@@ -368,9 +368,8 @@ namespace Plugin
 			WritePresetsSoon();
 		}
 
-		// HIS GO-TO PICK "presets" ("do all of them"): one click sets the sliders and the switches
-		// that shape the look together. -1 leaves a setting as the player has it. 🔁 HIS WORD: "remove performance
-		// preset, only subtle default and cinematic(change dramatic to cinematic)".
+		// presets: one click sets the sliders and the switches that shape the look together (Subtle, Default, Cinematic).
+		// -1 leaves a setting as the player has it.
 		// the HexRim collection ships no Illuminated settings of its own: its spell art and the HexRim patches, the rest as made
 		void DrawConfigPresets()
 		{
@@ -403,8 +402,7 @@ namespace Plugin
 				const char* tip;
 				int         brightness, reach, flicker, hands, streams;
 			};
-			// 🚫🚫 no color look with them: HIS WORDS 2026-10-21 "pale and deep also need to be removed" (the Light colors pick is
-			// gone a second time - CLAUDE.md); every light keeps its own color
+			// no color look with them (no Light colors pick - CLAUDE.md): every light keeps its own color
 			const Preset presets[] = {
 				{ T("Subtle"), T("Softer lights that stay close to the spell."), 75, 80, 1, -1, -1 },
 				{ T("Default"), T("Every light as it was made."), 100, 100, 1, 0, 1 },
@@ -470,8 +468,8 @@ namespace Plugin
 			}
 		}
 
-		// (the soul gem pick - None / Vanilla / Praedy's - left with the soul gems, his order 2026-10-19: "remove them all from the
-		// mod. put them into a new mod" - Soul Gem Hub lights them). An older install's settings file may
+		// (the soul gem pick - None / Vanilla / Praedy's - left with the soul gems: Soul Gem Hub lights them). An older install's
+		// settings file may
 		// still name its two settings: they are not drawn
 		constexpr std::string_view kRetiredSettings[]{ "IlluminatedSoulGems", "IlluminatedPraedys" };
 
@@ -491,11 +489,9 @@ namespace Plugin
 			if (IniUnread() || gPresetsUnread || Fade::FilesUnread()) {
 				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
 			}
-			// HIS MENU: "start the menu with (lightbulb) Presets", and "all of the subtext in lights menu is
-			// not needed" - the status lines that stood here are gone (the Version heading shows the lighting found; devbench
-			// and the log still say it); CS Light loaded stays one warning line, its how-to in the hover text
-			// 🔁 HIS WORD: the Version heading (the lighting found + "Default to ENB Light Settings") "goes before
-			// presets as the first thing in the menu" - Presets is drawn when the first heading after Version starts
+			// no status lines here (the Version heading shows the lighting found; devbench and the log still say it); CS Light
+			// loaded stays one warning line, its how-to in the hover text. The Version heading (the lighting found + "Default to
+			// ENB Light Settings") comes first, then Presets, drawn when the first heading after Version starts
 			bool       presetsDrawn = a_page != 0;
 			const auto presets = [&] {
 				if (presetsDrawn) {
@@ -681,7 +677,7 @@ namespace Plugin
 		for (std::size_t i = 0; i < gPages.size(); ++i) {
 			if (gPages[i] == kItemsPage) {
 				gItemsAt = i;
-				// his order: "an entirely new main menu ... search for the weapon/spell and change it's lights" (FadeItems.cpp)
+				// a page of its own to search for a spell or weapon and change its lights (FadeItems.cpp)
 				added.emplace_back(kItemsPage.data(), LightKit::GuardedDraw<ItemsPage>);
 				continue;
 			}
