@@ -28,9 +28,11 @@ namespace LingeringLightCheck
 			SKSE::log::info("Lingering Light Fix: loaded");
 			return;
 		}
-		SKSE::log::error("Lingering Light Fix is not installed: a light that leaves the scene can stay on the floors and walls it lit");
+		SKSE::log::error(
+			"Lingering Light Fix is not installed, or it did not load on this version of the game: a light that leaves the scene "
+			"can stay on the floors and walls it lit");
 		const auto text = std::string(a_mod) +
-		                  " requires Lingering Light Fix, which is not installed.\n\nWithout it, a light that leaves the scene can stay glowing "
+		                  " requires Lingering Light Fix, which is not installed or did not load on this version of the game.\n\nWithout it, a light that leaves the scene can stay glowing "
 		                  "on the floors and walls it lit. Lingering Light Fix is on Nexus Mods.";
 		RE::DebugMessageBox(text.c_str());
 	}
