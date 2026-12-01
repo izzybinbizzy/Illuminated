@@ -53,6 +53,7 @@
 #include "BeamRow.h"
 #include "EffectElements.h"
 #include "Fade.h"
+#include "FloorLightFix.h"
 #include "GroundElement.h"
 #include "Plugin.h"
 #include "RuntimeGuard.h"
@@ -277,13 +278,18 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// 14 bytes per 5-byte call site: the three Light Placer update wraps and Burn'em's burn start; `trampoline check.py` counts them.
-	// VR writes none of them, so it asks for none
-	SKSE::Init(a_skse, { .trampoline = !REL::Module::IsVR(), .trampolineSize = 4 * 14 });
+	// 14 bytes per 5-byte call site: the three Light Placer update wraps and Burn'em's burn start, and the shared Floor Light Fix's
+	// (AE 2 x 14, 1.5.97 its drain call alone); `trampoline check.py` counts them. VR writes none of them, so it asks for none
+	const bool vr = REL::Module::IsVR();
+	const bool ae = REL::Module::IsAE();
+	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : ae ? 4 * 14 + FloorLightFix::kTrampolineBytes :
+	                                                                        4 * 14 + FloorLightFix::kTrampolineBytes - 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {
 		return true;
 	}
+	// the shared Floor Light Fix (until Engine Fixes carries it): the first of our mods to load hooks it, the rest stand down
+	FloorLightFix::Install();
 	// SKSE loads its plugins one at a time (LoadLibrary, then the plugin's load), and each listener is called in the order it
 	// registered: a Light Placer module already here registered first, so at data load it reads its configs before our
 	// lights exist and drops every row that names one (Light Placer has no preload; SKSE's scan loads only as resources)
