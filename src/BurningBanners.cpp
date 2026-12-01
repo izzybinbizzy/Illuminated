@@ -164,10 +164,17 @@ namespace Plugin
 			a_lit.dimmer->Start(0.0f);
 		}
 
-		std::atomic<bool>                        gOn{ false };  // decided once at data load
-		RE::NiColor                              gColor{ 1.0f, 0.6f, 0.3f };
-		std::mutex                               gNotedLock;
-		std::vector<std::pair<RE::FormID, bool>> gNoted;  // a banner and whether it burns now (gNotedLock)
+		std::atomic<bool> gOn{ false };  // decided once at data load
+		RE::NiColor       gColor{ 1.0f, 0.6f, 0.3f };
+		std::mutex        gNotedLock;
+		// what the game said of a banner: it left the world or went out, a destruction stage, or its burn animation started
+		enum class Said : std::uint8_t
+		{
+			kOut,
+			kStage,
+			kBurnStart
+		};
+		std::vector<std::pair<RE::FormID, Said>> gNoted;  // a banner and what was said of it (gNotedLock)
 		std::atomic<bool>                        gAnyNoted{ false };
 		std::unordered_map<RE::FormID, Lit>      gLit;  // main thread
 		// main thread: its Light Placer lights we darkened on each banner, with the color each had (their file animates only the fade)
@@ -192,10 +199,10 @@ namespace Plugin
 		}
 
 		// a sink only notes (it may run off the main thread); the player update acts
-		void Note(RE::FormID a_id, bool a_burning)
+		void Note(RE::FormID a_id, Said a_said)
 		{
 			const std::lock_guard l(gNotedLock);
-			gNoted.emplace_back(a_id, a_burning);
+			gNoted.emplace_back(a_id, a_said);
 			gAnyNoted.store(true, std::memory_order_relaxed);
 		}
 
@@ -219,7 +226,7 @@ namespace Plugin
 						auto* node = target ? netimmerse_cast<RE::NiAVObject*>(target) : nullptr;
 						auto* ref = node ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
 						if (ref && OurBanner(ref)) {
-							Note(ref->GetFormID(), true);
+							Note(ref->GetFormID(), Said::kBurnStart);
 						}
 					});
 				}
@@ -270,7 +277,7 @@ namespace Plugin
 				// its script disables a banner once its fire is out; a banner carries that script, so the game names its unload here
 				LightKit::Guarded("banner unload", [a_event]() {
 					if (a_event && !a_event->loaded && OurBanner(RE::TESForm::LookupByID<RE::TESObjectREFR>(a_event->formID))) {
-						Note(a_event->formID, false);
+						Note(a_event->formID, Said::kOut);
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -279,7 +286,7 @@ namespace Plugin
 			{
 				LightKit::Guarded("banner burning", [a_event]() {
 					if (a_event && a_event->target && OurBanner(a_event->target.get())) {
-						Note(a_event->target->GetFormID(), a_event->newStage >= 1);
+						Note(a_event->target->GetFormID(), a_event->newStage >= 1 ? Said::kStage : Said::kOut);
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -289,7 +296,7 @@ namespace Plugin
 				// a banner leaving the loaded world takes its light with it; one coming back burns again only at its next stage
 				LightKit::Guarded("banner detach", [a_event]() {
 					if (a_event && !a_event->attached && a_event->reference && OurBanner(a_event->reference.get())) {
-						Note(a_event->reference->GetFormID(), false);
+						Note(a_event->reference->GetFormID(), Said::kOut);
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -430,16 +437,20 @@ namespace Plugin
 		if (!gAnyNoted.exchange(false, std::memory_order_relaxed)) {
 			return;
 		}
-		std::vector<std::pair<RE::FormID, bool>> noted;
+		std::vector<std::pair<RE::FormID, Said>> noted;
 		{
 			const std::lock_guard l(gNotedLock);
 			noted.swap(gNoted);
 		}
-		for (const auto& [id, burning] : noted) {
+		for (const auto& [id, said] : noted) {
+			// a burn animation starting on a banner already lit changes no model (the TGTQ04 script plays it right after its stage)
+			if (said == Said::kBurnStart && gBurning.contains(id) && gLit.contains(id)) {
+				continue;
+			}
 			// each new stage may swap the banner's model: its light is hung again on the 3D it has now
 			PutOut(id);
 			gRetries.erase(id);
-			if (burning) {
+			if (said != Said::kOut) {
 				gBurning.insert(id);
 				if (OursLight()) {
 					Light(id);

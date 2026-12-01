@@ -2,9 +2,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file.
 //
-// The Floor Light Fix lives only in the standalone Lingering Light Fix, which every mod of ours requires (rule file 2 rule 19c part 4).
+// The Floor Light Fix lives only in the standalone Lingering Light Fix, which every mod of ours requires.
 // Judged once, at the data-loaded message (every SKSE plugin has loaded by then): its DLL is in the game, or an error line and one box
-// name it.
+// name it. Lingering Light Fix has no Skyrim VR version, so a VR game is never asked for it.
 
 #pragma once
 
@@ -20,6 +20,10 @@ namespace LingeringLightCheck
 
 	inline void Judge(std::string_view a_mod)
 	{
+		if (REL::Module::IsVR()) {
+			SKSE::log::info("Lingering Light Fix: no Skyrim VR version, not required here");
+			return;
+		}
 		if (Loaded()) {
 			SKSE::log::info("Lingering Light Fix: loaded");
 			return;
