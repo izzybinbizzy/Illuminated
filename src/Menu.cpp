@@ -487,7 +487,7 @@ namespace Plugin
 			const auto&           page = gPages[a_page];
 			// a settings file held unread: a change works this session and is not saved, and the player is told so here as in the log
 			if (IniUnread() || gPresetsUnread || Fade::FilesUnread()) {
-				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
+				MenuStyle::Warning(T("A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, and the file is left as it was."));
 			}
 			// no status lines here (the Version heading shows the lighting found; devbench and the log still say it); CS Light
 			// loaded stays one warning line, its how-to in the hover text. The Version heading (the lighting found + "Default to

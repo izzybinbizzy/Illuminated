@@ -215,7 +215,7 @@ namespace
 	{
 		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && RelightModule()) {
 			gBothLightingMods = true;
-			SKSE::log::critical("RELight - Spell Lighting NG is installed too: Illuminated - Spell Lighting NG does not run this session");
+			SKSE::log::critical("RELight - Spell Lighting NG is installed too: neither mod runs this session");
 		}
 		if (gBothLightingMods) {
 			// RELight from 4.2 shows the one box itself; an older RELight runs on and says nothing, so the box is ours then
@@ -224,7 +224,7 @@ namespace
 				const auto                    module = RelightModule();
 				const auto                    version = module && GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0 ? REL::GetFileVersion(path.data()) : std::nullopt;
 				if (!version || *version < REL::Version(4, 2, 0, 0)) {
-					RE::DebugMessageBox("Illuminated - Spell Lighting NG and RELight - Spell Lighting NG are both installed, so Illuminated does not run. Remove one of them.");
+					RE::DebugMessageBox("Illuminated - Spell Lighting NG and RELight - Spell Lighting NG are both installed, so neither of them runs. Remove one of them.");
 				}
 			}
 			return;

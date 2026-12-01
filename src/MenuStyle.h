@@ -121,12 +121,6 @@ namespace MenuStyle
 		PopTextWrapPos();
 	}
 
-	// the line every page of a mod shows while one of its settings files is held unread (SettingsFile.h): its changes work this
-	// session and are not saved, so the player's file is never written over with defaults
-	inline constexpr const char* kUnreadNotice =
-		"A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, "
-		"and the file is left as it was.";
-
 	// a hover tooltip on the item just drawn, wrapped to a readable width so a long one never runs past the screen
 	inline void Tip(const char* a_text)
 	{

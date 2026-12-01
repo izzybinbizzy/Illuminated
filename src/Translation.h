@@ -88,7 +88,8 @@ namespace Translation
 			std::uint64_t bytes{ 0 };
 			bool          language{ false };  // sLanguage names one (ParseTranslation reads it without a null check)
 			bool          marked{ false };    // starts with the UTF-16 mark the reader needs
-			std::uint32_t cut{ 0 };           // lines the reader cuts (it reads at most 511 characters of a line)
+			std::uint32_t cut{ 0 };           // lines the reader cuts (it reads at most 511 units of a line, its CR counted)
+			std::uint32_t stop{ 0 };          // the line the reader stops at (it takes an empty read as the end of the file), 0 = none
 		};
 
 		// the file of the game's language (CommonLib's ParseTranslation builds the same path, Translation.cpp 55-63), through the
@@ -112,18 +113,26 @@ namespace Translation
 			if (!found.marked) {
 				return found;
 			}
+			// CommonLib's ReadLine_w: up to 511 units before the newline, CR included; a read of 0 units ends the whole import, so an
+			// empty line stops it, and so does a line of exactly 511 units (the next read meets its bare newline)
 			std::uint32_t length = 0;
+			std::uint32_t line = 1;
 			for (;;) {
 				file.stream->DoRead(&unit, sizeof(unit), got);
-				if (got != sizeof(unit) || unit == u'\n') {
-					if (length > 511) {
+				const bool end = got != sizeof(unit);
+				if (end || unit == u'\n') {
+					if (length >= 511) {
 						++found.cut;
 					}
-					if (got != sizeof(unit)) {
+					if (!end && found.stop == 0 && (length == 0 || length == 511)) {
+						found.stop = line;
+					}
+					if (end) {
 						return found;
 					}
 					length = 0;
-				} else if (unit != u'\r') {
+					++line;
+				} else {
 					++length;
 				}
 			}
@@ -222,8 +231,9 @@ namespace Translation
 		if (!found.marked) {
 			return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English", found.path);
 		}
-		return std::format("translation: {} ({} bytes) is read into the game's translator on the main thread{}; a missing line stays English", found.path,
-			found.bytes, found.cut ? std::format(" - {} line(s) over 511 characters are cut there", found.cut) : std::string{});
+		return std::format("translation: {} ({} bytes) is read into the game's translator on the main thread{}{}; a missing line stays English", found.path,
+			found.bytes, found.cut ? std::format(" - {} line(s) of 511 characters or more are cut there", found.cut) : std::string{},
+			found.stop ? std::format(" - the game's reader stops at line {} (an empty or 511-character line), so the lines after it stay English", found.stop) : std::string{});
 	}
 
 	// work that names menu lines at data load - the page names given to SKSE Menu Framework: run on the main thread once Load's task
