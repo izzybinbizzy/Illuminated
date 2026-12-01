@@ -3,11 +3,13 @@
 //
 // The standard Skyrim translation files: each mod ships Data\Interface\Translations\<name>_ENGLISH.txt (UTF-16 with a byte order
 // mark, one "$Key<TAB>text" line per menu line, made by translationfiles.py from the menu's own lines). A translator copies it to
-// <name>_<LANGUAGE>.txt - the game's own language word: GERMAN, FRENCH, RUSSIAN ... - and changes the text after the tab. SKSE reads
-// every such file of the language the game runs in into the game's own translator when the game makes its interface loader, and a
-// menu line is asked of it (CommonLib's SKSE::Translation::Translate) by its key on the main thread the first time it is shown. A
-// missing file or line keeps the English; a translation whose placeholders do not match its English line is not used and the log
-// names it (TranslationText.h Usable).
+// <name>_<LANGUAGE>.txt - the game's own language word: GERMAN, FRENCH, RUSSIAN ... - and changes the text after the tab. SKSE
+// reads such a file only for an enabled plugin of the same name (skse64 Translation.cpp ImportTranslationFiles) and these mods ship
+// none, so the game's own reader (CommonLib's ParseTranslation) writes the file of the game's language into the game's translator
+// here, from one main-thread task after data load - never from data load's own thread, where it met the main thread's use of that
+// table (the 3.1 launch crash) - and a menu line is asked of it (SKSE::Translation::Translate) by its key on the main thread the
+// first time it is shown. A missing file or line keeps the English; a translation whose placeholders do not match its English line
+// is not used and the log names it (TranslationText.h Usable).
 #pragma once
 
 #include "TranslationText.h"
@@ -94,6 +96,23 @@ namespace Translation
 
 	namespace Detail
 	{
+		// on the main thread: the mod's file of the game's language into the game's translator (a key already there keeps its line)
+		inline void ImportOnMain() noexcept
+		{
+			try {
+				std::string name;
+				{
+					auto&           s = Get();
+					std::lock_guard g{ s.lock };
+					name = s.name;
+				}
+				if (!name.empty()) {
+					SKSE::Translation::ParseTranslation(name);
+				}
+			} catch (...) {
+			}
+		}
+
 		// on the main thread, once: from here the translator is read only on this thread, then the WhenReady work runs in its order
 		inline void BecomeReady() noexcept
 		{
@@ -123,10 +142,9 @@ namespace Translation
 		}
 	}
 
-	// at data load, before the menu is registered. SKSE already read <a_name>_<its language>.txt into the game's translator when
-	// the game made its interface loader, so nothing is written to the translator here: a second write from the init thread could
-	// meet the main thread's own use of that table. Its lines are read on the main thread only, from one task queued here; the page
-	// names wait for it through WhenReady, and data load does not. Returns what to log
+	// at data load, before the menu is registered. Nothing is written to the translator from this thread: one task queued here
+	// reads <a_name>_<the game's language>.txt into it on the main thread and then reads its lines there; the page names wait for
+	// it through WhenReady, and data load does not. Returns what to log
 	inline std::string Load(std::string_view a_name)
 	{
 		auto& state = Detail::Get();
@@ -145,11 +163,14 @@ namespace Translation
 			Detail::BecomeReady();
 			return std::format("translation: no task interface - the menu stays English ({})", path);
 		}
-		tasks->AddTask([]() { Detail::BecomeReady(); });
+		tasks->AddTask([]() {
+			Detail::ImportOnMain();
+			Detail::BecomeReady();
+		});
 		if (bytes == 0) {
 			return std::format("translation: no {} - the menu stays English", path);
 		}
-		return std::format("translation: the menu's lines come from {} ({} bytes, read by SKSE at game start), asked of the game's translator on the main thread; a missing line stays English", path, bytes);
+		return std::format("translation: the menu's lines come from {} ({} bytes, read into the game's translator on the main thread); a missing line stays English", path, bytes);
 	}
 
 	// work that names menu lines at data load - the page names given to SKSE Menu Framework: run on the main thread once Load's task
