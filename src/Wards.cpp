@@ -53,6 +53,22 @@ namespace Plugin
 		constexpr const char*   kBlueDome = "Magic\\Glow Wards\\Blue\\wardbodyfx.nif";
 		constexpr const char*   kBlueHand = "Magic\\Glow Wards\\Blue\\wardinhandfx.nif";
 
+		// every model string an art form wore before a settings change repointed it, kept for the session: a loader thread may be
+		// copying the old one while the main thread swaps it (RELight's Wards.cpp the same, the audit's I21 / R16)
+		std::vector<RE::BSFixedString> gKeptModels;
+
+		void SetModelKept(RE::BGSArtObject* a_art, const char* a_model)
+		{
+			const char* now = a_art->GetModel();
+			if (now && std::string_view(now) == a_model) {
+				return;
+			}
+			if (!a_art->model.empty() && std::ranges::none_of(gKeptModels, [a_art](const RE::BSFixedString& a_kept) { return a_kept.data() == a_art->model.data(); })) {
+				gKeptModels.push_back(a_art->model);
+			}
+			a_art->SetModel(a_model);
+		}
+
 		// a WORN ward - Spellbreaker, the Divine
 		// Crusader shield, the Shield of Reman - never drives a cast ward's transitions, so the vanilla meshes sit idle: only
 		// the swirl, and the dome flashes as the ward ends. They wear copies of our dome and hand on Magic\\BeginLoopEnd.hkx
@@ -300,12 +316,19 @@ namespace Plugin
 				});
 			}
 		};
-		const auto turn = LightKit::Turn();
-		paint(a_caster->castingArtData.attachedArt.get());
-		// in first person Light Placer hangs them on the third-person node of the magic node's name
-		if (auto* third = actor ? actor->Get3D(false) : nullptr; third && a_caster->magicNode) {
-			paint(third->GetObjectByName(a_caster->magicNode->name));
+		// the node Light Placer hangs a caster's lights on, found its way (its RE::GetCastingArtNode, powerof3, credited): her attached
+		// art in third person, the third-person node of the magic node's name in first person, everyone else's magic node - so the one
+		// name search on this worker thread is the one Light Placer makes at this same call
+		RE::NiAVObject* root = a_caster->magicNode;
+		if (actor && actor->IsPlayerRef()) {
+			if (actor->Is3rdPersonVisible()) {
+				root = a_caster->castingArtData.attachedArt.get();
+			} else if (auto* third = actor->Get3D(false); third && a_caster->magicNode) {
+				root = third->GetObjectByName(a_caster->magicNode->name);
+			}
 		}
+		const auto turn = LightKit::Turn();
+		paint(root);
 	}
 
 	// on the record route the ward hand's casting light is a record light made from the config's blue row, not the game's hand light
@@ -346,7 +369,7 @@ namespace Plugin
 		// the worn wards follow the look: their own looping dome, which they wear without 360 Ward - set
 		// first, so a missing vanilla dome art form below never leaves it without a model
 		if (gWornDome) {
-			gWornDome->SetModel(look == 1 ? kClearWornDome : kBlueWornDome);
+			SetModelKept(gWornDome, look == 1 ? kClearWornDome : kBlueWornDome);
 		}
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		auto* dome = dh ? dh->LookupForm<RE::BGSArtObject>(kDomeArt, "Skyrim.esm") : nullptr;
@@ -357,19 +380,19 @@ namespace Plugin
 		if (PluginLoaded(k360Plugin) && gOtherColor) {
 			SKSE::log::info("wards: 360 Ward's sphere is recolored by another mod ({}) - left as it is, its light in its color", gSphereModel);
 			if (auto* flash = dh->LookupForm<RE::BGSArtObject>(kFlashArt, k360Plugin); flash && !gFlashOther) {
-				flash->SetModel(kBlueFlash);  // the sphere file alone: the stock orange flash would not match it
+				SetModelKept(flash, kBlueFlash);  // the sphere file alone: the stock orange flash would not match it
 			}
 		} else if (PluginLoaded(k360Plugin)) {
-			dome->SetModel(look == 1 ? kClearSphere : kBlueSphere);
+			SetModelKept(dome, look == 1 ? kClearSphere : kBlueSphere);
 			if (auto* flash = dh->LookupForm<RE::BGSArtObject>(kFlashArt, k360Plugin)) {
-				flash->SetModel(kBlueFlash);
+				SetModelKept(flash, kBlueFlash);
 			}
 			SKSE::log::info("wards: 360 Ward is loaded - its sphere {} ({}), its flash in the vanilla blue",
 				look == 1 ? "transparent" : "in the vanilla blue", look == 1 ? kClearSphere : kBlueSphere);
 		} else if (StrangeWardsInstalled()) {
 			SKSE::log::info("wards: the dome is Strange Wards' own, left as it is (the Ward look does not change it)");
 		} else {
-			dome->SetModel(look == 1 ? kClearDome : kBlueDome);
+			SetModelKept(dome, look == 1 ? kClearDome : kBlueDome);
 			SKSE::log::info("wards: the dome {} ({})", look == 1 ? "transparent" : "in our vanilla blue", look == 1 ? kClearDome : kBlueDome);
 		}
 	}

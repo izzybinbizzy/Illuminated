@@ -868,6 +868,13 @@ namespace Plugin
 		{
 			const auto* base = a_hazard->GetBaseObject();
 			const auto* form = base ? base->As<RE::BGSHazard>() : nullptr;
+			// Light Placer's lights under it: their color controllers write the diffuse every update (LightControllers.cpp), so they are
+			// painted every update after it; on the record route no Light Placer light hangs there and the walk is skipped
+			const auto paintUnder = [a_hazard](const RE::Color& a_color) {
+				if (!RecordRoute()) {
+					PaintLightsUnder(a_hazard->Get3D(), a_color);
+				}
+			};
 			// Radiant Bow's Sky Rune flames wear its Sky impact pick (RadiantBowColors.cpp); with no pick, or all lights off, its own light
 			// back in its record's color, so a pick taken back while it burns leaves no stale tint
 			if (const char* model = form && form->GetModel() ? form->GetModel() : ""; form && RadiantBowSkyModel(model, true)) {
@@ -881,7 +888,7 @@ namespace Plugin
 					const auto turn = LightKit::Turn();
 					own->GetLightRuntimeData().diffuse = color;
 				}
-				PaintLightsUnder(a_hazard->Get3D(), ByteColor(color));
+				paintUnder(ByteColor(color));
 				return;
 			}
 			const auto family = form ? HazardFamily(form) : Family::kNone;
@@ -898,7 +905,7 @@ namespace Plugin
 						const auto turn = LightKit::Turn();
 						own->GetLightRuntimeData().diffuse = { record.red / 255.0f, record.green / 255.0f, record.blue / 255.0f };
 					}
-					PaintLightsUnder(a_hazard->Get3D(), record);
+					paintUnder(record);
 				}
 				return;
 			}
@@ -906,7 +913,7 @@ namespace Plugin
 				const auto turn = LightKit::Turn();
 				own->GetLightRuntimeData().diffuse = { color->red / 255.0f, color->green / 255.0f, color->blue / 255.0f };
 			}
-			PaintLightsUnder(a_hazard->Get3D(), *color);
+			paintUnder(*color);
 #ifdef FADE_DEBUG_PAGE
 			if (static std::atomic<int> told = 0; told < 12 && ++told) {
 				const char* model = form->GetModel();
@@ -1088,6 +1095,17 @@ namespace Plugin
 		std::scoped_lock lock{ gBudgetLock };
 		gPutOut = std::move(gPutOutParked);
 		gPutOutParked.clear();
+	}
+
+	// a body left: a caster no longer in the world keeps no fade on the list (its next light is the game's anew), so the list holds
+	// only the casters around her and never grows over a long session
+	void ForgetGoneCasters()
+	{
+		std::scoped_lock lock{ gBudgetLock };
+		std::erase_if(gPutOut, [](const auto& a_entry) {
+			const auto* actor = RE::TESForm::LookupByID<RE::Actor>(static_cast<RE::FormID>(a_entry.first >> 8));
+			return !actor || !actor->Is3DLoaded();
+		});
 	}
 
 	// the configs name their base lights by editor ID, found in the game's own table: powerofthree's Tweaks (required) fills it

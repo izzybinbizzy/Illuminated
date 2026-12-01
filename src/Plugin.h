@@ -271,6 +271,7 @@ namespace Plugin
 	void                                         WatchDraws();                                   // data load, record route
 	void                                         WatchActors3D();                                // data load: each actor's 3D, in and out, and the loading screen
 	void                                         TakeBodyNotes();                                // main thread, once a frame: what the 3D slots noted
+	void                                         ForgetGoneCasters();                            // LightCopies.cpp, main thread: the budget lets go of casters whose body left
 	void                                         RefreshDrawn();                                 // main thread, once a frame before the art lights
 	[[nodiscard]] const std::vector<RE::Actor*>& DrawnActors();                                  // this frame's: the player first, then every actor with drawn hands
 	void                                         ForgetDrawn();                                  // a game loads, or a new one starts

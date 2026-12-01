@@ -4,7 +4,8 @@
 // A settings file read whole, or said to be unreadable - never taken for "no file". A file that is there but locked or cut short
 // used to read as no settings at all, and the next save wrote the defaults over the player's file (the plugin framework, section 3).
 // A file saved as UTF-16 (Notepad's "Unicode") is text like any other: it is turned into UTF-8 and read, and the next save writes
-// it as UTF-8 with every value kept. A file of any size is read; when the memory for it cannot be had, that is the reason given.
+// it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Latin-1). A file of any size
+// is read; when the memory for it cannot be had, that is the reason given.
 // A plugin that gets kUnreadable says so once and does not save that session. Game-free, tested off the game (SettingsFileChecks.h).
 
 #pragma once
@@ -134,9 +135,64 @@ namespace SettingsFile
 			}
 			return out;
 		}
+
+		// whole UTF-8 sequences only: no stray continuation byte, no cut sequence, no overlong form, no surrogate, nothing past U+10FFFF
+		[[nodiscard]] inline bool IsUtf8(std::string_view a_text) noexcept
+		{
+			std::size_t i = 0;
+			while (i < a_text.size()) {
+				const auto  c = static_cast<unsigned char>(a_text[i]);
+				std::size_t n = 0;
+				char32_t    cp = 0;
+				if (c < 0x80) {
+					++i;
+					continue;
+				} else if ((c & 0xE0) == 0xC0) {
+					n = 1;
+					cp = c & 0x1F;
+				} else if ((c & 0xF0) == 0xE0) {
+					n = 2;
+					cp = c & 0x0F;
+				} else if ((c & 0xF8) == 0xF0) {
+					n = 3;
+					cp = c & 0x07;
+				} else {
+					return false;
+				}
+				if (i + n >= a_text.size()) {
+					return false;
+				}
+				for (std::size_t k = 1; k <= n; ++k) {
+					const auto b = static_cast<unsigned char>(a_text[i + k]);
+					if ((b & 0xC0) != 0x80) {
+						return false;
+					}
+					cp = (cp << 6) | (b & 0x3F);
+				}
+				constexpr char32_t kLeast[4] = { 0, 0x80, 0x800, 0x10000 };
+				if (cp < kLeast[n] || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
+					return false;
+				}
+				i += n + 1;
+			}
+			return true;
+		}
+
+		// the old 8-bit Windows text read letter by letter as Latin-1 (each byte its own code point), into UTF-8
+		[[nodiscard]] inline std::string FromLatin1(std::string_view a_bytes)
+		{
+			std::string out;
+			out.reserve(a_bytes.size() + a_bytes.size() / 8);
+			for (const char ch : a_bytes) {
+				PutUtf8(out, static_cast<unsigned char>(ch));
+			}
+			return out;
+		}
 	}
 
-	// what the bytes of a file that was read whole come to: UTF-8 or UTF-16 text is read; anything else is said to be unreadable
+	// what the bytes of a file that was read whole come to: UTF-8 or UTF-16 text is read, and a file in the old 8-bit Windows text
+	// (an accented letter Notepad saved as "ANSI") is read as that text, so the text handed on is always UTF-8; anything else is said to
+	// be unreadable
 	[[nodiscard]] inline Read Judge(std::string&& a_text)
 	{
 		try {
@@ -147,10 +203,16 @@ namespace SettingsFile
 					return { State::kUnreadable, {}, "it is saved as UTF-16 (\"Unicode\") and part of it is damaged" };
 				}
 				text = std::move(*wide);
+				// a zero unit in UTF-16 is no text either, as a zero byte is not in UTF-8 below
+				if (text.find('\0') != std::string::npos) {
+					return { State::kUnreadable, {}, "it holds bytes that are not text" };
+				}
 			} else if (a_text.find('\0') != std::string::npos) {
 				return { State::kUnreadable, {}, "it holds bytes that are not text" };
-			} else {
+			} else if (Detail::IsUtf8(a_text)) {
 				text = std::move(a_text);
+			} else {
+				text = Detail::FromLatin1(a_text);
 			}
 			std::string out;
 			out.reserve(text.size());
