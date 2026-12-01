@@ -199,7 +199,7 @@ namespace
 		Fade::OnGameLoading();
 	}
 
-	// with RELight - Spell Lighting NG installed too, neither mod runs and one message tells the player to remove one: the two light
+	// with RELight - Spell Lighting NG installed too, Illuminated does not run and its message tells the player to remove one: the two light
 	// the same spells, so both at once would light everything twice (RELight shows the same box)
 	std::atomic<bool> gBothLightingMods{ false };
 
@@ -277,9 +277,9 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// 14 bytes per 5-byte call site: the three Light Placer update wraps; `trampoline check.py` counts them.
+	// 14 bytes per 5-byte call site: the three Light Placer update wraps and Burn'em's burn start; `trampoline check.py` counts them.
 	// VR writes none of them, so it asks for none
-	SKSE::Init(a_skse, { .trampoline = !REL::Module::IsVR(), .trampolineSize = 3 * 14 });
+	SKSE::Init(a_skse, { .trampoline = !REL::Module::IsVR(), .trampolineSize = 4 * 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {
 		return true;

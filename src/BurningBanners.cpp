@@ -3,8 +3,8 @@
 // Community Shaders' particle lights). Our lights are the default (rule file 6 1.3, his 647 "add it and don't worry about
 // permission"): a burning banner wears our fire light on every lighting and its own light is put out - the ENB shape
 // culled here, its Light Placer row waiting on our switch (lagen's copy of its file) - and "Burn'em Banners lights its banners"
-// gives its light back. The game says when a banner starts and stops burning (its destruction stage) and when it leaves the loaded
-// world, so nothing here looks round each frame. The light is the burning-ground fire's: its hazard light's color (Skyrim.esm
+// gives its light back. The game says when a banner starts burning (its burn animation starting, or a destruction stage) and when it
+// leaves the loaded world, so nothing here looks round each frame. The light is the burning-ground fire's: its hazard light's color (Skyrim.esm
 // 0x3E075), fade 1.0 and reach 500 (gen.py's GROUND_FIRE values), under Brightness, Reach, Ground effects and [Ground Effects] fire.
 // Shared by Illuminated and RELight (master in Tools\Shared Plugin Code); what differs is each mod's BurnEmConfig.h.
 
@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -198,6 +199,66 @@ namespace Plugin
 			gAnyNoted.store(true, std::memory_order_relaxed);
 		}
 
+		// Burn'em's own burn: its script (BurnEmBannersScript, over TrapExplosiveGas) plays "forward" with playGamebryoAnimation and
+		// never changes the destruction stage, so a banner a player's fire burns sends no destruction event. Every route its script
+		// takes ends in that native's one NiControllerSequence::Activate call (Signatures 56207 +0x1AA, 1.5.97 55676 +0x13A): the
+		// call is wrapped there and a started "forward" on one of its banners is noted like a stage. Runs on a Papyrus thread: a note
+		// only. Installed only on the builds whose site was read; the stage event stays for a banner damaged any other way
+		struct BurnStart
+		{
+			static bool Thunk(RE::NiControllerSequence* a_seq, std::uint8_t a_index, bool a_maxOffset, float a_weight, float a_easeIn,
+				RE::NiControllerSequence* a_partner, bool a_transition)
+			{
+				const bool started = func(a_seq, a_index, a_maxOffset, a_weight, a_easeIn, a_partner, a_transition);
+				if (started && a_seq && gOn.load(std::memory_order_relaxed)) {
+					LightKit::Guarded("banner burn start", [a_seq]() {
+						if (_stricmp(a_seq->name.c_str(), "forward") != 0 || !a_seq->owner) {
+							return;
+						}
+						auto* target = a_seq->owner->target;
+						auto* node = target ? netimmerse_cast<RE::NiAVObject*>(target) : nullptr;
+						auto* ref = node ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
+						if (ref && OurBanner(ref)) {
+							Note(ref->GetFormID(), true);
+						}
+					});
+				}
+				return started;
+			}
+			static inline REL::Relocation<decltype(Thunk)> func;
+		};
+
+		// the site per build, read in Ghidra on each (the Signatures row); any other build stands down before any id is looked up
+		[[nodiscard]] std::optional<std::pair<REL::ID, std::size_t>> BurnStartSite()
+		{
+			if (REL::Module::IsVR()) {
+				return std::nullopt;
+			}
+			const auto v = REL::Module::get().version();
+			if (v == REL::Version{ 1, 5, 97, 0 }) {
+				return std::pair{ REL::ID(55676), std::size_t{ 0x13A } };
+			}
+			if (v == REL::Version{ 1, 6, 1170, 0 } || v == REL::Version{ 1, 7, 104, 0 }) {
+				return std::pair{ REL::ID(56207), std::size_t{ 0x1AA } };
+			}
+			return std::nullopt;
+		}
+
+		void InstallBurnStart()
+		{
+			const auto site = BurnStartSite();
+			if (!site) {
+				SKSE::log::info("Burn'em Banners: this game's burn-start call was not read - a banner lights only when the game damages it");
+				return;
+			}
+			const REL::Relocation<std::uintptr_t> at{ site->first, static_cast<std::ptrdiff_t>(site->second) };
+			if (*reinterpret_cast<const std::uint8_t*>(at.address()) != 0xE8) {
+				SKSE::log::warn("Burn'em Banners: the burn-start call is not where it was read (another plugin's hook?) - a banner lights only when the game damages it");
+				return;
+			}
+			BurnStart::func = SKSE::GetTrampoline().write_call<5>(at.address(), BurnStart::Thunk);
+		}
+
 		class Sinks final :
 			public RE::BSTEventSink<RE::TESDestructionStageChangedEvent>,
 			public RE::BSTEventSink<RE::TESCellAttachDetachEvent>,
@@ -358,6 +419,7 @@ namespace Plugin
 			events->AddEventSink<RE::TESDestructionStageChangedEvent>(&sinks);
 			events->AddEventSink<RE::TESCellAttachDetachEvent>(&sinks);
 			events->AddEventSink<RE::TESObjectLoadedEvent>(&sinks);
+			InstallBurnStart();
 			gOn.store(true, std::memory_order_relaxed);
 			SKSE::log::info("Burn'em Banners: a burning banner wears {}'s fire light in place of its own, unless \"Burn'em Banners lights its banners\" is on", BurnEm::kModName);
 		}
