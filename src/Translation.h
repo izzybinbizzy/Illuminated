@@ -48,7 +48,8 @@ namespace Translation
 			std::unordered_set<std::string>                                     asked;   // cache keys asked for off it (copied: a caller's text may not outlive the call)
 			std::vector<std::function<void()>>                                  later;   // WhenReady work waiting for the main thread
 			bool                                                                queued{ false };
-			bool                                                                read{ false };  // the main thread has run Load's task
+			bool                                                                read{ false };      // the main thread has run Load's task
+			bool                                                                readable{ false };  // a file the game's reader takes was found
 		};
 
 		[[nodiscard]] inline State& Get()
@@ -75,22 +76,57 @@ namespace Translation
 			return { a_key, Shown::kGuess };
 		}
 
-		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) takes a reference on the game's translator and does
-		// not give it back. It is not given back here either: the game keeps the translator for the whole
-		// session, so a reference too many never reaches zero, while one Release too many - a path of the helper that took none, a
-		// CommonLib that fixed its leak - frees the translator under the game
+		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) and ParseTranslation (Translation.cpp 46) each take a
+		// reference on the game's translator and do not give it back. It is not given back here either: the game keeps the translator
+		// for the whole session, so a reference too many never reaches zero, while one Release too many - a path of the helper that
+		// took none, a CommonLib that fixed its leak - frees the translator under the game
 
-		// the file SKSE reads for this mod (CommonLib's ParseTranslation builds the same path, Translation.cpp 55-63), through the game's loader, so a file
-		// packed in an archive is measured too; 0 when there is none. For the log only: a translation of any size is read, as the
-		// game reads its own (holding every line is what a translation file is for)
-		[[nodiscard]] inline std::uint64_t FileBytes(std::string_view a_name, std::string& a_path)
+		// what Load finds of the file the game's reader would take for this mod
+		struct Found
 		{
+			std::string   path;
+			std::uint64_t bytes{ 0 };
+			bool          language{ false };  // sLanguage names one (ParseTranslation reads it without a null check)
+			bool          marked{ false };    // starts with the UTF-16 mark the reader needs
+			std::uint32_t cut{ 0 };           // lines the reader cuts (it reads at most 511 characters of a line)
+		};
+
+		// the file of the game's language (CommonLib's ParseTranslation builds the same path, Translation.cpp 55-63), through the
+		// game's loader, so a file packed in an archive is read too. A translation of any size is read, as the game reads its own
+		[[nodiscard]] inline Found FindFile(std::string_view a_name)
+		{
+			Found       found;
 			auto*       ini = RE::INISettingCollection::GetSingleton();
 			const auto* setting = ini ? ini->GetSetting("sLanguage:General") : nullptr;
-			const char* language = setting && setting->GetType() == RE::Setting::Type::kString && setting->data.s ? setting->data.s : "ENGLISH";
-			a_path = std::format("Interface\\Translations\\{}_{}.txt", a_name, language);
-			RE::BSResourceNiBinaryStream file{ a_path };
-			return file.good() && file.stream ? static_cast<std::uint64_t>(file.stream->totalSize) : 0;
+			found.language = setting && setting->GetType() == RE::Setting::Type::kString && setting->data.s;
+			found.path = std::format("Interface\\Translations\\{}_{}.txt", a_name, found.language ? setting->data.s : "ENGLISH");
+			RE::BSResourceNiBinaryStream file{ found.path };
+			if (!file.good() || !file.stream) {
+				return found;
+			}
+			found.bytes = static_cast<std::uint64_t>(file.stream->totalSize);
+			std::uint16_t unit = 0;
+			std::uint64_t got = 0;
+			file.stream->DoRead(&unit, sizeof(unit), got);
+			found.marked = got == sizeof(unit) && unit == 0xFEFF;
+			if (!found.marked) {
+				return found;
+			}
+			std::uint32_t length = 0;
+			for (;;) {
+				file.stream->DoRead(&unit, sizeof(unit), got);
+				if (got != sizeof(unit) || unit == u'\n') {
+					if (length > 511) {
+						++found.cut;
+					}
+					if (got != sizeof(unit)) {
+						return found;
+					}
+					length = 0;
+				} else if (unit != u'\r') {
+					++length;
+				}
+			}
 		}
 	}
 
@@ -99,17 +135,23 @@ namespace Translation
 		// on the main thread: the mod's file of the game's language into the game's translator (a key already there keeps its line)
 		inline void ImportOnMain() noexcept
 		{
+			std::string name;
 			try {
-				std::string name;
+				bool readable = false;
 				{
 					auto&           s = Get();
 					std::lock_guard g{ s.lock };
 					name = s.name;
+					readable = s.readable;
 				}
-				if (!name.empty()) {
+				if (readable && !name.empty()) {
 					SKSE::Translation::ParseTranslation(name);
 				}
 			} catch (...) {
+				try {
+					SKSE::log::warn("translation: {}'s file could not be read into the game's translator - the menu stays English", name);
+				} catch (...) {
+				}
 			}
 		}
 
@@ -155,22 +197,33 @@ namespace Translation
 			state.asked.clear();
 			state.later.clear();
 			state.read = false;
+			state.readable = false;
 		}
-		std::string path;
-		const auto  bytes = Detail::FileBytes(a_name, path);
-		auto*       tasks = SKSE::GetTaskInterface();
+		const auto found = Detail::FindFile(a_name);
+		{
+			std::lock_guard l{ state.lock };
+			state.readable = found.bytes > 0 && found.language && found.marked;
+		}
+		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks) {
 			Detail::BecomeReady();
-			return std::format("translation: no task interface - the menu stays English ({})", path);
+			return std::format("translation: no task interface - the menu stays English ({})", found.path);
 		}
 		tasks->AddTask([]() {
 			Detail::ImportOnMain();
 			Detail::BecomeReady();
 		});
-		if (bytes == 0) {
-			return std::format("translation: no {} - the menu stays English", path);
+		if (found.bytes == 0) {
+			return std::format("translation: no {} - the menu stays English", found.path);
 		}
-		return std::format("translation: the menu's lines come from {} ({} bytes, read into the game's translator on the main thread); a missing line stays English", path, bytes);
+		if (!found.language) {
+			return std::format("translation: the game names no language - {} is not read, the menu stays English", found.path);
+		}
+		if (!found.marked) {
+			return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English", found.path);
+		}
+		return std::format("translation: {} ({} bytes) is read into the game's translator on the main thread{}; a missing line stays English", found.path,
+			found.bytes, found.cut ? std::format(" - {} line(s) over 511 characters are cut there", found.cut) : std::string{});
 	}
 
 	// work that names menu lines at data load - the page names given to SKSE Menu Framework: run on the main thread once Load's task
