@@ -5,8 +5,8 @@
 // mark, one "$Key<TAB>text" line per menu line, made by translationfiles.py from the menu's own lines). A translator copies it to
 // <name>_<LANGUAGE>.txt - the game's own language word: GERMAN, FRENCH, RUSSIAN ... - and changes the text after the tab. SKSE
 // reads such a file only for an enabled plugin of the same name (skse64 Translation.cpp ImportTranslationFiles) and these mods ship
-// none, so the game's own reader (CommonLib's ParseTranslation) writes the file of the game's language into the game's translator
-// here, from one main-thread task after data load - never from data load's own thread, where it met the main thread's use of that
+// none, so the game's own reader (GetCachedString, line by line as SKSE runs it) writes the file of the game's language into the
+// game's translator here, from one main-thread task after data load - never from data load's own thread, where it met the main thread's use of that
 // table (the 3.1 launch crash) - and a menu line is asked of it (SKSE::Translation::Translate) by its key on the main thread the
 // first time it is shown. A missing file or line keeps the English; a translation whose placeholders do not match its English line
 // is not used and the log names it (TranslationText.h Usable).
@@ -15,8 +15,10 @@
 #include "TranslationText.h"
 
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -43,6 +45,7 @@ namespace Translation
 		{
 			std::mutex                                                          lock;
 			std::string                                                         name;
+			std::string                                                         path;    // the file of the game's language, as Load found it
 			std::unordered_map<std::string, std::string, Hash, std::equal_to<>> lines;   // a line's cache key (CacheKey) -> what the menu shows
 			std::thread::id                                                     main{};  // the game's main thread, the one place the translator is read
 			std::unordered_set<std::string>                                     asked;   // cache keys asked for off it (copied: a caller's text may not outlive the call)
@@ -76,8 +79,8 @@ namespace Translation
 			return { a_key, Shown::kGuess };
 		}
 
-		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) and ParseTranslation (Translation.cpp 46) each take a
-		// reference on the game's translator and do not give it back. It is not given back here either: the game keeps the translator
+		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) and our ImportOnMain each take a reference on the
+		// game's translator and do not give it back. It is not given back here either: the game keeps the translator
 		// for the whole session, so a reference too many never reaches zero, while one Release too many - a path of the helper that
 		// took none, a CommonLib that fixed its leak - frees the translator under the game
 
@@ -86,7 +89,7 @@ namespace Translation
 		{
 			std::string   path;
 			std::uint64_t bytes{ 0 };
-			bool          language{ false };  // sLanguage names one (ParseTranslation reads it without a null check)
+			bool          language{ false };  // sLanguage names one (the file's name needs it)
 			bool          marked{ false };    // starts with the UTF-16 mark the reader needs
 			std::uint32_t cut{ 0 };           // lines the reader cuts (it reads at most 511 units of a line, its CR counted)
 			std::uint32_t stop{ 0 };          // the line the reader stops at (it takes an empty read as the end of the file), 0 = none
@@ -141,20 +144,95 @@ namespace Translation
 
 	namespace Detail
 	{
+		// a line pooled by GetCachedString, taken as it is. BSFixedStringW's own constructor pools its text again through the wide
+		// lookup, which matches without capitals (Signatures 69176 +0xA2, 69202 +0x70), so a "Reach" came back as another mod's
+		// "REACH"; GetCachedString keeps the capitals (443410) and raised the entry's count, which the string made here owns
+		[[nodiscard]] inline RE::BSFixedStringW Pooled(wchar_t* a_cached) noexcept
+		{
+			RE::BSFixedStringW out;
+			static_assert(sizeof(out) == sizeof(a_cached));
+			std::memcpy(static_cast<void*>(std::addressof(out)), std::addressof(a_cached), sizeof(a_cached));
+			return out;
+		}
+
+		// the game's reader as SKSE runs it (skse64 Translation.cpp ImportTranslationFiles; CommonLib's ParseTranslation reads the
+		// same lines, Translation.cpp 83-118): each "$key<TAB>text" line pooled by GetCachedString, its text kept as pooled, so a line
+		// keeps its own capitals. The key is made as CommonLib makes it, the lookup the game's Translate finds. A key already there
+		// keeps its line
+		inline void ReadInto(RE::BSScaleformTranslator& a_translator, const std::string& a_path)
+		{
+			RE::BSResourceNiBinaryStream file{ a_path };
+			if (!file.good() || !file.stream) {
+				return;
+			}
+			std::uint16_t unit = 0;
+			std::uint64_t got = 0;
+			file.stream->DoRead(&unit, sizeof(unit), got);
+			if (got != sizeof(unit) || unit != 0xFEFF) {
+				return;
+			}
+			for (;;) {
+				// ReadLine_w's rule: up to 511 units before the newline; a read of none ends the file
+				wchar_t       buf[512]{};
+				std::uint32_t len = 0;
+				while (len < 511) {
+					file.stream->DoRead(&unit, sizeof(unit), got);
+					if (got != sizeof(unit) || unit == u'\n') {
+						break;
+					}
+					buf[len++] = static_cast<wchar_t>(unit);
+				}
+				if (len == 0) {
+					return;
+				}
+				if (len < 4 || buf[0] != L'$') {
+					continue;
+				}
+				if (buf[len - 1] == L'\r') {
+					--len;
+				}
+				buf[len] = 0;
+				std::uint32_t tab = 0;
+				for (std::uint32_t i = 0; i < len; ++i) {
+					if (buf[i] == L'\t') {
+						tab = i;
+					}
+				}
+				if (tab < 2) {
+					continue;
+				}
+				buf[tab] = 0;
+				wchar_t* key = nullptr;
+				wchar_t* text = nullptr;
+				RE::BSScaleformTranslator::GetCachedString(&key, buf, 0);
+				RE::BSScaleformTranslator::GetCachedString(&text, &buf[tab + 1], 0);
+				if (key && text) {
+					a_translator.translator.translationMap.emplace(RE::BSFixedStringW(key), Pooled(text));
+				}
+			}
+		}
+
 		// on the main thread: the mod's file of the game's language into the game's translator (a key already there keeps its line)
 		inline void ImportOnMain() noexcept
 		{
 			std::string name;
 			try {
-				bool readable = false;
+				bool        readable = false;
+				std::string path;
 				{
 					auto&           s = Get();
 					std::lock_guard g{ s.lock };
 					name = s.name;
 					readable = s.readable;
+					path = s.path;
 				}
-				if (readable && !name.empty()) {
-					SKSE::Translation::ParseTranslation(name);
+				auto* manager = readable && !name.empty() ? RE::BSScaleformManager::GetSingleton() : nullptr;
+				auto* loader = manager ? manager->loader : nullptr;
+				auto* state = loader ? loader->GetStateAddRef<RE::GFxTranslator>(RE::GFxState::StateType::kTranslator) : nullptr;
+				if (auto* translator = skyrim_cast<RE::BSScaleformTranslator*>(state)) {
+					ReadInto(*translator, path);
+				} else if (readable && !name.empty()) {
+					SKSE::log::warn("translation: the game's translator was not found - {}'s menu stays English", name);
 				}
 			} catch (...) {
 				try {
@@ -212,6 +290,7 @@ namespace Translation
 		{
 			std::lock_guard l{ state.lock };
 			state.readable = found.bytes > 0 && found.language && found.marked;
+			state.path = found.path;
 		}
 		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks) {
