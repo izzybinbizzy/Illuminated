@@ -58,7 +58,18 @@ namespace FloorLightFix
 			static void Thunk(Lights* a_array, std::uint32_t a_index, std::uint32_t a_count)
 			{
 				ClearErased(a_array, a_index, a_count);
-				original(a_array, a_index, a_count);
+				// what this calls can be another plugin's hook of the same call: no C++ exception of its may leave into the game's code
+				try {
+					original(a_array, a_index, a_count);
+				} catch (...) {
+					static std::atomic<bool> told{ false };
+					if (!told.exchange(true)) {
+						try {
+							SKSE::log::error("Floor Light Fix: the call after ours at a light erase threw an exception; it was stopped here");
+						} catch (...) {
+						}
+					}
+				}
 			}
 			static inline REL::Relocation<decltype(&Thunk)> original{};
 		};

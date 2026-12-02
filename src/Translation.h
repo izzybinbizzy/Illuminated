@@ -117,7 +117,7 @@ namespace Translation
 				return found;
 			}
 			// CommonLib's ReadLine_w: up to 511 units before the newline, CR included; a read of 0 units ends the whole import, so an
-			// empty line stops it, and so does a line of exactly 511 units (the next read meets its bare newline)
+			// empty line stops it, and so does a line of any whole number of 511-unit reads (the next read meets its bare newline)
 			std::uint32_t length = 0;
 			std::uint32_t line = 1;
 			for (;;) {
@@ -127,7 +127,7 @@ namespace Translation
 					if (length >= 511) {
 						++found.cut;
 					}
-					if (!end && found.stop == 0 && (length == 0 || length == 511)) {
+					if (!end && found.stop == 0 && length % 511 == 0) {
 						found.stop = line;
 					}
 					if (end) {

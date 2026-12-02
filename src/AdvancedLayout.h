@@ -35,7 +35,7 @@ namespace AdvancedLayout
 	{
 		std::string_view name, note;
 	};
-	inline constexpr std::array<Section, 15> kOrder{ {
+	inline constexpr std::array<Section, 22> kOrder{ {
 		{ "General", "Who gets lights and how far from the player." },
 		{ "Brightness and Reach", "How bright the lights are and how far each reaches, beyond the menu's sliders." },
 		{ "Color", "How strong and true the light colors are." },
@@ -51,6 +51,14 @@ namespace AdvancedLayout
 		{ "Vanilla and ENB", "Values used only without Community Shaders." },
 		{ "Performance", "Limits that keep big fights smooth." },
 		{ "HUD", "Where the charge gems sit on screen." },
+		// Arcane Overdrive's (framework section 8, 2026-12-01): after every other mod's, so none of theirs moves
+		{ "Overdrive", "How the Overdrive bar fills and drains, and how long Overdrive lasts." },
+		{ "Heat", "How Heat climbs and cools, where its stages start, and the sweet spot." },
+		{ "Damage Bonus", "The damage bonus Heat and Overdrive give spells." },
+		{ "Hand and Hit Lights", "How the hand lights grow and how bright a hit's afterglow is." },
+		{ "Spell Growth", "How much spells grow with the Overdrive bar and act wild when hot." },
+		{ "Scorch and Frost Marks", "The marks Overheating fire and frost spells leave on the ground." },
+		{ "Performance Preset", "Which effects the menu's Performance visual preset turns off: 1 off." },
 	} };
 
 	inline constexpr std::size_t kWidth = 78;  // a line of the boxes, its "; " included
