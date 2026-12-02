@@ -111,8 +111,8 @@ namespace FloorLightFix
 			auto&             trampoline = SKSE::GetTrampoline();
 			const std::size_t needed = REL::Module::IsAE() ? kTrampolineBytes : kTrampolineBytesSE;
 			if (trampoline.free_size() < needed) {
-				SKSE::log::warn("Floor Light Fix not installed: the plugin set aside {} of the {} trampoline bytes it needs", trampoline.free_size(),
-					needed);
+				SKSE::log::warn("Floor Light Fix not installed: only {} of the {} trampoline bytes it needs are left in this plugin's trampoline",
+					trampoline.free_size(), needed);
 				return;
 			}
 
