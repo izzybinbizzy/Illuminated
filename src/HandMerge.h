@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +47,7 @@ namespace HandMerge
 	// carried its last merge - compared by address only, never read - so the shadow stays on one light instead of moving with a flicker
 	inline std::vector<Written>                         gWritten;
 	inline std::array<const RE::NiPointLight*, kGroups> gCarriers{};
+	inline std::atomic<bool>                            gHolding{ false };  // gWritten holds a light; set in a turn
 
 	[[nodiscard]] inline bool Same(const RE::NiColor& a_a, const RE::NiColor& a_b) noexcept
 	{
@@ -83,6 +85,7 @@ namespace HandMerge
 			}
 		}
 		gWritten.clear();
+		gHolding.store(false, std::memory_order_release);
 	}
 
 	// a load or a new game: every merged value given back first (a load that fails resumes the old game), then forgotten
@@ -92,9 +95,14 @@ namespace HandMerge
 		gCarriers.fill(nullptr);
 	}
 
-	// a light whose values this frame's merge wrote: the fading module and Lights by Item leave it until TakeBack gives them back
-	[[nodiscard]] inline bool Holds(const RE::NiLight* a_light) noexcept
+	// a light whose values this frame's merge wrote: the fading module and Lights by Item leave it until TakeBack gives them back.
+	// An effect update may ask from another thread: the list is read in a turn, as Merge and TakeBack write it
+	[[nodiscard]] inline bool Holds(const RE::NiLight* a_light)
 	{
+		if (!gHolding.load(std::memory_order_acquire)) {
+			return false;
+		}
+		const auto turn = LightKit::Turn();
 		return std::ranges::any_of(gWritten, [a_light](const Written& a_w) { return a_w.light.get() == a_light; });
 	}
 
@@ -178,5 +186,6 @@ namespace HandMerge
 			w.words = LightKit::Isl::Read(light);
 			gWritten.push_back(std::move(w));
 		}
+		gHolding.store(true, std::memory_order_release);
 	}
 }
