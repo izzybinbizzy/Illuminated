@@ -3,8 +3,7 @@
 // are read at data load and each time the Journal menu (where the MCM lives) closes: the bow and the summon's hand art take the Bow
 // pick, the Sky Rune flames and the Hallowed Bolt burst the Sky impact pick (its ini: "the Hallowed Bolt blade and the flames"). A
 // pick takes our light's own color to its hue and keeps the light's saturation, Saturation and Brightness scaling them as the mod
-// scales its art; White takes the color out. The named colors' hues are written nowhere Radiant Bow
-// ships, so a named pick keeps our own color until each hue is read off its art in game (kNamedHue).
+// scales its art; White takes the color out; a named color (Gold, Red ...) takes the hue Radiant Bow applies for it (kNamedHue).
 // Shared by Illuminated and RELight (master in Tools\Shared Plugin Code).
 
 #include "Fade.h"
@@ -43,9 +42,10 @@ namespace Plugin
 		constexpr std::array<float, 3> kInferno{ 75.0f, 171.0f, 255.0f };
 		constexpr std::array<float, 3> kBolt{ 18.0f, 92.0f, 255.0f };
 
-		// Radiant Bow's color ids: 0 original, 1 gold, 2 red, 3 purple, 4 green, 5 cyan, 6 pink, 7 white, 8 custom (by hue); the
-		// named hues stay unset (below 0) until read off its art in game - a pick without one keeps our color
-		constexpr std::array<float, 7> kNamedHue{ -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+		// Radiant Bow's color ids: 0 original, 1 gold, 2 red, 3 purple, 4 green, 5 cyan, 6 pink, 7 white, 8 custom (by hue). Each
+		// named pick's hue as Radiant Bow itself applies it, read in game off its own log with each pick set in its ini ("COLOUR
+		// applied: Bow=1(45) ..."); the original keeps our color
+		constexpr std::array<float, 7> kNamedHue{ -1.0f, 45.0f, 355.0f, 280.0f, 135.0f, 182.0f, 325.0f };
 		constexpr int                  kOriginal = 0, kWhite = 7, kCustom = 8;
 
 		struct Pick
