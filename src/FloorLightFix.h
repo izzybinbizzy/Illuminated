@@ -18,6 +18,8 @@ namespace FloorLightFix
 {
 	// the room its call hooks take in the plugin's SKSE trampoline (a 14-byte jump each): added to the plugin's SKSE::InitInfo
 	inline constexpr std::size_t kTrampolineBytes = 2 * 14;
+	// 1.5.97 hooks the drain call alone
+	inline constexpr std::size_t kTrampolineBytesSE = 14;
 
 	// once, at SKSE load, after RuntimeGuard::RightGame; never throws, and logs one line: where it went in, or why not
 	void Install() noexcept;
