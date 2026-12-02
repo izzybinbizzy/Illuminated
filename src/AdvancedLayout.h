@@ -51,7 +51,7 @@ namespace AdvancedLayout
 		{ "Vanilla and ENB", "Values used only without Community Shaders." },
 		{ "Performance", "Limits that keep big fights smooth." },
 		{ "HUD", "Where the charge gems sit on screen." },
-		// Arcane Overdrive's (framework section 8, 2026-12-01): after every other mod's, so none of theirs moves
+		// Arcane Overdrive's sections: after every other mod's, so none of theirs moves
 		{ "Overdrive", "How the Overdrive bar fills and drains, and how long Overdrive lasts." },
 		{ "Heat", "How Heat climbs and cools, where its stages start, and the sweet spot." },
 		{ "Damage Bonus", "The damage bonus Heat and Overdrive give spells." },

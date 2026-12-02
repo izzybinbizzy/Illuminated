@@ -91,7 +91,7 @@ namespace Translation
 			std::uint64_t bytes{ 0 };
 			bool          language{ false };  // sLanguage names one (the file's name needs it)
 			bool          marked{ false };    // starts with the UTF-16 mark the reader needs
-			std::uint32_t cut{ 0 };           // lines the reader cuts (it reads at most 511 units of a line, its CR counted)
+			std::uint32_t cut{ 0 };           // lines the reader cuts (longer than the 511 units it reads at once, its CR counted)
 			std::uint32_t stop{ 0 };          // the line the reader stops at (it takes an empty read as the end of the file), 0 = none
 		};
 
@@ -124,7 +124,7 @@ namespace Translation
 				file.stream->DoRead(&unit, sizeof(unit), got);
 				const bool end = got != sizeof(unit);
 				if (end || unit == u'\n') {
-					if (length >= 511) {
+					if (length > 511) {
 						++found.cut;
 					}
 					if (!end && found.stop == 0 && length % 511 == 0) {
@@ -311,7 +311,7 @@ namespace Translation
 			return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English", found.path);
 		}
 		return std::format("translation: {} ({} bytes) is read into the game's translator on the main thread{}{}; a missing line stays English", found.path,
-			found.bytes, found.cut ? std::format(" - {} line(s) of 511 characters or more are cut there", found.cut) : std::string{},
+			found.bytes, found.cut ? std::format(" - {} line(s) of more than 511 characters are cut there", found.cut) : std::string{},
 			found.stop ? std::format(" - the game's reader stops at line {} (an empty or 511-character line), so the lines after it stay English", found.stop) : std::string{});
 	}
 
