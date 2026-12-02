@@ -43,16 +43,9 @@ namespace Plugin
 		if (file && *file >= REL::Version{ 5, 2, 0 }) {
 			return;
 		}
+		// the log only, never a box in the player's game: an older Light Placer skips every file of ours holding CenterOnBounds, and
+		// the page and READ ME name the version needed
 		const auto have = (file ? *file : REL::Version::unpack(info->version)).string();
-		SKSE::log::error("light placer: Illuminated needs 5.2.0 or newer, this one reads as {}", have);
-		// one box at data load, Po3Tweaks' way: an older Light Placer skips every file of ours holding CenterOnBounds, spells included.
-		// Not on 1.5.97, where SKSE packs the number differently and it reads lower
-		if (REL::Module::get().version() >= REL::Version{ 1, 6, 0, 0 }) {
-			const auto text = std::format(
-				"Illuminated needs Light Placer 5.2.0 or newer; the one installed is {}, and it skips part of "
-				"Illuminated's light files. Update Light Placer from Nexus (mod 127557).",
-				have);
-			RE::DebugMessageBox(text.c_str());
-		}
+		SKSE::log::error("light placer: Illuminated needs 5.2.0 or newer (Nexus 127557), this one reads as {}", have);
 	}
 }
