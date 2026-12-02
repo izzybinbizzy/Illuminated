@@ -22,6 +22,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "FadePickerAPI.h"
+#include "HandMerge.h"
 #include "LightKit.h"
 #include "SettingsFile.h"
 
@@ -752,7 +753,8 @@ namespace Fade::Items
 	void Reapply()
 	{
 		for (auto& [light, h] : gHeld) {
-			if (h.light && h.frame == gFrame && h.light->GetRefCount() > 1) {
+			// a light merged between her hands keeps the merge's values until the next player update (HandMerge.h)
+			if (h.light && h.frame == gFrame && h.light->GetRefCount() > 1 && !HandMerge::Holds(h.light.get())) {
 				Touch(h.light.get(), h.choice);
 			}
 		}
@@ -764,7 +766,7 @@ namespace Fade::Items
 			return;
 		}
 		RE::BSVisit::TraverseScenegraphLights(a_root, [](RE::NiPointLight* a_light) {
-			if (const auto it = gHeld.find(a_light); it != gHeld.end() && it->second.frame == gFrame) {
+			if (const auto it = gHeld.find(a_light); it != gHeld.end() && it->second.frame == gFrame && !HandMerge::Holds(a_light)) {
 				Touch(a_light, it->second.choice);
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;

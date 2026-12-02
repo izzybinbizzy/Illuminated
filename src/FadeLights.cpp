@@ -31,6 +31,7 @@
 
 #include "Fade.h"
 #include "FadeHudGem.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 
 #include <atomic>
@@ -1661,7 +1662,9 @@ namespace Fade
 		if (gEnabled) {
 			std::optional<std::unique_lock<std::recursive_mutex>> turn;  // one turn for the walk, taken at its first light
 			for (auto& [light, seen] : gLights) {
-				if (!seen.light || gFrame - seen.frame > 1) {
+				// a light merged between her hands holds the merge's values this frame (HandMerge.h): taking them as its own would make
+				// them its base, so it is left until the next player update gives its own values back
+				if (!seen.light || gFrame - seen.frame > 1 || HandMerge::Holds(light)) {
 					continue;
 				}
 				// every cell's pass re-applies every hand: a light may be animated in a cell its actor has since left. One that still

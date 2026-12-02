@@ -4,8 +4,8 @@
 // HerShadow.cpp, RELight Hooks.cpp). A shader that makes every light a shadow caster (Open Shaders' Promote, the shadow
 // downloads) then draws one shadow map per light at that point - two for one shadow. Here ONE light of the point carries the
 // light of all of them (their fades added, their colors mixed by fade, the farthest reach and radius of any of them) and the
-// others are dark for the frame (fade 0: the shader drops a light with no light from its casters), so the point lights as
-// before and casts once.
+// others are dark and hidden for the frame (a hidden light is no shadow candidate), so the point lights as before and casts
+// once.
 // Every value written here is taken back at the start of the next player update (TakeBack), before any other pass writes these
 // lights: a writer that keeps its own last value (the fading module, the sliders, a steady light nobody rewrites) finds that
 // value, never ours. A value someone else wrote since ours is theirs and stays. Main thread only.
@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -34,6 +36,8 @@ namespace HandMerge
 		RE::NiPoint3                    radius{};
 		std::array<std::uint32_t, 2>    words{};
 		bool                            isl{ false };
+		bool                            ownCulled{ false };
+		bool                            culled{ false };  // a dark one held out of the scene's casters for the frame (Merge)
 	};
 
 	inline constexpr std::size_t kGroups = 4;
@@ -69,18 +73,30 @@ namespace HandMerge
 			if (Same(rt.radius, it->radius)) {
 				rt.radius = it->ownRadius;
 			}
-			if (it->isl && LightKit::Isl::Read(it->light.get()) == it->words) {
+			// Light Placer keeps its own verdict in the first word (ambient red's top byte) and culls by it: a light it hid since the
+			// merge changed that word, and stays as it left it
+			const bool wordsOurs = LightKit::Isl::Read(it->light.get()) == it->words;
+			if (it->culled && wordsOurs && it->light->GetAppCulled()) {
+				it->light->SetAppCulled(it->ownCulled);
+			}
+			if (it->isl && wordsOurs) {
 				LightKit::Isl::Write(it->light.get(), it->ownWords);
 			}
 		}
 		gWritten.clear();
 	}
 
-	// a load or a new game: the lights are the old game's
+	// a load or a new game: every merged value given back first (a load that fails resumes the old game), then forgotten
 	inline void Drop()
 	{
-		gWritten.clear();
+		TakeBack();
 		gCarriers.fill(nullptr);
+	}
+
+	// a light whose values this frame's merge wrote: the fading module and Lights by Item leave it until TakeBack gives them back
+	[[nodiscard]] inline bool Holds(const RE::NiLight* a_light) noexcept
+	{
+		return std::ranges::any_of(gWritten, [a_light](const Written& a_w) { return a_w.light.get() == a_light; });
 	}
 
 	// after every pass wrote this frame's values: the lights of group a_group standing at one point (their places already set)
@@ -90,10 +106,11 @@ namespace HandMerge
 		if (a_lights.size() < 2 || a_group >= kGroups) {
 			return;
 		}
+		const auto        turn = LightKit::Turn();
 		auto&             kept = gCarriers[a_group];
 		RE::NiPointLight* carrier = nullptr;
 		float             total = 0.0f;
-		float             farthest = 0.0f;  // the largest fade over cutoff: reach² = K x fade / cutoff - size² (LightMath.h)
+		float             farthest = 0.0f;  // the farthest reach of the merged inverse-square lights (LightMath.h IslReach)
 		RE::NiColor       mixed{};
 		RE::NiPoint3      radius{};
 		for (auto* light : a_lights) {
@@ -106,8 +123,8 @@ namespace HandMerge
 			mixed.green += rt.diffuse.green * rt.fade;
 			mixed.blue += rt.diffuse.blue * rt.fade;
 			radius = { std::max(radius.x, rt.radius.x), std::max(radius.y, rt.radius.y), std::max(radius.z, rt.radius.z) };
-			if (LightKit::Isl::On(light) && LightKit::Isl::Cutoff(light) > 0.0f) {
-				farthest = std::max(farthest, rt.fade / LightKit::Isl::Cutoff(light));
+			if (LightKit::Isl::On(light)) {
+				farthest = std::max(farthest, LightKit::IslReach(rt.fade, LightKit::Isl::Cutoff(light), rt.radius.z));
 			}
 			if (light == kept || !carrier || (carrier != kept && rt.fade > carrier->GetLightRuntimeData().fade)) {
 				carrier = light;
@@ -116,8 +133,18 @@ namespace HandMerge
 		if (!carrier || total <= 0.0f) {
 			return;
 		}
+		// the cutoff that gives the summed fade the farthest reach at the largest size, written as it is: Light Limit Fix reads a
+		// light's runtime cutoff unclamped and takes exactly 1 for "the default" (Open Shaders RadiusMath.h CalculateRadius), so the
+		// 0.01-0.99 of a made light is only ours - the merge steps off 1 and keeps it above 0
+		float cutoff = 0.0f;
+		if (LightKit::Isl::On(carrier) && farthest > 0.0f) {
+			cutoff = LightKit::kK * total / (farthest * farthest + radius.z * radius.z);
+			if (cutoff == 1.0f) {
+				cutoff = std::nextafter(1.0f, 0.0f);
+			}
+		}
 		kept = carrier;
-		const auto turn = LightKit::Turn();
+		gWritten.reserve(gWritten.size() + a_lights.size());
 		for (auto* light : a_lights) {
 			auto&   rt = light->GetLightRuntimeData();
 			Written w{ .light = RE::NiPointer<RE::NiPointLight>(light),
@@ -129,17 +156,22 @@ namespace HandMerge
 				.diffuse = {},
 				.radius = {},
 				.words = {},
-				.isl = LightKit::Isl::On(light) };
+				.isl = LightKit::Isl::On(light),
+				.ownCulled = light->GetAppCulled(),
+				.culled = false };
 			if (light == carrier) {
-				// the cutoff that gives the summed fade the farthest reach of the merged lights
-				if (w.isl && farthest > 0.0f) {
-					LightKit::Isl::SetCutoff(light, total / farthest);
+				if (cutoff > 0.0f) {
+					LightKit::Isl::SetCutoff(light, cutoff, std::numeric_limits<float>::min(), std::numeric_limits<float>::max());
 				}
 				rt.fade = total;
 				rt.diffuse = RE::NiColor{ mixed.red / total, mixed.green / total, mixed.blue / total };
 				rt.radius = radius;
 			} else {
+				// dark and hidden for the frame: a promoting shader keeps every light of the scene's shadow list a candidate, a dark one
+				// too (its slot held at the smallest tile and redrawn every 240 frames - Open Shaders ShadowScheduler.cpp), a hidden one not
 				rt.fade = 0.0f;
+				light->SetAppCulled(true);
+				w.culled = true;
 			}
 			w.fade = rt.fade;
 			w.diffuse = rt.diffuse;
