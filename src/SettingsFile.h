@@ -4,8 +4,9 @@
 // A settings file read whole, or said to be unreadable - never taken for "no file". A file that is there but locked or cut short
 // used to read as no settings at all, and the next save wrote the defaults over the player's file (the plugin framework, section 3).
 // A file saved as UTF-16 (Notepad's "Unicode") is text like any other: it is turned into UTF-8 and read, and the next save writes
-// it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Latin-1). A file of any size
-// is read; when the memory for it cannot be had, that is the reason given.
+// it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Windows-1252). A file marked
+// as UTF-8 that is not whole UTF-8 is damaged and unreadable. A file of any size is read; when the memory for it cannot be had, that
+// is the reason given.
 // A plugin that gets kUnreadable says so once and does not save that session. Game-free, tested off the game (SettingsFileChecks.h).
 
 #pragma once
@@ -33,9 +34,9 @@ namespace SettingsFile
 
 	struct Read
 	{
-		State       state{ State::kAbsent };
-		std::string text;  // kRead: the file as UTF-8, CR LF as LF
-		std::string why;   // kUnreadable: what stopped it, in plain words
+		State            state{ State::kAbsent };
+		std::string      text;  // kRead: the file as UTF-8, CR LF as LF
+		std::string_view why;   // kUnreadable: what stopped it, in plain words (a fixed text, so giving it needs no memory)
 
 		[[nodiscard]] bool Unreadable() const noexcept { return state == State::kUnreadable; }
 	};
@@ -180,13 +181,19 @@ namespace SettingsFile
 			return true;
 		}
 
-		// the old 8-bit Windows text read letter by letter as Latin-1 (each byte its own code point), into UTF-8
-		[[nodiscard]] inline std::string FromLatin1(std::string_view a_bytes)
+		// the old 8-bit Windows text (Windows-1252, Notepad's "ANSI" on a Western Windows) into UTF-8: 0x80-0x9F are its own letters
+		// (the euro sign, curly quotes ...), the five it leaves unused keep their code point as Windows' own conversion does, every
+		// other byte is its own code point
+		[[nodiscard]] inline std::string FromAnsi(std::string_view a_bytes)
 		{
-			std::string out;
+			constexpr char16_t k80To9F[32]{ 0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
+				0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A,
+				0x0153, 0x009D, 0x017E, 0x0178 };
+			std::string        out;
 			out.reserve(a_bytes.size() + a_bytes.size() / 8);
 			for (const char ch : a_bytes) {
-				PutUtf8(out, static_cast<unsigned char>(ch));
+				const auto b = static_cast<unsigned char>(ch);
+				PutUtf8(out, b >= 0x80 && b <= 0x9F ? static_cast<char32_t>(k80To9F[b - 0x80]) : static_cast<char32_t>(b));
 			}
 			return out;
 		}
@@ -213,8 +220,11 @@ namespace SettingsFile
 				return { State::kUnreadable, {}, "it holds bytes that are not text" };
 			} else if (Detail::IsUtf8(a_text)) {
 				text = std::move(a_text);
+			} else if (a_text.starts_with("\xEF\xBB\xBF")) {
+				// marked as UTF-8 and not whole UTF-8: damaged, never taken for the old 8-bit text (its mark would turn into letters)
+				return { State::kUnreadable, {}, "it is saved as UTF-8 and part of it is damaged" };
 			} else {
-				text = Detail::FromLatin1(a_text);
+				text = Detail::FromAnsi(a_text);
 			}
 			std::string out;
 			out.reserve(text.size());

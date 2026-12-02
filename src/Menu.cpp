@@ -485,9 +485,18 @@ namespace Plugin
 			}
 			const MenuStyle::Page style;
 			const auto&           page = gPages[a_page];
-			// a settings file held unread: a change works this session and is not saved, and the player is told so here as in the log
-			if (IniUnread() || gPresetsUnread || Fade::FilesUnread()) {
-				MenuStyle::Warning(T("A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, and the file is left as it was."));
+			// a settings file held unread, one line each: only what is saved to that file stays unsaved this session, the rest saves
+			if (IniUnread()) {
+				MenuStyle::Warning(T("The settings file could not be read (the log names it). Changes to the menu's settings work this session but are not saved, and the file is left as it was."));
+			}
+			if (gPresetsUnread) {
+				MenuStyle::Warning(T("The presets file could not be read. Presets saved or deleted here work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::FadingUnread()) {
+				MenuStyle::Warning(T("The Fading file could not be read. Changes on the Fading and HUD pages work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::Items::Unread()) {
+				MenuStyle::Warning(T("The Choose Your Own Color file could not be read. Colors picked there work this session but are not saved, and the file is left as it was."));
 			}
 			// no status lines here (the Version heading shows the lighting found; devbench and the log still say it); CS Light
 			// loaded stays one warning line, its how-to in the hover text. The Version heading (the lighting found + "Default to

@@ -53,6 +53,7 @@
 #include <mutex>
 #include <sstream>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -111,8 +112,12 @@ namespace Fade::Items
 		[[nodiscard]] constexpr bool           IsExternal(RE::FormID a_id) noexcept { return a_id >= kExternalFirst; }
 		std::mutex                             gLock;  // the choices: the menu (render thread) changes them, the main thread applies
 		std::unordered_map<RE::FormID, Choice> gChoices;
-		std::atomic<bool>                      gAnyChoice{ false };
-		std::atomic<std::uint32_t>             gGeneration{ 0 };  // bumped on every change; the main thread copies on a change
+		// added items whose saved lines are not read yet (their task is queued), and those of them the player changed or reset since
+		// they showed: the player's choice wins over the file's for those
+		std::vector<std::pair<RE::FormID, RE::FormID>> gPendingRead;
+		std::unordered_set<RE::FormID>                 gTouchedPending;
+		std::atomic<bool>                              gAnyChoice{ false };
+		std::atomic<std::uint32_t>                     gGeneration{ 0 };  // bumped on every change; the main thread copies on a change
 		// the player's choices alone (an edit or a read of the file): a save's retry is let go only when these moved on
 		std::atomic<std::uint32_t>             gChoiceGeneration{ 0 };
 		std::array<std::atomic<RE::FormID>, 2> gInHands{};  // the player's left / right item now, for "in hand now"
@@ -131,6 +136,18 @@ namespace Fade::Items
 		[[nodiscard]] std::int64_t NowMs() noexcept
 		{
 			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+
+		// under gLock: a choice the player changed for an added item whose saved line is not read yet (a_id 0: every such item)
+		void TouchPending(RE::FormID a_id)
+		{
+			for (const auto& [first, end] : gPendingRead) {
+				for (auto id = first; id < end; ++id) {
+					if (a_id == 0 || a_id == id) {
+						gTouchedPending.insert(id);
+					}
+				}
+			}
 		}
 
 		// an added item's choice is read by the DLL that added it and never reaches the actors' per-frame visit
@@ -239,7 +256,9 @@ namespace Fade::Items
 				 << ";   Plugin.esp|0x00ABCD=off           its light is off\n"
 				 << ";   Plugin.esp|0x00ABCD=255,128,0     its light in this color\n"
 				 << ";   Plugin.esp|0x00ABCD=off,255,128,0 off, and in this color when it is switched on again\n[Items]\n";
-			for (const auto& item : CatalogNow()->items) {
+			// held by name: a temporary owner would be gone before the loop starts, and a new catalog could free this one under it
+			const auto catalog = CatalogNow();
+			for (const auto& item : catalog->items) {
 				const auto it = a_choices.find(item.id);
 				if (it == a_choices.end() || it->second.Auto()) {
 					continue;
@@ -295,6 +314,7 @@ namespace Fade::Items
 				} else {
 					gChoices[a_id] = a_choice;
 				}
+				TouchPending(a_id);
 				gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
 			}
 			MarkChanged();
@@ -832,6 +852,7 @@ namespace Fade::Items
 			{
 				std::lock_guard lock(gLock);
 				gChoices.clear();
+				TouchPending(0);
 				gAnyChoice.store(false, std::memory_order_relaxed);
 			}
 			MarkChanged();
@@ -950,6 +971,11 @@ namespace Fade::Items
 					firstNew = kExternalFirst + static_cast<RE::FormID>(before);
 					endNew = kExternalFirst + static_cast<RE::FormID>(next.external.size());
 					built = next.built;
+					if (added && built && SKSE::GetTaskInterface()) {
+						// marked before the items show, so a change the player makes before their saved lines are read is kept
+						std::lock_guard lock(gLock);
+						gPendingRead.emplace_back(firstNew, endNew);
+					}
 					if (added) {
 						Publish(std::move(next));
 					}
@@ -967,6 +993,16 @@ namespace Fade::Items
 						ReadUnderLock();
 						// from the file only the lines of the items just added; every other choice is the one in memory, an Auto reset too
 						std::erase_if(gChoices, [firstNew, endNew](const auto& a_entry) { return a_entry.first < firstNew || a_entry.first >= endNew; });
+						// an added item the player changed or reset since it showed keeps that choice, not the file's
+						for (auto id = firstNew; id < endNew; ++id) {
+							if (gTouchedPending.erase(id) != 0) {
+								gChoices.erase(id);
+								if (const auto it = unsaved.find(id); it != unsaved.end()) {
+									gChoices.insert(*it);
+								}
+							}
+						}
+						std::erase(gPendingRead, std::pair{ firstNew, endNew });
 						gChoices.insert(unsaved.begin(), unsaved.end());
 						gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
 						// told after the merge, and saved again: the file does not hold the choices kept from memory

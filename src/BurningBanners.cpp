@@ -209,8 +209,10 @@ namespace Plugin
 		// Burn'em's own burn: its script (BurnEmBannersScript, over TrapExplosiveGas) plays "forward" with playGamebryoAnimation and
 		// never changes the destruction stage, so a banner a player's fire burns sends no destruction event. Every route its script
 		// takes ends in that native's one NiControllerSequence::Activate call (Signatures 56207 +0x1AA, 1.5.97 55676 +0x13A): the
-		// call is wrapped there and a started "forward" on one of its banners is noted like a stage. Runs on a Papyrus thread: a note
-		// only. Installed only on the builds whose site was read; the stage event stays for a banner damaged any other way
+		// call is wrapped there and a started "forward" on one of its banners is noted like a stage. It runs on a Papyrus thread, so
+		// there the started sequence is only held (a counted pointer keeps it alive) and handed to one SKSE task: its name, its owner,
+		// the reference and the model are read on the main thread. Installed only on the builds whose site was read; the stage event
+		// stays for a banner damaged any other way
 		struct BurnStart
 		{
 			static bool Thunk(RE::NiControllerSequence* a_seq, std::uint8_t a_index, bool a_maxOffset, float a_weight, float a_easeIn,
@@ -219,15 +221,23 @@ namespace Plugin
 				const bool started = func(a_seq, a_index, a_maxOffset, a_weight, a_easeIn, a_partner, a_transition);
 				if (started && a_seq && gOn.load(std::memory_order_relaxed)) {
 					LightKit::Guarded("banner burn start", [a_seq]() {
-						if (_stricmp(a_seq->name.c_str(), "forward") != 0 || !a_seq->owner) {
+						auto* tasks = SKSE::GetTaskInterface();
+						if (!tasks) {
 							return;
 						}
-						auto* target = a_seq->owner->target;
-						auto* node = target ? netimmerse_cast<RE::NiAVObject*>(target) : nullptr;
-						auto* ref = node ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
-						if (ref && OurBanner(ref)) {
-							Note(ref->GetFormID(), Said::kBurnStart);
-						}
+						tasks->AddTask([seq = RE::NiPointer<RE::NiControllerSequence>(a_seq)]() {
+							LightKit::Guarded("banner burn start read", [&seq]() {
+								if (_stricmp(seq->name.c_str(), "forward") != 0 || !seq->owner) {
+									return;
+								}
+								auto* target = seq->owner->target;
+								auto* node = target ? netimmerse_cast<RE::NiAVObject*>(target) : nullptr;
+								auto* ref = node ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
+								if (ref && OurBanner(ref)) {
+									Note(ref->GetFormID(), Said::kBurnStart);
+								}
+							});
+						});
 					});
 				}
 				return started;

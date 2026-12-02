@@ -52,6 +52,7 @@ namespace Translation
 			std::vector<std::function<void()>>                                  later;   // WhenReady work waiting for the main thread
 			bool                                                                queued{ false };
 			bool                                                                read{ false };      // the main thread has run Load's task
+			bool                                                                drained{ false };   // every WhenReady work queued before it has run
 			bool                                                                readable{ false };  // a file the game's reader takes was found
 		};
 
@@ -79,10 +80,9 @@ namespace Translation
 			return { a_key, Shown::kGuess };
 		}
 
-		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) and our ImportOnMain each take a reference on the
-		// game's translator and do not give it back. It is not given back here either: the game keeps the translator
-		// for the whole session, so a reference too many never reaches zero, while one Release too many - a path of the helper that
-		// took none, a CommonLib that fixed its leak - frees the translator under the game
+		// CommonLib's SKSE::Translation::Translate (our pin, Translation.cpp 129) takes a reference on the game's translator and does not
+		// give it back; that one is left as it is (the game keeps the translator for the whole session). ImportOnMain gives back
+		// exactly the one it takes itself
 
 		// what Load finds of the file the game's reader would take for this mod
 		struct Found
@@ -206,8 +206,12 @@ namespace Translation
 				wchar_t* text = nullptr;
 				RE::BSScaleformTranslator::GetCachedString(&key, buf, 0);
 				RE::BSScaleformTranslator::GetCachedString(&text, &buf[tab + 1], 0);
+				// each pooled pointer came with a count raised: one owner each gives it back, whether or not the line is stored
+				const auto keyOwner = key ? Pooled(key) : RE::BSFixedStringW{};
+				auto       textOwner = text ? Pooled(text) : RE::BSFixedStringW{};
 				if (key && text) {
-					a_translator.translator.translationMap.emplace(RE::BSFixedStringW(key), Pooled(text));
+					// the map key made from the key's own text, as CommonLib makes it, so the game's Translate finds it
+					a_translator.translator.translationMap.emplace(RE::BSFixedStringW(keyOwner.c_str()), std::move(textOwner));
 				}
 			}
 		}
@@ -229,6 +233,11 @@ namespace Translation
 				auto* manager = readable && !name.empty() ? RE::BSScaleformManager::GetSingleton() : nullptr;
 				auto* loader = manager ? manager->loader : nullptr;
 				auto* state = loader ? loader->GetStateAddRef<RE::GFxTranslator>(RE::GFxState::StateType::kTranslator) : nullptr;
+				// the reference GetStateAddRef took is held here and given back when the import ends, as CommonLib's GetState does
+				const RE::GPtr<RE::GFxTranslator> held{ state };
+				if (state) {
+					state->Release();
+				}
 				if (auto* translator = skyrim_cast<RE::BSScaleformTranslator*>(state)) {
 					ReadInto(*translator, path);
 				} else if (readable && !name.empty()) {
@@ -290,30 +299,53 @@ namespace Translation
 			ImportOnMain();
 		}
 
-		// on the main thread, once: from here the translator is read only on this thread, then the WhenReady work runs in its order
+		// on the main thread, once: from here the translator is read only on this thread, then the WhenReady work runs in its order.
+		// Work given while it runs joins the queue, and WhenReady runs work at once only after the queue is found empty, so no later
+		// registration can overtake or run beside an earlier one
 		inline void BecomeReady() noexcept
 		{
-			std::vector<std::function<void()>> work;
+			std::size_t ran = 0, given = 0;
 			try {
-				auto&           s = Get();
-				std::lock_guard g{ s.lock };
-				s.main = std::this_thread::get_id();
-				s.read = true;
-				s.asked.clear();
-				s.queued = false;
-				work.swap(s.later);
+				auto& s = Get();
+				{
+					std::lock_guard g{ s.lock };
+					s.main = std::this_thread::get_id();
+					s.read = true;
+					s.asked.clear();
+					s.queued = false;
+				}
+				for (;;) {
+					std::vector<std::function<void()>> work;
+					{
+						std::lock_guard g{ s.lock };
+						if (s.later.empty()) {
+							s.drained = true;
+							break;
+						}
+						work.swap(s.later);
+					}
+					given += work.size();
+					for (auto& job : work) {
+						try {
+							job();
+							++ran;
+						} catch (...) {
+						}
+					}
+				}
 			} catch (...) {
-			}
-			std::size_t ran = 0;
-			for (auto& job : work) {
+				// the queue could not be taken (the lock or its memory): it is given up, so later work runs at once instead of waiting forever
 				try {
-					job();
-					++ran;
+					auto&           s = Get();
+					std::lock_guard g{ s.lock };
+					s.drained = true;
+					s.later.clear();
+					SKSE::log::warn("translation: the menu registrations still queued could not be run on the main thread and were given up");
 				} catch (...) {
 				}
 			}
 			try {
-				SKSE::log::info("translation: {} of {} menu registration(s) run on the main thread", ran, work.size());
+				SKSE::log::info("translation: {} of {} menu registration(s) run on the main thread", ran, given);
 			} catch (...) {
 			}
 		}
@@ -332,6 +364,7 @@ namespace Translation
 			state.asked.clear();
 			state.later.clear();
 			state.read = false;
+			state.drained = false;
 			state.readable = false;
 		}
 		auto* tasks = SKSE::GetTaskInterface();
@@ -354,7 +387,7 @@ namespace Translation
 		auto& state = Detail::Get();
 		{
 			std::lock_guard l{ state.lock };
-			if (!state.read && !state.name.empty()) {
+			if (!state.drained && !state.name.empty()) {
 				state.later.push_back(std::move(a_work));
 				return;
 			}

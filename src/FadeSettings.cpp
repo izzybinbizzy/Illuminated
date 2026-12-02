@@ -94,6 +94,8 @@ namespace Fade
 
 	bool FilesUnread() noexcept { return gUnread.load(std::memory_order_relaxed) || Items::Unread(); }
 
+	bool FadingUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
 	void SaveSettings()
 	{
 		if (gUnread) {

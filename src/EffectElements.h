@@ -6,7 +6,8 @@
 // list ("apprentice", "novice") hid the guesses that went wrong while the guessing stayed. The game says it itself: a destruction
 // effect carries the keyword MagicDamageFire, MagicDamageFrost or MagicDamageShock, and its resist value is FireResist, FrostResist or
 // ElectricResist. At data load every magic effect that says one gives it to each model it shows - its casting, hit and enchant art,
-// its projectile, the projectile's explosion, the explosion's placed hazard and its own explosion; a model two effects give different
+// its projectile, the projectile's explosion, the explosion's placed hazard, its own explosion, the hazard a Spawn Hazard effect makes
+// and the hazards its impact data places; a model two effects give different
 // elements gets none (its name decides, GroundElement::OfRecorded). Read once on the main thread, read-only after.
 
 #pragma once
@@ -108,6 +109,19 @@ namespace EffectElements
 				Detail::NoteExplosion(projectile->data.explosionType, element);
 			}
 			Detail::NoteExplosion(d.explosion, element);
+			// a hazard the effect spawns itself (a Spawn Hazard effect's own form), and one its impact data places on each surface
+			if (effect->HasArchetype(RE::EffectSetting::Archetype::kSpawnHazard)) {
+				if (const auto* hazard = d.associatedForm ? d.associatedForm->As<RE::BGSHazard>() : nullptr) {
+					Detail::Note(hazard->GetModel(), element);
+				}
+			}
+			if (const auto* set = d.impactDataSet) {
+				for (const auto& entry : set->impactMap) {
+					if (const auto* hazard = entry.second ? entry.second->hazard : nullptr) {
+						Detail::Note(hazard->GetModel(), element);
+					}
+				}
+			}
 		}
 		std::size_t one = 0;
 		for (const auto& [model, entry] : Detail::Map()) {

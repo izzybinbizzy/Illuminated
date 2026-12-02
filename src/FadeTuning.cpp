@@ -47,7 +47,7 @@ namespace Fade::Tuning
 		{
 			auto file = SettingsFile::Whole(std::filesystem::path(a_path));
 			a_failed = file.Unreadable();
-			a_why = std::move(file.why);
+			a_why = file.why;
 			return std::move(file.text);
 		}
 

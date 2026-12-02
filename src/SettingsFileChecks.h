@@ -15,7 +15,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 20;
+	inline constexpr int kCount = 23;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -52,6 +52,11 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xE9").text == "A=\xC3\xA9");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3\xA9").text == "A=\xC3\xA9");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3").text == "A=\xC3\x83");
+		// the 8-bit text is Windows-1252: 0x80 is the euro sign, an unused byte (0x81) keeps its code point; a UTF-8 mark on bytes
+		// that are not UTF-8 is a damaged file, never read as 8-bit text
+		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x80").text == "A=\xE2\x82\xAC");
+		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x81\xE9").text == "A=\xC2\x81\xC3\xA9");
+		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\n; \xC3").Unreadable());
 		// on the disk: no file is absent, never unreadable; a file is read whole, UTF-16 too, at any size; a folder in its place is
 		// unreadable. A folder this run made itself, so two runs at once never share or remove each other's files
 		std::filesystem::path folder;
