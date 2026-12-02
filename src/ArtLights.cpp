@@ -73,11 +73,13 @@ namespace Plugin
 		std::size_t gCap{ (std::numeric_limits<std::size_t>::max)() };
 		bool        gCapLogged{ false };
 
-		// every effect in the world is walked only when an art starts, resumes or leaves the game's list (LightCopies.cpp ArtInit,
+		// every effect in the world is visited only when an art starts, resumes or leaves the game's list (LightCopies.cpp ArtInit,
 		// ArtResume, ArtDetach - only a flag: an effect kept by reference from its Init can be destroyed all the same), after a settings
-		// change and at a load. Between walks the effects a row lit at the last walk are visited by address, under the game's effect lock
+		// change and at a load. Between those, the game's list is walked under its effect lock and only the effects a row lit last
+		// pass are visited: a kept address is a key, compared and never read, since an effect can be freed without a Detach of ours
 		std::atomic<bool>                    gArtLook{ true };
-		std::vector<const RE::BSTempEffect*> gArts;  // main thread only: the addresses a walk lit, never read - each pass meets them in the game's list
+		std::vector<const RE::BSTempEffect*> gArts;      // main thread only: sorted, the addresses lit last pass - keys, never read
+		std::vector<const RE::BSTempEffect*> gArtsNext;  // main thread only: this pass's, swapped into gArts; its storage kept
 
 		[[nodiscard]] const std::string& ModelKey(const RE::TESForm* a_form, const char* a_model)
 		{
@@ -670,23 +672,22 @@ namespace Plugin
 			bool  walked = false;
 			gToKeep.clear();
 			if (!gArts.empty() || gArtLook.load(std::memory_order_relaxed)) {  // the game's lock only with something to read: its effect threads wait on it
-				// every effect leaving the game's list passes its Detach hook, which asks for a walk (LightCopies.cpp ArtDetach): asked for
-				// under the game's lock, so with none asked each address here is still in the list, alive and never torn down. None of ours
-				// is ever its last reference. The walk takes the lock again on this thread, which the lock allows
+				// only what the game's own list hands over is read: a kept address may name an effect the game already freed, so it is
+				// only compared. The walk takes the lock again on this thread, which the lock allows; none of ours is ever an effect's
+				// last reference
 				RE::BSSpinLockGuard locker(lists->magicEffectsLock);
 				walked = gArtLook.exchange(false, std::memory_order_relaxed);
-				if (walked) {
-					// every effect in the world: an art started, resumed or ended, the settings changed, or a load
-					gArts.clear();
-					lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
-						if (Visit(a_effect, player)) {
-							gArts.push_back(a_effect);
-						}
-						return RE::BSContainer::ForEachResult::kContinue;
-					});
-				} else {
-					std::erase_if(gArts, [&](const RE::BSTempEffect* a_effect) { return !Visit(const_cast<RE::BSTempEffect*>(a_effect), player); });
-				}
+				gArtsNext.clear();
+				lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+					// a walk asked for (an art started, resumed or ended, the settings changed, or a load) visits every effect
+					const bool visit = walked || std::ranges::binary_search(gArts, static_cast<const RE::BSTempEffect*>(a_effect));
+					if (visit && Visit(a_effect, player)) {
+						gArtsNext.push_back(a_effect);
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+				gArts.swap(gArtsNext);
+				std::ranges::sort(gArts);
 			}
 			// past the game's lock: the lights the visits asked for are made and dressed now
 			for (const auto& t : gToKeep) {
