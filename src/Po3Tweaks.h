@@ -94,8 +94,8 @@ namespace Po3Tweaks
 	// editor IDs are there: Tweaks keeps them, or the game names its own forms (Native EditorID Fix and the like)
 	[[nodiscard]] inline bool KeepsEditorIDs() { return Po3TweaksText::NamesKept(StateNow()); }
 
-	// at the data-loaded message, before anything reads a form by editor ID: judged once and logged; when Tweaks does not keep them, an
-	// error line and one box naming what to install (as Illuminated and RELight do)
+	// at the data-loaded message, before anything reads a form by editor ID: judged once and logged; when Tweaks does not keep them,
+	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement)
 	inline void Judge(std::string_view a_mod)
 	{
 		const auto state = StateNow();
@@ -103,9 +103,7 @@ namespace Po3Tweaks
 			SKSE::log::info("{}", Po3TweaksText::Describe(state));
 			return;
 		}
-		SKSE::log::error("{}", Po3TweaksText::Describe(state));
-		const auto text = Po3TweaksText::BoxText(a_mod, state);
-		RE::DebugMessageBox(text.c_str());
+		SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
 	}
 
 	// a form's editor ID: Tweaks' while it keeps them, else Native EditorID Fix's, else the form's own (the kinds the game keeps), else ""
