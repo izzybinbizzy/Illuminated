@@ -50,6 +50,7 @@
 
 #include "Plugin.h"
 #include "Fade.h"
+#include "HandMerge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -606,6 +607,8 @@ namespace Plugin
 		{
 			static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 			{
+				// her merged hand lights (HerShadow.cpp) back to their own values before anything of this frame reads or writes them
+				LightKit::Guarded("her hands merged, taken back", []() { HandMerge::TakeBack(); });
 				func(a_this, a_delta);
 				LightKit::Guarded("player update", [a_delta]() {
 					// each pass times itself after its own early return (LightKit::Cost::Pass)

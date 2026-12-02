@@ -6,6 +6,7 @@
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 
 #include "Plugin.h"
+#include "HandMerge.h"
 #include "StrayLights.h"
 
 #include <algorithm>
@@ -295,7 +296,10 @@ namespace Plugin
 		// kept between frames so the player update allocates nothing once they have grown
 		static std::vector<std::pair<RE::NiPointLight*, RE::NiPoint3>> between;  // this frame: a light and the world point it goes to
 		static std::vector<RE::NiPointLight*>                          lights;
+		static std::vector<RE::NiPointLight*>                          merged[2];  // each view's lights drawn at its one point
 		between.clear();
+		merged[0].clear();
+		merged[1].clear();
 		const bool apart = HandsApart();
 		auto*      body = player->Get3D(false);
 		for (const bool first : { false, true }) {
@@ -330,6 +334,10 @@ namespace Plugin
 			const auto point = (left->world * LightKit::kHandPoint + right->world * LightKit::kHandPoint) * 0.5f;
 			for (auto* light : lights) {
 				between.emplace_back(light, point);
+				// a light Light Placer holds hidden (a Dynamic Lighting twin) draws nothing and stays out of the merge
+				if (!light->GetAppCulled()) {
+					merged[first ? 1 : 0].push_back(light);
+				}
 			}
 		}
 		// a light no longer between her hands goes back to its own place
@@ -348,10 +356,16 @@ namespace Plugin
 			light->local.translate = light->parent->world.Invert() * point;
 			light->world.translate = point;
 		}
+		// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h);
+		// this pass runs after every other writer of the hand lights' fades (the fading module's included)
+		for (const auto& view : merged) {
+			HandMerge::Merge(view);
+		}
 	}
 
 	void DropHerShadow()
 	{
 		gMoved.clear();
+		HandMerge::Drop();
 	}
 }
