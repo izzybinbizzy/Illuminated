@@ -998,7 +998,15 @@ namespace Fade::Items
 							}
 						}
 						const auto unsaved = gChoices;
-						ReadUnderLock();
+						const auto keptBefore = gKeptLines;
+						try {
+							ReadUnderLock();
+						} catch (...) {
+							// a read that fails part way has cleared what memory held: the choices and kept lines go back as they were
+							gChoices = unsaved;
+							gKeptLines = keptBefore;
+							throw;
+						}
 						// from the file only the lines of the items just added; every other choice is the one in memory, an Auto reset too
 						std::erase_if(gChoices, [firstNew, endNew](const auto& a_entry) { return a_entry.first < firstNew || a_entry.first >= endNew; });
 						// an added item the player changed or reset since it showed keeps that choice, not the file's
