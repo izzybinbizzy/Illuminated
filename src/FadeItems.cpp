@@ -989,20 +989,25 @@ namespace Fade::Items
 				tasks->AddTask([firstNew, endNew]() {
 					LightKit::Guarded("lights by item: added items read", [firstNew, endNew]() {
 						std::lock_guard lock(gLock);
-						const auto      unsaved = gChoices;
+						// the range leaves the pending list first, with the items of it the player touched, so a read that fails leaves none behind
+						std::erase(gPendingRead, std::pair{ firstNew, endNew });
+						std::unordered_set<RE::FormID> touched;
+						for (auto id = firstNew; id < endNew; ++id) {
+							if (gTouchedPending.erase(id) != 0) {
+								touched.insert(id);
+							}
+						}
+						const auto unsaved = gChoices;
 						ReadUnderLock();
 						// from the file only the lines of the items just added; every other choice is the one in memory, an Auto reset too
 						std::erase_if(gChoices, [firstNew, endNew](const auto& a_entry) { return a_entry.first < firstNew || a_entry.first >= endNew; });
 						// an added item the player changed or reset since it showed keeps that choice, not the file's
-						for (auto id = firstNew; id < endNew; ++id) {
-							if (gTouchedPending.erase(id) != 0) {
-								gChoices.erase(id);
-								if (const auto it = unsaved.find(id); it != unsaved.end()) {
-									gChoices.insert(*it);
-								}
+						for (const auto id : touched) {
+							gChoices.erase(id);
+							if (const auto it = unsaved.find(id); it != unsaved.end()) {
+								gChoices.insert(*it);
 							}
 						}
-						std::erase(gPendingRead, std::pair{ firstNew, endNew });
 						gChoices.insert(unsaved.begin(), unsaved.end());
 						gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
 						// told after the merge, and saved again: the file does not hold the choices kept from memory
