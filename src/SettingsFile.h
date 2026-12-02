@@ -50,7 +50,8 @@ namespace SettingsFile
 		};
 
 		// UTF-16 by its mark; with no mark, by where its zero bytes fall: a settings file is mostly ASCII, so in UTF-16 at least half
-		// of its units carry a zero byte, always on the same side. A stray zero in UTF-8 text is not that, and the file is no text
+		// of its units carry a zero byte, nearly all on the same side (a letter such as U+0100 puts one on the other side). A stray
+		// zero in UTF-8 text is not that, and the file is no text
 		[[nodiscard]] inline Order WideOrder(std::string_view a_bytes) noexcept
 		{
 			if (a_bytes.starts_with("\xFF\xFE")) {
@@ -69,10 +70,11 @@ namespace SettingsFile
 				}
 			}
 			const std::size_t half = a_bytes.size() / 4;  // half of the units
-			if (oddZero >= half && evenZero == 0) {
+			// the other side's zeros at most a quarter of this side's: a few such letters, never a byte stream's even spread
+			if (oddZero >= half && evenZero * 4 <= oddZero) {
 				return Order::kLittle;
 			}
-			if (evenZero >= half && oddZero == 0) {
+			if (evenZero >= half && oddZero * 4 <= evenZero) {
 				return Order::kBig;
 			}
 			return Order::kNone;

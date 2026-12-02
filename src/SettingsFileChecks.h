@@ -15,7 +15,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 19;
+	inline constexpr int kCount = 20;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -29,6 +29,11 @@ namespace SettingsFileChecks
 														   "1\0",
 												   16))
 							   .text == "[S]\nA=1");
+		// with no mark, a letter whose low byte is zero (U+0100) puts one zero on the other side and the file is still read
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("A\0=\0"
+														   "1\0;\0\0\x01",
+												   10))
+							   .text == "A=1;\xC4\x80");
 		// a broken pair (a lone high surrogate) is a damaged file, and a stray zero in UTF-8 is no text: both unreadable
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0\x00\xD8", 6)).Unreadable());
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[S]\nA=1\0", 8)).Unreadable());

@@ -242,6 +242,54 @@ namespace Translation
 			}
 		}
 
+		// the log line for the file looked for
+		[[nodiscard]] inline std::string Described(const Found& a_found)
+		{
+			if (a_found.bytes == 0) {
+				return std::format("translation: no {} - the menu stays English", a_found.path);
+			}
+			if (!a_found.language) {
+				return std::format("translation: the game names no language - {} is not read, the menu stays English", a_found.path);
+			}
+			if (!a_found.marked) {
+				return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English",
+					a_found.path);
+			}
+			return std::format("translation: {} ({} bytes) is read into the game's translator on the main thread{}{}; a missing line stays English",
+				a_found.path, a_found.bytes,
+				a_found.cut ? std::format(" - {} line(s) of more than 511 characters are cut there", a_found.cut) : std::string{},
+				a_found.stop ? std::format(" - the game's reader stops at line {} (an empty line, or one of a whole number of 511 characters), so the lines after it stay English",
+								   a_found.stop) :
+							   std::string{});
+		}
+
+		// on the main thread: the file of the game's language looked for (the game's ini setting and its file system are the main
+		// thread's too), then read into the translator
+		inline void FindAndImport() noexcept
+		{
+			try {
+				auto&       s = Get();
+				std::string name;
+				{
+					std::lock_guard g{ s.lock };
+					name = s.name;
+				}
+				const auto found = FindFile(name);
+				{
+					std::lock_guard g{ s.lock };
+					s.readable = found.bytes > 0 && found.language && found.marked;
+					s.path = found.path;
+				}
+				SKSE::log::info("{}", Described(found));
+			} catch (...) {
+				try {
+					SKSE::log::warn("translation: the file of the game's language could not be looked for - the menu stays English");
+				} catch (...) {
+				}
+			}
+			ImportOnMain();
+		}
+
 		// on the main thread, once: from here the translator is read only on this thread, then the WhenReady work runs in its order
 		inline void BecomeReady() noexcept
 		{
@@ -271,9 +319,9 @@ namespace Translation
 		}
 	}
 
-	// at data load, before the menu is registered. Nothing is written to the translator from this thread: one task queued here
-	// reads <a_name>_<the game's language>.txt into it on the main thread and then reads its lines there; the page names wait for
-	// it through WhenReady, and data load does not. Returns what to log
+	// at data load, before the menu is registered. Nothing of the game is touched from this thread: one task queued here looks for
+	// <a_name>_<the game's language>.txt, reads it into the translator on the main thread and logs what it found; the page names
+	// wait for it through WhenReady, and data load does not. Returns what to log
 	inline std::string Load(std::string_view a_name)
 	{
 		auto& state = Detail::Get();
@@ -286,33 +334,16 @@ namespace Translation
 			state.read = false;
 			state.readable = false;
 		}
-		const auto found = Detail::FindFile(a_name);
-		{
-			std::lock_guard l{ state.lock };
-			state.readable = found.bytes > 0 && found.language && found.marked;
-			state.path = found.path;
-		}
 		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks) {
 			Detail::BecomeReady();
-			return std::format("translation: no task interface - the menu stays English ({})", found.path);
+			return std::format("translation: no task interface - {}'s menu stays English", a_name);
 		}
 		tasks->AddTask([]() {
-			Detail::ImportOnMain();
+			Detail::FindAndImport();
 			Detail::BecomeReady();
 		});
-		if (found.bytes == 0) {
-			return std::format("translation: no {} - the menu stays English", found.path);
-		}
-		if (!found.language) {
-			return std::format("translation: the game names no language - {} is not read, the menu stays English", found.path);
-		}
-		if (!found.marked) {
-			return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English", found.path);
-		}
-		return std::format("translation: {} ({} bytes) is read into the game's translator on the main thread{}{}; a missing line stays English", found.path,
-			found.bytes, found.cut ? std::format(" - {} line(s) of more than 511 characters are cut there", found.cut) : std::string{},
-			found.stop ? std::format(" - the game's reader stops at line {} (an empty or 511-character line), so the lines after it stay English", found.stop) : std::string{});
+		return std::format("translation: {}'s file of the game's language is looked for and read on the main thread (its own line follows there)", a_name);
 	}
 
 	// work that names menu lines at data load - the page names given to SKSE Menu Framework: run on the main thread once Load's task
