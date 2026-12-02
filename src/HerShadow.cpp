@@ -358,9 +358,8 @@ namespace Plugin
 		}
 		// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h);
 		// this pass runs after every other writer of the hand lights' fades (the fading module's included)
-		for (const auto& view : merged) {
-			HandMerge::Merge(view);
-		}
+		HandMerge::Merge(0, merged[0]);
+		HandMerge::Merge(1, merged[1]);
 	}
 
 	void DropHerShadow()
