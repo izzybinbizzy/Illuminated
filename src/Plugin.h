@@ -22,10 +22,10 @@ namespace Plugin
 
 	using LightKit::Relaxed;  // a value one thread writes and another reads (LightKit.h)
 
-	// the mod's own values in the advanced settings file (his rule, Fade::Tuning; registered in main.cpp)
+	// the mod's own values in the advanced settings file (Fade::Tuning; registered in main.cpp)
 	inline std::atomic<float> gNearby{ 2800.0f };          // [Lights] NearbyDistance: Hand lights for - Everyone nearby
 	inline std::atomic<float> gGroundLightsOn{ 1.0f };     // [Vanilla and ENB] GroundLights
-	inline std::atomic<float> gGroundLightVRHand{ 0.0f };  // [Vanilla and ENB] GroundLightAtVRHand - VR only (his answer 2026-10-16)
+	inline std::atomic<float> gGroundLightVRHand{ 0.0f };  // [Vanilla and ENB] GroundLightAtVRHand - VR only
 	inline std::atomic<float> gArtLightsOn{ 1.0f };        // [Vanilla and ENB] ArtLights
 	inline std::atomic<float> gVanillaSaturation{ 1.4f };  // [Vanilla and ENB] VanillaColorStrength - Vanilla only
 	inline std::atomic<float> gVanillaStrength{ 1.35f };   // [Vanilla and ENB] VanillaBrightness - Vanilla only
@@ -67,7 +67,7 @@ namespace Plugin
 	};
 
 	void                      ReadLighting();   // data load, before pass 0
-	[[nodiscard]] Lighting    LightingFound();  // never picked by the player - his word
+	[[nodiscard]] Lighting    LightingFound();  // never picked by the player
 	[[nodiscard]] const char* LightingName(Lighting a_lighting);
 	[[nodiscard]] bool        InverseSquare();  // lights are drawn inverse square (Community Shaders); off it, LightKit::PlainOf
 	[[nodiscard]] bool        LightLimitFix();  // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
@@ -151,7 +151,7 @@ namespace Plugin
 	[[nodiscard]] bool                            ConditionsHold(const std::vector<std::vector<Clause>>& a_tests, bool a_artifact = false);
 	void                                          LoadSettings();
 	void                                          ApplyGlobals();
-	[[nodiscard]] bool                            SetLightPlacerRoute(bool a_lightPlacerDraws);  // the route global every Light Placer row waits on (his answer Q7); false = it could not be made
+	[[nodiscard]] bool                            SetLightPlacerRoute(bool a_lightPlacerDraws);  // the route global every Light Placer row waits on; false = it could not be made
 	void                                          SaveSettings();
 	[[nodiscard]] bool                            IniUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
 	void                                          SetSetting(std::size_t a_index, int a_value, bool a_save = true);
@@ -256,7 +256,7 @@ namespace Plugin
 	[[nodiscard]] RE::TESObjectLIGH* RecordLightFor(const std::string& a_model, bool a_artifact = false);    // nullptr: no row lights that model now
 	[[nodiscard]] RE::TESObjectLIGH* RecordLightOfData(const std::string& a_model);                          // its first row's light, whatever the settings
 	[[nodiscard]] float              RecordFadeNow(const RE::TESObjectLIGH* a_record, const void* a_light);  // its fade now, a flicker's keys played
-	// ArtLights.cpp (his report: "bound weapons not lighting up on vanilla"): a light of ours on every art effect and
+	// ArtLights.cpp: a light of ours on every art effect and
 	// drawn weapon whose model a config row lights now; once a frame on the main thread
 	void NoteEnchantShaders();  // at load, while the passes' editor IDs are still known (record route)
 	void TickArtLights();
@@ -271,6 +271,7 @@ namespace Plugin
 	void                                         WatchDraws();                                   // data load, record route
 	void                                         WatchActors3D();                                // data load: each actor's 3D, in and out, and the loading screen
 	void                                         TakeBodyNotes();                                // main thread, once a frame: what the 3D slots noted
+	void                                         ForgetGoneCasters();                            // LightCopies.cpp, main thread: the budget lets go of casters whose body left
 	void                                         RefreshDrawn();                                 // main thread, once a frame before the art lights
 	[[nodiscard]] const std::vector<RE::Actor*>& DrawnActors();                                  // this frame's: the player first, then every actor with drawn hands
 	void                                         ForgetDrawn();                                  // a game loads, or a new one starts
@@ -281,7 +282,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t                    ArtLightCount();
 	[[nodiscard]] std::size_t                    ArtLightsLitNow();
 	[[nodiscard]] std::size_t                    ArtLightsMade();
-	// FleshLights.cpp (his call on FleshFX: "the dim light in its own color"): with Light Placer, a flesh spell's light takes
+	// FleshLights.cpp: with Light Placer, a flesh spell's light takes
 	// FleshFX's hue right after Light Placer wrote it (the effect's update, any thread); without it ArtLights.cpp does
 	void               FleshLightPlacer(RE::ShaderReferenceEffect* a_effect);
 	void               NoteFleshRoots();                                             // main thread, once a frame: where each flesh effect's lights hang (FleshLightPlacer only reads it)
@@ -295,7 +296,7 @@ namespace Plugin
 	[[nodiscard]] float                                                              FecBodyFade(const RE::ShaderReferenceEffect* a_effect);  // 1, or the frozen / burned body's fade-out now
 	// the third-person node of the same name as a_root, where Light Placer and ArtLights.cpp hang a body light (main thread)
 	[[nodiscard]] RE::NiAVObject* FleshBodyNode(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_root);
-	// GroundLights.cpp (his report: no light on the ground on Vanilla): a twin of each hand's casting light, made the
+	// GroundLights.cpp: a twin of each hand's casting light, made the
 	// way Dynamic Wards makes its hand light (land lighting on); once a frame on the main thread
 	void                      TickGroundLights();
 	void                      DropGroundLights();   // a game loads, or a new one starts: the twins and the hands they follow are the old game's
@@ -315,7 +316,7 @@ namespace Plugin
 	void                                     DropBurningBanners();                                         // a load or a loading screen: every banner light let go (main thread)
 	void                                     DropHerShadow();                                              // a game loads, or a new one starts
 	[[nodiscard]] bool                       IsOurLightPlacerLight(const RE::NiPointLight& a_light);       // LightCopies.cpp: Light Placer's light of one of our copies
-	// automatic lights (his go-to pick): a light of ours in a_color, at the middle strength and reach of the tuned
+	// automatic lights: a light of ours in a_color, at the middle strength and reach of the tuned
 	// hand lights a_tuned (made once per color, at data load; follows the sliders)
 	[[nodiscard]] RE::TESObjectLIGH* AutoLight(RE::Color a_color, const std::vector<const RE::TESObjectLIGH*>& a_tuned);
 	[[nodiscard]] std::size_t        AutoLightCount();
@@ -407,9 +408,8 @@ namespace Plugin
 	void                                     TintWardRecords();                                             // Wards.cpp: the same color onto the record route's ward hand lights (after MakeRecordLights)
 	[[nodiscard]] std::optional<RE::NiColor> StrangeWardColor();                                            // Wards.cpp: its pick's color, none = the vanilla blue-white
 
-	// ------------------------------------------------------------------ VfxPacks.cpp: the VFX switcher (his yes 2026-10-19)
-	// OFF in this release (his order 2026-10-19: "keep the spell switcher turned off in illuminated for now so we can ship with
-	// it in the code but not playable"): no pack list is read, no model is changed, no path is read as a pack's
+	// ------------------------------------------------------------------ VfxPacks.cpp: the VFX switcher
+	// OFF in this release, in the code but not playable: no pack list is read, no model is changed, no path is read as a pack's
 	inline constexpr bool kVfxSwitcherOn = false;
 	void                  LoadVfxPacks();   // data load, after every pass: the converted packs read, the spell forms wearing their originals noted
 	void                  ApplyVfxPacks();  // main thread: each noted form wears the copy of the pack its element's art pick names, or its own

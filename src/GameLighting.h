@@ -1,5 +1,5 @@
 #pragma once
-// Which lighting the game draws with - found once, at data load, never picked by the player (his word). ONE copy for every
+// Which lighting the game draws with - found once, at data load, never picked by the player. ONE copy for every
 // lighting plugin of ours (Tools\Shared Plugin Code, shared.json); each plugin's own Lighting.cpp keeps only its rulings.
 //
 //   Community Shaders   CommunityShaders.dll loaded (Bottled Shaders and Open Shaders keep the name). Light Limit Fix then reads the
@@ -80,7 +80,7 @@ namespace GameLighting
 	namespace Detail
 	{
 		// whether a shader's CODE names a_word: text in // and /* */ comments is left out, so a note such as "InverseSquare is not
-		// supported" in a linear shader never turns inverse square on (CodeRabbit on the core's PR 1). Game-free
+		// supported" in a linear shader never turns inverse square on. Game-free
 		[[nodiscard]] inline bool CodeHolds(std::string_view a_text, std::string_view a_word)
 		{
 			std::string code;

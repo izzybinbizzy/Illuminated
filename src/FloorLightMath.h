@@ -2,13 +2,12 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.
 //
-// Where the 1.6.1170 exe has what the fix hooks, and the read of a call site - game-free, so the off-game tests reach it
+// Where the 1.5.97, 1.6.1170 and 1.7.104 exes have what the fix hooks, and the read of a call site - game-free, so the off-game tests reach it
 // (FloorLightChecks.h).
 #pragma once
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -27,8 +26,32 @@ namespace FloorLightMath
 		// the drain of RemoveLight's queue (106333) and its call onto the erase
 		inline constexpr std::uintptr_t kDrain = 0x14A1370;
 		inline constexpr std::uintptr_t kDrainCall = 0x134;
-		// BSLight::ClearGeometries (108285)
-		inline constexpr std::uintptr_t kClear = 0x1509A00;
+	}
+
+	// offsets from the base of the 1.5.97 exe (Address Library ids in brackets). Its light pass (99701) erases through 99746, which
+	// clears the light's geometries itself, so only the drain's call needs the fix there
+	namespace Game1597
+	{
+		// the array erase (99773)
+		inline constexpr std::uintptr_t kErase = 0x12C0BD0;
+		// the drain of RemoveLight's queue (99699) and its call onto the erase
+		inline constexpr std::uintptr_t kDrain = 0x12B9C30;
+		inline constexpr std::uintptr_t kDrainCall = 0xEA;
+	}
+
+	// offsets from the base of the 1.7.104 exe (the same ids, and the same two call offsets as 1.6.1170, read in its own exe)
+	namespace Game1704
+	{
+		inline constexpr std::uintptr_t kErase = 0x1514530;
+		inline constexpr std::uintptr_t kPass = 0x150D410;
+		inline constexpr std::uintptr_t kDrain = 0x150D240;
+	}
+
+	// the game builds whose call sites were read in their own exe (the Signatures sheet); every other build stands down before any
+	// Address Library lookup
+	[[nodiscard]] constexpr bool SitesRead(std::uint16_t a_major, std::uint16_t a_minor, std::uint16_t a_patch) noexcept
+	{
+		return a_major == 1 && ((a_minor == 5 && a_patch == 97) || (a_minor == 6 && a_patch == 1170) || (a_minor == 7 && a_patch == 104));
 	}
 
 	// where the 5-byte relative call (E8 rel32) at a_site goes; nothing when the bytes are not one
@@ -42,17 +65,26 @@ namespace FloorLightMath
 		return a_site + 5 + static_cast<std::uintptr_t>(static_cast<std::intptr_t>(rel));
 	}
 
-	// the first of the sites that no longer holds the game's call onto the erase, or nothing when every one does: the first of
-	// our mods to load hooks them all, so each later copy finds them taken and stands down (as it does behind another plugin's hook)
-	template <std::size_t N, class Read>
-	[[nodiscard]] std::optional<std::size_t> FirstTaken(const std::array<std::uintptr_t, N>& a_sites, std::uintptr_t a_erase, Read a_read)
+	// what a site holds now (the fix's workbook, "The fix" step 3): the game's own call onto the erase (hook it); a call that leaves the
+	// exe (another plugin already hooked that call: hook it too and chain to that plugin's code); anything else (a call to somewhere
+	// else in the exe, a jump, a nop, a build whose site moved) - leave the site alone
+	enum class Site
 	{
-		for (std::size_t i = 0; i < N; ++i) {
-			if (CallTarget(a_read(a_sites[i]), a_sites[i]) != a_erase) {
-				return i;
-			}
+		kGame,
+		kChain,
+		kLeave
+	};
+
+	[[nodiscard]] constexpr Site Judge(std::optional<std::uintptr_t> a_target, std::uintptr_t a_erase, std::uintptr_t a_exeBegin,
+		std::uintptr_t a_exeEnd) noexcept
+	{
+		if (!a_target) {
+			return Site::kLeave;
 		}
-		return std::nullopt;
+		if (*a_target == a_erase) {
+			return Site::kGame;
+		}
+		return *a_target < a_exeBegin || *a_target >= a_exeEnd ? Site::kChain : Site::kLeave;
 	}
 
 	// [first, last) of the lights the game's erase takes: a count equal to the size takes them all, whatever the index (read in the

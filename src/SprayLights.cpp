@@ -4,8 +4,8 @@
 //
 // Pass 4: with the Spray Lights setting on (its marker row in the settings file, SprayMarkers.cpp), each spray projectile gets a
 // copy of its light that carries the color its row of lights wears (StreamLights.cpp lights the length); the spray itself wears
-// its own light, or that light in the art pick's color (ApplySprayColors). It answers to that setting only: his answer
-// 2026-10-13 - Streams off does not touch the sprays Spray Lights lights, two settings, each doing one thing.
+// its own light, or that light in the art pick's color (ApplySprayColors). It answers to that setting only: Streams off does
+// not touch the sprays Spray Lights lights - two settings, each doing one thing.
 
 #include "CreatureSpells.h"
 #include "Plugin.h"

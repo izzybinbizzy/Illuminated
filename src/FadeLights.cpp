@@ -1000,7 +1000,7 @@ namespace Fade
 		}
 
 		// the shout the player has ready: the light its first word's spell wears - an effect's own light, else the light of
-		// the projectile it fires (his yes 2026-10-20: Reticle Arcs' shout bar in our color too). None for a power or a shout
+		// the projectile it fires (Reticle Arcs' shout bar in our color too). None for a power or a shout
 		// with no light; on Illuminated a light the plugin replaced reads as its own copy, so the bar wears the color we draw.
 		std::optional<Glow::Rgb> ShoutColor(RE::PlayerCharacter* a_player)
 		{
@@ -1335,8 +1335,8 @@ namespace Fade
 			if (a_asks.previewOn) {  // before a new weapon's reset, so the preview's charge is not taken as a hit or a refill
 				h.fraction = Glow::Clamp01(a_asks.previewFraction);
 			}
-			// the gem of a bound weapon counts its spell's whole time down (his report 2026-10-16: no gem on a bound sword
-			// with half its time gone - it read the light's fraction, full until the last seconds)
+			// the gem of a bound weapon counts its spell's whole time down (the light's fraction stays full until the last seconds,
+			// so a bound sword with half its time gone showed no gem)
 			h.hudFraction = Glow::HudFraction(h.reading.bound, a_asks.previewOn, h.reading.current, h.reading.max, h.fraction);
 			if (a_asks.previewToggled) {
 				h.glow.lastFraction = h.fraction;  // the preview going on or off is not a hit or a refill either
@@ -1391,7 +1391,7 @@ namespace Fade
 			gActiveHands = gActiveList.size();
 			gActiveSpellHands = spells;
 			PublishHud(a_s, a_hudHidden);
-			Items::Apply();  // last: an item's own choice wins over the fading (his order, FadeItems.cpp)
+			Items::Apply();  // last: an item's own choice wins over the fading (FadeItems.cpp)
 			// asleep too with every hand at rest, once Sweep has had its passes; a gem on screen keeps the pass for its HUD check. Full is what the
 			// lights already show, so the effect hooks have nothing to do either, and no actor is held
 			const bool rest = !a_gems && !a_previewOn && !Items::Holding() && std::ranges::all_of(gHands, [](const auto& a_hand) { return !a_hand.second.active || AtRest(a_hand.second); });
@@ -1783,8 +1783,8 @@ namespace Fade
 
 	// an ACTIVE weapon hand's roots are the ones the fading pass keeps. While Fading is off or the weapon is exempt it keeps
 	// none, so Lights by Item's own record is read instead (gItemRoots - the effect hooks fill it from the next frame on): an
-	// item's choice reaches an enchantment's glow whatever the fading state (his answer 2026-10-14 "Fix it in 2.2", CodeRabbit
-	// on RELight #16). Main thread (Items::Apply), under gLock.
+	// item's choice reaches an enchantment's glow whatever the fading state (CodeRabbit on RELight #16). Main thread
+	// (Items::Apply), under gLock.
 	std::vector<RE::NiAVObject*> EffectRootsOf(const RE::Actor* a_actor, bool a_left)
 	{
 		std::vector<RE::NiAVObject*> out;

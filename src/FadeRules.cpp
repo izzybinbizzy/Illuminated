@@ -219,7 +219,12 @@ namespace Fade
 				// included), is named with its reason and the next file is read
 				const auto read = SettingsFile::Whole(path);
 				if (read.Unreadable()) {
-					loaded.problems.push_back(file + ": could not be read (" + read.why + ")");
+					loaded.problems.push_back(file + ": could not be read (" + std::string(read.why) + ")");
+					continue;
+				}
+				// gone since the folder was read (moved or removed): named as not read, never handed on as an empty file
+				if (read.state == SettingsFile::State::kAbsent) {
+					loaded.problems.push_back(file + ": could not be read (it was moved or removed while the folder was read)");
 					continue;
 				}
 				const auto before = loaded.rules.size();

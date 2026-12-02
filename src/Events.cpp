@@ -291,6 +291,9 @@ namespace Plugin
 		// on the main thread what the 3D slots once did on the game's loader threads: the fading hands look once, and the record route
 		// lists who now has hands out
 		Fade::WakeHands();
+		if (left) {
+			ForgetGoneCasters();
+		}
 		if (gDrawsWatched.load(std::memory_order_relaxed)) {
 			NoteWeaponLook();
 			gLookAround = true;

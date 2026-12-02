@@ -1,16 +1,22 @@
-// The Floor Light Fix, shared by our lighting mods (master: Tools\Shared Plugin Code, every copy kept equal by shared code sync.py)
+// The Floor Light Fix module of Lingering Light Fix (master: Tools\Shared Plugin Code, every copy kept equal by shared code sync.py)
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.
 //
-// What it does and why: FloorLightFix.h. The hook is the merged Floor Light Fix plugin's (its repo's 69762e6), moved here whole.
+// What it does and why: FloorLightFix.h. Every address by its Address Library id in each build; the per-build sites were read in
+// the 1.5.97, 1.6.1170 and 1.7.104 exes (the Signatures sheet's rows 99699 / 106333, 99773 / 106419, 99746 / 106392, 106335 +0x732).
 #include "PCH.h"
 
 #include "FloorLightFix.h"
 #include "FloorLightMath.h"
 
+#include "REX/W32/KERNEL32.h"
+
 #include <array>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace FloorLightFix
@@ -18,76 +24,159 @@ namespace FloorLightFix
 	namespace
 	{
 		using Lights = RE::BSTArray<RE::NiPointer<RE::BSLight>>;
-		namespace Game = FloorLightMath::Game1170;
+
+		// the mark the first copy of ours that goes in leaves in the game process, so every later copy stands down
+		constexpr const wchar_t* kMark = L"FLOOR_LIGHT_FIX_INSTALLED";
 
 		REL::Relocation<void(RE::BSLight*)> gClearGeometries{};
+		std::atomic<std::uint64_t>          gCleared{ 0 };
+		std::atomic<bool>                   gInstalled{ false };
 
-		// both sites were checked to be the game's own call onto the same erase, so one thunk and one original serve both
+		// the lights the game's erase is about to take leave every surface's list first; no C++ exception may leave a hook (a fault
+		// inside the game's own call is not one, and passes this catch)
+		void ClearErased(Lights* a_array, std::uint32_t a_index, std::uint32_t a_count) noexcept
+		{
+			try {
+				if (a_array) {
+					const auto [first, last] = FloorLightMath::ErasedRange(a_index, a_count, a_array->size());
+					for (auto i = first; i < last; ++i) {
+						if (auto* light = (*a_array)[i].get(); light && !light->geomList.empty()) {
+							gClearGeometries(light);
+							gCleared.fetch_add(1, std::memory_order_relaxed);
+						}
+					}
+				}
+			} catch (...) {
+			}
+		}
+
+		// one thunk per site, so each goes on to what that site called before ours went in: the game's erase, or another plugin's
+		// hook of the same call (the workbook's step 3: chain to it)
+		template <std::size_t N>
 		struct Erase
 		{
 			static void Thunk(Lights* a_array, std::uint32_t a_index, std::uint32_t a_count)
 			{
-				// every light the erase takes, though both sites pass a count of 1 (read in the exe); no C++ exception may leave a hook
-				// (a fault inside the game's own call is not one, and passes this catch)
+				ClearErased(a_array, a_index, a_count);
+				// what this calls can be another plugin's hook of the same call: no C++ exception of its may leave into the game's code
 				try {
-					if (a_array) {
-						const auto [first, last] = FloorLightMath::ErasedRange(a_index, a_count, a_array->size());
-						for (auto i = first; i < last; ++i) {
-							if (auto* light = (*a_array)[i].get(); light && !light->geomList.empty()) {
-								gClearGeometries(light);
-							}
+					original(a_array, a_index, a_count);
+				} catch (...) {
+					static std::atomic<bool> told{ false };
+					if (!told.exchange(true)) {
+						try {
+							SKSE::log::error("Floor Light Fix: the call after ours at a light erase threw an exception; it was stopped here");
+						} catch (...) {
 						}
 					}
-				} catch (...) {
 				}
-				original(a_array, a_index, a_count);
 			}
 			static inline REL::Relocation<decltype(&Thunk)> original{};
 		};
+
+		struct SitePlan
+		{
+			std::uintptr_t       at{};
+			const char*          name{};
+			std::uintptr_t       target{};
+			FloorLightMath::Site state{ FloorLightMath::Site::kLeave };
+		};
+
+		[[nodiscard]] std::array<std::uint8_t, 5> ReadCall(std::uintptr_t a_site) noexcept
+		{
+			std::array<std::uint8_t, 5> bytes{};
+			std::memcpy(bytes.data(), reinterpret_cast<const void*>(a_site), bytes.size());
+			return bytes;
+		}
+
+		template <std::size_t N>
+		void Write(SKSE::Trampoline& a_trampoline, const SitePlan& a_site)
+		{
+			// the original is in place before the call points at the thunk
+			Erase<N>::original = REL::Relocation<decltype(&Erase<N>::Thunk)>{ a_site.target };
+			static_cast<void>(a_trampoline.write_call<5>(a_site.at, Erase<N>::Thunk));
+		}
 	}
 
 	void Install() noexcept
 	{
 		// nothing may leave into the plugin's load: a log line can throw (a locked log file, low memory)
 		try {
-			if (const auto game = REL::Module::get().version(); game != REL::Version{ 1, 6, 1170, 0 }) {
-				SKSE::log::info("Floor Light Fix not installed: written for Skyrim 1.6.1170 only, and this game is {}", game.string("."));
+			std::array<wchar_t, 8> mark{};
+			if (REX::W32::GetEnvironmentVariableW(kMark, mark.data(), static_cast<std::uint32_t>(mark.size())) != 0) {
+				SKSE::log::info("Floor Light Fix not installed here: another mod of ours already installed it in this game");
 				return;
 			}
-			auto& trampoline = SKSE::GetTrampoline();
-			if (trampoline.free_size() < kTrampolineBytes) {
-				SKSE::log::warn("Floor Light Fix not installed: the plugin set aside {} of the {} trampoline bytes it needs", trampoline.free_size(),
-					kTrampolineBytes);
+			const auto game = REL::Module::get().version();
+			if (REL::Module::IsVR()) {
+				SKSE::log::info("Floor Light Fix not installed: Skyrim VR's sites were never read, and this game is {}", game.string("."));
 				return;
 			}
-			const auto                           erase = REL::Offset(Game::kErase).address();
-			const std::array<std::uintptr_t, 2>  sites{ REL::Offset(Game::kPass).address() + Game::kPassCall,
-				REL::Offset(Game::kDrain).address() + Game::kDrainCall };
-			constexpr std::array<const char*, 2> names{ "the per-light pass", "the RemoveLight queue drain" };
-			const auto                           read = [](std::uintptr_t a_site) {
-				std::array<std::uint8_t, 5> bytes{};
-				std::memcpy(bytes.data(), reinterpret_cast<const void*>(a_site), bytes.size());
-				return bytes;
+			// only a build whose call sites were read: elsewhere a site offset may land on other code, and an Address Library id
+			// missing there stops the game at its first lookup (CommonLib's id2offset has no soft failure)
+			if (!FloorLightMath::SitesRead(game[0], game[1], game[2])) {
+				SKSE::log::info("Floor Light Fix not installed: its call sites were read in Skyrim 1.5.97, 1.6.1170 and 1.7.104, and this game is {}",
+					game.string("."));
+				return;
+			}
+			auto&             trampoline = SKSE::GetTrampoline();
+			const std::size_t needed = REL::Module::IsAE() ? kTrampolineBytes : kTrampolineBytesSE;
+			if (trampoline.free_size() < needed) {
+				SKSE::log::warn("Floor Light Fix not installed: only {} of the {} trampoline bytes it needs are left in this plugin's trampoline",
+					trampoline.free_size(), needed);
+				return;
+			}
+
+			// 1.5.97: only the drain erases without clearing first (its light pass erases through 99746, which clears itself)
+			const auto              erase = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(99773, 106419) }.address();
+			std::array<SitePlan, 2> sites{};
+			std::size_t             count = 0;
+			if (REL::Module::IsAE()) {
+				sites[count++] = { REL::Relocation<std::uintptr_t>{ REL::ID(106335), FloorLightMath::Game1170::kPassCall }.address(), "the per-light pass" };
+			}
+			sites[count++] = { REL::Relocation<std::uintptr_t>{ RELOCATION_ID(99699, 106333), REL::VariantOffset(FloorLightMath::Game1597::kDrainCall, FloorLightMath::Game1170::kDrainCall, 0x0) }.address(),
+				"the RemoveLight queue drain" };
+
+			const auto text = REL::Module::get().segment(REL::Segment::textx);
+			for (std::size_t i = 0; i < count; ++i) {
+				auto&      site = sites[i];
+				const auto target = FloorLightMath::CallTarget(ReadCall(site.at), site.at);
+				site.state = FloorLightMath::Judge(target, erase, text.address(), text.address() + text.size());
+				site.target = target.value_or(0);
+				if (site.state == FloorLightMath::Site::kLeave) {
+					// a build whose site moved, or a call the game does not make there: nothing is written by halves
+					SKSE::log::warn("Floor Light Fix not installed on {}: {} does not hold the call onto the erase this fix was written for",
+						game.string("."), site.name);
+					return;
+				}
+			}
+
+			gClearGeometries = REL::Relocation<void(RE::BSLight*)>{ RELOCATION_ID(101298, 108285) };
+			Write<0>(trampoline, sites[0]);
+			if (count == 2) {
+				Write<1>(trampoline, sites[1]);
+			}
+			static_cast<void>(REX::W32::SetEnvironmentVariableW(kMark, L"1"));
+			gInstalled.store(true);
+			const auto said = [](const SitePlan& a_site) {
+				return std::string(a_site.name) + (a_site.state == FloorLightMath::Site::kChain ? " (after another plugin's hook there)" : "");
 			};
-			if (const auto taken = FloorLightMath::FirstTaken(sites, erase, read)) {
-				SKSE::log::info(
-					"Floor Light Fix not installed here: {} no longer holds the game's call onto the erase - another mod of ours that "
-					"carries this fix most likely loaded first (its log says installed), or another plugin hooks that call",
-					names[*taken]);
-				return;
-			}
-			gClearGeometries = REL::Relocation<void(RE::BSLight*)>{ REL::Offset(Game::kClear).address() };
-			// the original is in place before either call points at the thunk; both sites were read calling this same erase
-			Erase::original = REL::Relocation<decltype(&Erase::Thunk)>{ erase };
-			for (const auto site : sites) {
-				static_cast<void>(trampoline.write_call<5>(site, Erase::Thunk));
-			}
-			SKSE::log::info("Floor Light Fix installed at {} and {}", names[0], names[1]);
+			SKSE::log::info("Floor Light Fix installed on {} at {}{}", game.string("."), said(sites[0]), count == 2 ? " and " + said(sites[1]) : "");
 		} catch (...) {
 			try {
-				SKSE::log::error("Floor Light Fix: the install stopped on an exception (low memory?) - the fix may be in at both sites, one or none");
+				SKSE::log::error("Floor Light Fix: the install stopped on an exception (low memory?) - the fix may be in at every site, some or none");
 			} catch (...) {
 			}
 		}
+	}
+
+	bool Installed() noexcept
+	{
+		return gInstalled.load();
+	}
+
+	std::uint64_t TakeCleared() noexcept
+	{
+		return gCleared.exchange(0, std::memory_order_relaxed);
 	}
 }

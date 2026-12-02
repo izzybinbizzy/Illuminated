@@ -3,8 +3,8 @@
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
 // Each plugin carries its own copy of this file and StreamRows.cpp, kept byte for byte the master's in Tools\Shared Plugin Code\ by
-// PC Runner\shared code sync.py. Illuminated's row (its 2026-10-20 checklist 140 fallback: one stretched light cannot be drawn inside
-// our mods, so a row of lights spread over the projectile's real length every frame, BeamRow.h) moved here unchanged so another of our
+// PC Runner\shared code sync.py. Illuminated's row (one stretched light cannot be drawn inside our mods, so a row of lights spread
+// over the projectile's real length every frame, BeamRow.h) moved here unchanged so another of our
 // plugins draws its beams the same way. One plugin draws a given beam (Owner): the carriers answer through an export, in a fixed rank.
 //
 // CREDIT: how a light is made and registered follows ReLight by Truman (github.com/TrumanGIT/ReLight), GPL-3.0-or-later, used with his

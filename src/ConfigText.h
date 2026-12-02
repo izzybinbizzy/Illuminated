@@ -99,7 +99,7 @@ namespace ConfigText
 		int         value{ 0 };
 	};
 
-	// THE ROUTE (his answer 2026-10-13, Q7): every Light Placer row waits first on this global == 1 (lagen.py route_switch), so
+	// THE ROUTE: every Light Placer row waits first on this global == 1 (lagen.py route_switch), so
 	// Light Placer draws a row only on Community Shaders. The plugin reads a row only for its own work, the route where Light
 	// Placer draws none of them: a route clause standing alone is the gate and is read as if it were not written, and inside an
 	// OR run it is the one item that cannot hold here, so the run's other items decide (CodeRabbit on Illuminated #20).
@@ -520,8 +520,8 @@ namespace ConfigText
 	}
 
 	// whether a spray / stream / bolt wears the raised copy of its light (pass 4's Spray Lights, pass 6's Streams) or the light it
-	// had: the raised one only while its own setting is on AND "all lights off" is not (his report 2026-10-20, "all lights off is
-	// clearly not turning off spray and stream lights" - pass 4's copies never read that switch). Off, the game's own light is back
+	// had: the raised one only while its own setting is on AND "all lights off" is not (pass 4's copies never read that switch,
+	// so "all lights off" left spray and stream lights on). Off, the game's own light is back
 	[[nodiscard]] constexpr bool WearsRaised(bool a_settingOn, bool a_allLightsOff) noexcept { return a_settingOn && !a_allLightsOff; }
 
 	// whether an editor ID holds a_word (lower case) as a word of its own: at its start, after a non-letter, or as a capitalized

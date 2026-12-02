@@ -6,9 +6,8 @@
 // https://codeberg.org/chiktabba/ReticleArcs, MIT, copied unchanged); Reticle Arcs draws each bar in the player's own look and
 // asks for its state every frame. The module draws no reticle of its own and has no setting for these bars (Reticle Arcs' own
 // page shows / hides each). Each hand's SPELL is Reticle Arcs' own spell bar - it already charges, channels, dual casts and
-// flashes on a refused cast, and an add-on bar beside it showed the same spell twice (his report: "my reticles are not
-// disabling the regular ones ... there's two arcs going at the same time", "our arcs don't have all the features the regular
-// ones do"); the module only colors it with the light that hand holds (interface 2, Reticle Arcs 1.9.0+, when the player
+// flashes on a refused cast, and an add-on bar beside it showed the same spell twice, with fewer features than its own;
+// the module only colors it with the light that hand holds (interface 2, Reticle Arcs 1.9.0+, when the player
 // picks an "Add-on" color - the profile shipped with the mod does), and the ready shout's bar with its light. The add-on bars
 // are only what Reticle Arcs has no bar for: a bound weapon's time left and each enchanted weapon's charge (what the charge
 // gems show), drawn with its effects - the player's concentration motion while they drain, the warning rim when low, the
@@ -85,8 +84,8 @@ namespace Fade
 			});
 		}
 
-		// an enchanted weapon's charge, once it starts dropping (no setting of ours changes that - his order of 2026-10-19; the
-		// gems' Show at full charge is the gems' own)
+		// an enchanted weapon's charge, once it starts dropping (no setting of ours changes that; the gems' Show at full charge
+		// is the gems' own)
 		template <std::size_t Hand>
 		void Charge(float, BarState& a_state)
 		{
@@ -114,7 +113,7 @@ namespace Fade
 		}
 
 		// interface 2: Reticle Arcs' own spell bars in the color of the light that hand holds, its shout bar in the color of the
-		// ready shout's light (his yes 2026-10-20); false (its fallback - the element's or the school's color, or the player's)
+		// ready shout's light; false (its fallback - the element's or the school's color, or the player's)
 		// for the bow (no arrow-draw light exists), a shout with no light and a hand the fading pass does not follow
 		bool BarColor(const ReticleArcsAPI::ColorQuery& a_query, std::uint32_t& a_rgb)
 		{

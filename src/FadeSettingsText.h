@@ -95,8 +95,8 @@ namespace Fade
 		float               hudGemSize{ 1.0f };
 		float               hudGemOpacity{ 0.9f };
 		bool                hudGemPercent{ true };                         // the percent under each gem
-		bool                hudGemFull{ false };                           // a gem at full charge too (his ask 2026-10-16); off: once the charge drops
-		Glow::GemPlace      hudGemPlace{ Glow::GemPlace::kChargeMeters };  // the HUD page's Gem place (his checklist 626)
+		bool                hudGemFull{ false };                           // a gem at full charge too; off: once the charge drops
+		Glow::GemPlace      hudGemPlace{ Glow::GemPlace::kChargeMeters };  // the HUD page's Gem place
 		bool                debugLog{ false };
 
 		bool operator==(const Settings&) const = default;

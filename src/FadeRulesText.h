@@ -204,8 +204,7 @@ namespace Fade::RulesText
 			}
 
 			// a misspelt key would otherwise do nothing, silently. colorCoolingTint is an older key, read past without a word:
-			// the tint is no longer a choice (his word, "the only option will be grey, ember cooling only for fire spell types
-			// that are orange" - Glow::TintFor decides)
+			// the tint is no longer a choice: grey, with ember cooling only for orange fire spells - Glow::TintFor decides
 			static constexpr std::string_view kKnown[] = { "name", "weapons", "enchantments", "weaponKeywords", "effectKeywords", "bound",
 				"staff", "mode", "emptyBrightness", "curve", "reachFollows", "sputter", "sputterBelow", "sputterStrength", "emptySteady",
 				"hitPulse", "hitPulseStrength", "rechargeFlare", "rechargeFlareStrength", "colorCooling", "colorCoolingAmount",

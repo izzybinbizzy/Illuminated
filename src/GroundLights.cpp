@@ -3,10 +3,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
-// HIS REPORT (Illuminated): "lighting is still not working on vanilla ... spells light the character and work with sliders but
-// don't work on the ground at all no sliders do. please use dynamic wards code for everything we can here." The game makes a
-// casting light so that it lights the caster but not the land - Dynamic Wards measured the same and hangs its own light, made with
-// land and water lighting on, which lights the ground. Measured (Illuminated - Vanilla, his save, Flames readied, the ground in front
+// On Vanilla a spell lit the caster and never the ground. The game makes a casting light so that it lights the caster but
+// not the land - Dynamic Wards measured the same and hangs its own light, made with land and water lighting on, which lights
+// the ground. Measured (Illuminated - Vanilla, Flames readied, the ground in front
 // of her): -0.09 on the ground before, the game's light with its "land" flag set afterwards +0.98 - the flag alone is not enough,
 // the light has to be MADE that way.
 //
@@ -234,7 +233,7 @@ namespace Plugin
 			if (!a_magic || std::string_view(a_magic->name.c_str()).find("MagicNode") == std::string_view::npos) {
 				return a_magic;
 			}
-			// VR, with the advanced file's GroundLightAtVRHand on (his answer 2026-10-16, "make it optional for vr users only"): the
+			// VR, with the advanced file's GroundLightAtVRHand on (an option for VR players only): the
 			// player's twin stays at the VR hand's own magic node
 			if (REL::Module::IsVR() && a_actor->IsPlayerRef() && gGroundLightVRHand.load(std::memory_order_relaxed) >= 0.5f) {
 				return a_magic;
@@ -269,8 +268,7 @@ namespace Plugin
 				return;
 			}
 			const auto& casters = a_actor->GetActorRuntimeData().magicCasters;
-			// Measured 2026-10-12 (his "There is a light thats not going away", then "Light is on the ground"; a probe build's log,
-			// `Misc\Build work\hang hunt 2026-10-12\`): in THIRD person the game keeps the casting light on the hand, in the scene,
+			// Measured (a light that stayed on the ground, read off a probe build's log): in THIRD person the game keeps the casting light on the hand, in the scene,
 			// after the spell is put away - until it is unequipped - and only keeps it hidden; the twin copied it on, lighting the
 			// ground with no spell readied (in first person the game takes the light away at once). So a twin stands only while
 			// the hands are readied, and one dropped because they went down leaves the game's light hidden as the game keeps it.

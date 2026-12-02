@@ -3,8 +3,8 @@
 // Community Shaders' particle lights). Our lights are the default (rule file 6 1.3, his 647 "add it and don't worry about
 // permission"): a burning banner wears our fire light on every lighting and its own light is put out - the ENB shape
 // culled here, its Light Placer row waiting on our switch (lagen's copy of its file) - and "Burn'em Banners lights its banners"
-// gives its light back. The game says when a banner starts and stops burning (its destruction stage) and when it leaves the loaded
-// world, so nothing here looks round each frame. The light is the burning-ground fire's: its hazard light's color (Skyrim.esm
+// gives its light back. The game says when a banner starts burning (its burn animation starting, or a destruction stage) and when it
+// leaves the loaded world, so nothing here looks round each frame. The light is the burning-ground fire's: its hazard light's color (Skyrim.esm
 // 0x3E075), fade 1.0 and reach 500 (gen.py's GROUND_FIRE values), under Brightness, Reach, Ground effects and [Ground Effects] fire.
 // Shared by Illuminated and RELight (master in Tools\Shared Plugin Code); what differs is each mod's BurnEmConfig.h.
 
@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -163,10 +164,17 @@ namespace Plugin
 			a_lit.dimmer->Start(0.0f);
 		}
 
-		std::atomic<bool>                        gOn{ false };  // decided once at data load
-		RE::NiColor                              gColor{ 1.0f, 0.6f, 0.3f };
-		std::mutex                               gNotedLock;
-		std::vector<std::pair<RE::FormID, bool>> gNoted;  // a banner and whether it burns now (gNotedLock)
+		std::atomic<bool> gOn{ false };  // decided once at data load
+		RE::NiColor       gColor{ 1.0f, 0.6f, 0.3f };
+		std::mutex        gNotedLock;
+		// what the game said of a banner: it left the world or went out, a destruction stage, or its burn animation started
+		enum class Said : std::uint8_t
+		{
+			kOut,
+			kStage,
+			kBurnStart
+		};
+		std::vector<std::pair<RE::FormID, Said>> gNoted;  // a banner and what was said of it (gNotedLock)
 		std::atomic<bool>                        gAnyNoted{ false };
 		std::unordered_map<RE::FormID, Lit>      gLit;  // main thread
 		// main thread: its Light Placer lights we darkened on each banner, with the color each had (their file animates only the fade)
@@ -191,11 +199,86 @@ namespace Plugin
 		}
 
 		// a sink only notes (it may run off the main thread); the player update acts
-		void Note(RE::FormID a_id, bool a_burning)
+		void Note(RE::FormID a_id, Said a_said)
 		{
 			const std::lock_guard l(gNotedLock);
-			gNoted.emplace_back(a_id, a_burning);
+			gNoted.emplace_back(a_id, a_said);
 			gAnyNoted.store(true, std::memory_order_relaxed);
+		}
+
+		// Burn'em's own burn: its script (BurnEmBannersScript, over TrapExplosiveGas) plays "forward" with playGamebryoAnimation and
+		// never changes the destruction stage, so a banner a player's fire burns sends no destruction event. Every route its script
+		// takes ends in that native's one NiControllerSequence::Activate call (Signatures 56207 +0x1AA, 1.5.97 55676 +0x13A): the
+		// call is wrapped there and a started "forward" on one of its banners is noted like a stage. It runs on a Papyrus thread, so
+		// there the sequence and the node it animates - the two the game's call itself just used - are only held (counted pointers keep
+		// both alive) and handed to one SKSE task: the name, the reference and the model are read on the main thread. Installed only on
+		// the builds whose site was read; the stage event stays for a banner damaged any other way
+		struct BurnStart
+		{
+			static bool Thunk(RE::NiControllerSequence* a_seq, std::uint8_t a_index, bool a_maxOffset, float a_weight, float a_easeIn,
+				RE::NiControllerSequence* a_partner, bool a_transition)
+			{
+				const bool started = func(a_seq, a_index, a_maxOffset, a_weight, a_easeIn, a_partner, a_transition);
+				if (started && a_seq && gOn.load(std::memory_order_relaxed)) {
+					LightKit::Guarded("banner burn start", [a_seq]() {
+						auto* tasks = SKSE::GetTaskInterface();
+						if (!tasks) {
+							return;
+						}
+						// the manager's target is a plain pointer in the game: the node is held here, so the task never reads through a manager
+						// or node freed with the banner's 3D in between
+						auto* target = a_seq->owner ? a_seq->owner->target : nullptr;
+						auto* animated = target ? netimmerse_cast<RE::NiAVObject*>(target) : nullptr;
+						if (!animated) {
+							return;
+						}
+						tasks->AddTask([seq = RE::NiPointer<RE::NiControllerSequence>(a_seq), node = RE::NiPointer<RE::NiAVObject>(animated)]() {
+							LightKit::Guarded("banner burn start read", [&seq, &node]() {
+								if (_stricmp(seq->name.c_str(), "forward") != 0) {
+									return;
+								}
+								auto* ref = RE::TESObjectREFR::FindReferenceFor3D(node.get());
+								if (ref && OurBanner(ref)) {
+									Note(ref->GetFormID(), Said::kBurnStart);
+								}
+							});
+						});
+					});
+				}
+				return started;
+			}
+			static inline REL::Relocation<decltype(Thunk)> func;
+		};
+
+		// the site per build, read in Ghidra on each (the Signatures row); any other build stands down before any id is looked up
+		[[nodiscard]] std::optional<std::pair<REL::ID, std::size_t>> BurnStartSite()
+		{
+			if (REL::Module::IsVR()) {
+				return std::nullopt;
+			}
+			const auto v = REL::Module::get().version();
+			if (v == REL::Version{ 1, 5, 97, 0 }) {
+				return std::pair{ REL::ID(55676), std::size_t{ 0x13A } };
+			}
+			if (v == REL::Version{ 1, 6, 1170, 0 } || v == REL::Version{ 1, 7, 104, 0 }) {
+				return std::pair{ REL::ID(56207), std::size_t{ 0x1AA } };
+			}
+			return std::nullopt;
+		}
+
+		void InstallBurnStart()
+		{
+			const auto site = BurnStartSite();
+			if (!site) {
+				SKSE::log::info("Burn'em Banners: this game's burn-start call was not read - a banner lights only when the game damages it");
+				return;
+			}
+			const REL::Relocation<std::uintptr_t> at{ site->first, static_cast<std::ptrdiff_t>(site->second) };
+			if (*reinterpret_cast<const std::uint8_t*>(at.address()) != 0xE8) {
+				SKSE::log::warn("Burn'em Banners: the burn-start call is not where it was read (another plugin's hook?) - a banner lights only when the game damages it");
+				return;
+			}
+			BurnStart::func = SKSE::GetTrampoline().write_call<5>(at.address(), BurnStart::Thunk);
 		}
 
 		class Sinks final :
@@ -209,7 +292,7 @@ namespace Plugin
 				// its script disables a banner once its fire is out; a banner carries that script, so the game names its unload here
 				LightKit::Guarded("banner unload", [a_event]() {
 					if (a_event && !a_event->loaded && OurBanner(RE::TESForm::LookupByID<RE::TESObjectREFR>(a_event->formID))) {
-						Note(a_event->formID, false);
+						Note(a_event->formID, Said::kOut);
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -218,7 +301,7 @@ namespace Plugin
 			{
 				LightKit::Guarded("banner burning", [a_event]() {
 					if (a_event && a_event->target && OurBanner(a_event->target.get())) {
-						Note(a_event->target->GetFormID(), a_event->newStage >= 1);
+						Note(a_event->target->GetFormID(), a_event->newStage >= 1 ? Said::kStage : Said::kOut);
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -228,7 +311,7 @@ namespace Plugin
 				// a banner leaving the loaded world takes its light with it; one coming back burns again only at its next stage
 				LightKit::Guarded("banner detach", [a_event]() {
 					if (a_event && !a_event->attached && a_event->reference && OurBanner(a_event->reference.get())) {
-						Note(a_event->reference->GetFormID(), false);
+						Note(a_event->reference->GetFormID(), Said::kOut);
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -358,6 +441,7 @@ namespace Plugin
 			events->AddEventSink<RE::TESDestructionStageChangedEvent>(&sinks);
 			events->AddEventSink<RE::TESCellAttachDetachEvent>(&sinks);
 			events->AddEventSink<RE::TESObjectLoadedEvent>(&sinks);
+			InstallBurnStart();
 			gOn.store(true, std::memory_order_relaxed);
 			SKSE::log::info("Burn'em Banners: a burning banner wears {}'s fire light in place of its own, unless \"Burn'em Banners lights its banners\" is on", BurnEm::kModName);
 		}
@@ -368,16 +452,20 @@ namespace Plugin
 		if (!gAnyNoted.exchange(false, std::memory_order_relaxed)) {
 			return;
 		}
-		std::vector<std::pair<RE::FormID, bool>> noted;
+		std::vector<std::pair<RE::FormID, Said>> noted;
 		{
 			const std::lock_guard l(gNotedLock);
 			noted.swap(gNoted);
 		}
-		for (const auto& [id, burning] : noted) {
+		for (const auto& [id, said] : noted) {
+			// a burn animation starting on a banner already lit changes no model (the TGTQ04 script plays it right after its stage)
+			if (said == Said::kBurnStart && gBurning.contains(id) && gLit.contains(id)) {
+				continue;
+			}
 			// each new stage may swap the banner's model: its light is hung again on the 3D it has now
 			PutOut(id);
 			gRetries.erase(id);
-			if (burning) {
+			if (said != Said::kOut) {
 				gBurning.insert(id);
 				if (OursLight()) {
 					Light(id);

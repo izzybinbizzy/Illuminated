@@ -9,9 +9,7 @@
 #include "FloorLightMath.h"
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -21,7 +19,7 @@ namespace FloorLightChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 30;
+	inline constexpr int kCount = 45;
 
 	namespace Detail
 	{
@@ -31,27 +29,6 @@ namespace FloorLightChecks
 			return { a_op, static_cast<std::uint8_t>(u), static_cast<std::uint8_t>(u >> 8), static_cast<std::uint8_t>(u >> 16),
 				static_cast<std::uint8_t>(u >> 24) };
 		}
-
-		// a stand-in for the game's code around the two hooked sites: 5-byte calls written into a buffer at real addresses
-		struct Code
-		{
-			std::array<std::uint8_t, 64> bytes{};
-
-			[[nodiscard]] std::uintptr_t At(std::size_t a_offset) const noexcept { return reinterpret_cast<std::uintptr_t>(bytes.data()) + a_offset; }
-
-			void PutCall(std::uintptr_t a_site, std::uintptr_t a_to)
-			{
-				const auto call = Call(static_cast<std::int32_t>(static_cast<std::intptr_t>(a_to - (a_site + 5))));
-				std::memcpy(bytes.data() + (a_site - At(0)), call.data(), call.size());
-			}
-
-			[[nodiscard]] std::array<std::uint8_t, 5> Read(std::uintptr_t a_site) const
-			{
-				std::array<std::uint8_t, 5> out{};
-				std::memcpy(out.data(), bytes.data() + (a_site - At(0)), out.size());
-				return out;
-			}
-		};
 	}
 
 	inline void Run(Check a_check)
@@ -85,6 +62,55 @@ namespace FloorLightChecks
 			FLC(CallTarget(passBytes, base + kPass + kPassCall) == base + kErase);
 			FLC(CallTarget(drainBytes, base + kDrain + kDrainCall) == base + kErase);
 		}
+		// the drain's site in the unpacked 1.5.97 exe (its listing picture: `e8 b1 6e 00 00` at 0x1412B9D1A onto 0x1412C0BD0)
+		{
+			using namespace FloorLightMath::Game1597;
+			constexpr std::uintptr_t              base = 0x140000000;
+			constexpr std::array<std::uint8_t, 5> drainBytes{ 0xE8, 0xB1, 0x6E, 0x00, 0x00 };
+			FLC(base + kDrain + kDrainCall == 0x1412B9D1A);
+			FLC(base + kErase == 0x1412C0BD0);
+			FLC(CallTarget(drainBytes, base + kDrain + kDrainCall) == base + kErase);
+		}
+
+		// the two sites in the unpacked 1.7.104 exe: the 1.6.1170 call offsets the hooks use, at 1.7.104's own function addresses
+		{
+			using namespace FloorLightMath::Game1704;
+			using FloorLightMath::Game1170::kDrainCall;
+			using FloorLightMath::Game1170::kPassCall;
+			constexpr std::uintptr_t              base = 0x140000000;
+			constexpr std::array<std::uint8_t, 5> passBytes{ 0xE8, 0xE9, 0x69, 0x00, 0x00 };
+			constexpr std::array<std::uint8_t, 5> drainBytes{ 0xE8, 0xB7, 0x71, 0x00, 0x00 };
+			FLC(base + kPass + kPassCall == 0x14150DB42);
+			FLC(base + kDrain + kDrainCall == 0x14150D374);
+			FLC(CallTarget(passBytes, base + kPass + kPassCall) == base + kErase);
+			FLC(CallTarget(drainBytes, base + kDrain + kDrainCall) == base + kErase);
+		}
+
+		// what a site holds: the game's call (hook it), another plugin's hook outside the exe (chain to it), anything else (leave it)
+		{
+			using FloorLightMath::Judge;
+			using FloorLightMath::Site;
+			constexpr std::uintptr_t exe = 0x140001000, exeEnd = 0x142000000, erase = 0x1414A83F0;
+			FLC(Judge(erase, erase, exe, exeEnd) == Site::kGame);
+			FLC(Judge(0x7FF812340000, erase, exe, exeEnd) == Site::kChain);
+			FLC(Judge(0x13FFFF000, erase, exe, exeEnd) == Site::kChain);
+			FLC(Judge(0x1414A9000, erase, exe, exeEnd) == Site::kLeave);
+			FLC(Judge(std::nullopt, erase, exe, exeEnd) == Site::kLeave);
+			FLC(Judge(exeEnd, erase, exe, exeEnd) == Site::kChain);
+		}
+
+		// only the builds whose sites were read install: 1.5.97, 1.6.1170 and 1.7.104; any other SE / AE build (an older AE, an
+		// older or newer Steam build) stands down before any Address Library lookup
+		{
+			using FloorLightMath::SitesRead;
+			FLC(SitesRead(1, 5, 97));
+			FLC(SitesRead(1, 6, 1170));
+			FLC(!SitesRead(1, 6, 640));
+			FLC(!SitesRead(1, 6, 659));
+			FLC(SitesRead(1, 7, 104));
+			FLC(!SitesRead(1, 7, 99));
+			FLC(!SitesRead(1, 5, 80));
+		}
 
 		// the lights the hook clears: the ones the game's erase takes, clamped to the array (the game does not clamp; both sites pass 1)
 		{
@@ -105,34 +131,6 @@ namespace FloorLightChecks
 			FLC(ErasedRange(0, 0, 0) == R(0, 0));
 			FLC(ErasedRange(top, 2, 8) == R(8, 8));
 			FLC(ErasedRange(4, top, 8) == R(4, 8));
-		}
-
-		// two copies in one game: the first finds both sites calling the erase and hooks them, the second reads them after the
-		// first's writes and stands down, and a pair with one site taken is never read as free
-		{
-			Detail::Code                        code;
-			const auto                          pass = code.At(8);
-			const auto                          drain = code.At(24);
-			const auto                          erase = code.At(48);
-			const auto                          read = [&code](std::uintptr_t a_site) { return code.Read(a_site); };
-			const std::array<std::uintptr_t, 2> sites{ pass, drain };
-			code.PutCall(pass, erase);
-			code.PutCall(drain, erase);
-			FLC(!FloorLightMath::FirstTaken(sites, erase, read).has_value());
-			// the first copy's writes: each call now goes to a trampoline jump of its plugin
-			code.PutCall(pass, code.At(40));
-			code.PutCall(drain, code.At(40));
-			FLC(FloorLightMath::FirstTaken(sites, erase, read) == std::optional<std::size_t>(0));
-			// only the second site taken (another plugin's hook of that call): still taken, so nothing is installed by halves
-			code.PutCall(pass, erase);
-			FLC(FloorLightMath::FirstTaken(sites, erase, read) == std::optional<std::size_t>(1));
-			// a site that is no call at all (nopped out) is taken too
-			code.PutCall(drain, erase);
-			code.bytes[8] = 0x90;
-			FLC(FloorLightMath::FirstTaken(sites, erase, read) == std::optional<std::size_t>(0));
-			// and back to the game's own bytes: free again
-			code.PutCall(pass, erase);
-			FLC(!FloorLightMath::FirstTaken(sites, erase, read).has_value());
 		}
 #undef FLC
 	}

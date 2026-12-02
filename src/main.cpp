@@ -16,18 +16,18 @@
 //   3. the Dragonborn poison rune gets the casting art its lit hand needs (before pass 1, which then follows it);
 //   4. with the Spray Lights setting on, each spray projectile gets a private copy of its own light that carries the
 //      color (the settings' markers, the art pick) its row of lights wears; the spray keeps its own light;
-//   5. (retired 2026-10-16 on his yes: it swapped every lit enchantment shader but the one the game shows for an unlit copy,
+//   5. (retired: it swapped every lit enchantment shader but the one the game shows for an unlit copy,
 //      and the E2 test showed nothing changes without it - Chillrend, the Nightingale Blade and Dawnbreaker kept one blade
 //      light with it on or off, because the game plays only the costliest effect's shader anyway);
-//   6. a spray, stream or bolt keeps its own light record and wears a row of small lights along its length (his stream
-//      rule and his checklist 140 fallback); a cone the data lights as a cloud, one light where its cloud is.
+//   6. a spray, stream or bolt keeps its own light record and wears a row of small lights along its length (RELight's
+//      method; one stretched light cannot be drawn); a cone the data lights as a cloud, one light where its cloud is.
 // Every choice is a setting in the menu (SKSE Menu Framework - the only menu this mod has); the few values the menu does
 // not show are in the one advanced settings file (Fade::Tuning, registered below).
 // Passes 1, 2 and 6 follow the settings live; pass 4 reads them when the game loads. The
 // Brightness and Reach sliders set the fade, radius and cutoff of the light copies LightCopies.cpp makes;
 // a light that is already lit follows at the next frame.
 // On Vanilla and ENB, and without Light Placer, passes 1 and 2 give the game's own light records Illuminated's lights instead
-// of taking theirs off (RecordLights.cpp - his answer 2026-10-13: Light Placer is the Community Shaders route only).
+// of taking theirs off (RecordLights.cpp: Light Placer is the Community Shaders route only).
 //
 // THE FILES, AND WHAT EACH ONE IS FOR
 //   main.cpp           this file - the passes in order, and the SKSE messages
@@ -74,7 +74,7 @@ namespace
 	void LoadEverything()
 	{
 		const auto loadStarted = std::chrono::steady_clock::now();
-		// the advanced settings file's own values (his rule) - read with the fading module's, in Fade::OnDataLoaded
+		// the advanced settings file's own values - read with the fading module's, in Fade::OnDataLoaded
 		Fade::Tuning::Register("General", "NearbyDistance", 2800.0f, 300.0f, 30000.0f,
 			"How far from you other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", gNearby);
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLights", 1.0f, 0.0f, 1.0f, "1 lets a hand light light the ground around it too; 0 turns that off.", gGroundLightsOn);
@@ -123,11 +123,11 @@ namespace
 		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		RegisterMenu();
 		Fade::OnDataLoaded();  // the fading module: lights follow charge and magicka (its own settings, rules, hooks, menu pages)
-		RegisterMenuTail();    // Lights by Item / Spell, then Performance last, below the fading pages (his order 2026-10-20)
+		RegisterMenuTail();    // Lights by Item / Spell, then Performance last, below the fading pages
 		LightSettings();
 		MakeLightCopies();                   // after pass 0 (the copies take its flags), before Light Placer reads its configs
 		CheckLightPlacer();                  // Light Placer 5.2.0 or newer (LightPlacerQueue.cpp)
-		VaerSwirls();                        // pass 7: VAER Reborn's swirls - the settings are loaded by now (HIS CALL)
+		VaerSwirls();                        // pass 7: VAER Reborn's swirls - the settings are loaded by now
 		Wards();                             // before pass 1: an effect it silences must not be followed by the casting-light pass
 		DecideRecordRoute();                 // Vanilla / ENB, or no Light Placer: the configs light the game's own light records (RecordLights.cpp)
 		const bool  record = RecordRoute();  // the route, decided once for the whole load
@@ -200,7 +200,7 @@ namespace
 		Fade::OnGameLoading();
 	}
 
-	// with RELight - Spell Lighting NG installed too, neither mod runs and one message tells the player to remove one: the two light
+	// with RELight - Spell Lighting NG installed too, Illuminated does not run and its message tells the player to remove one: the two light
 	// the same spells, so both at once would light everything twice (RELight shows the same box)
 	std::atomic<bool> gBothLightingMods{ false };
 
@@ -278,13 +278,17 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// 14 bytes per 5-byte call site: the three Light Placer update wraps; `trampoline check.py` counts them.
-	// VR writes none of them, so it asks for none
-	SKSE::Init(a_skse, { .trampoline = !REL::Module::IsVR(), .trampolineSize = 3 * 14 + FloorLightFix::kTrampolineBytes });
+	// 14 bytes per 5-byte call site: the three Light Placer update wraps and Burn'em's burn start, and the shared Floor Light Fix's
+	// (AE 2 x 14, 1.5.97 its drain call alone); `trampoline check.py` counts them. VR writes none of them, so it asks for none
+	const bool vr = REL::Module::IsVR();
+	const bool ae = REL::Module::IsAE();
+	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : ae ? 4 * 14 + FloorLightFix::kTrampolineBytes :
+	                                                                        4 * 14 + FloorLightFix::kTrampolineBytes - 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {
 		return true;
 	}
+	// the shared Floor Light Fix (until Engine Fixes carries it): the first of our mods to load hooks it, the rest stand down
 	FloorLightFix::Install();
 	// SKSE loads its plugins one at a time (LoadLibrary, then the plugin's load), and each listener is called in the order it
 	// registered: a Light Placer module already here registered first, so at data load it reads its configs before our

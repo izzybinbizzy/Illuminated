@@ -3,7 +3,7 @@
 // GPL-3.0-or-later; see LICENSE.txt and the notice at the top of main.cpp.
 //
 // The wards: one dome per ward, and 360 Ward's sphere in the vanilla blue. Steps down when DynamicWards.dll is loaded,
-// which dresses every ward itself (his call: "have the whole ward system step down if dynamic wards is present").
+// which dresses every ward itself.
 //
 // ONE DOME. A ward spell's rank is the effect that accumulates Ward Power; every OTHER effect on the same spell that wears
 // the vanilla ward art draws a second dome and a second hand light (vanilla's ShieldConcSelf, Odin's Ward Regeneration,
@@ -11,17 +11,16 @@
 // own ward art (a vampire's blood ward) is never touched.
 //
 // THE BLUE SPHERE. 360 Ward's own sphere is orange (its mesh uses the fire gradient); with 360 Ward loaded the vanilla
-// dome art form and 360 Ward's hit flash point at our copies under `meshes\magic\Glow Wards\Vanilla\` (his report,
-// "the 360 ward is orange"; the look below). Nothing is saved. The ward hand wears our copy under `Glow Wards\Blue\` - with
+// dome art form and 360 Ward's hit flash point at our copies under `meshes\magic\Glow Wards\Vanilla\`
+// (the look below). Nothing is saved. The ward hand wears our copy under `Glow Wards\Blue\` - with
 // 360 Ward the `Vanilla\` one in the sphere's blue, with Strange Wards the game's own, which reads the gradient its pick ships -
 // and its light row claims every copy beside the vanilla mesh (lagen.py WARD_HAND_COPIES), so it is lit on either route.
 //
-// THE WARD LOOK (his words 2026-10-09: "change the blue ward to vanilla blue. add transparent ward with vanilla outline as a
-// preset for wards, no slider just pure transparent with outline."): the setting IlluminatedWardLook - 0 the vanilla ward's own
+// THE WARD LOOK (the vanilla blue, or a transparent ward with the vanilla outline - no slider): the setting IlluminatedWardLook - 0 the vanilla ward's own
 // blue (`Glow Wards\Vanilla\`: the sphere and flash retinted to gradwardcolor's hue; the old `Blue\` sphere was Dynamic Wards'
 // deeper Adept Blue), 1 Transparent (`Glow Wards\Transparent\`: no fill, the rim glow as the outline; without 360 Ward our
-// vanilla-blue dome with its bright layer turned into a rim). The worn wards (Spellbreaker, Crusader, Reman) follow it too
-// (his answer 2026-10-13): their looping dome has a Transparent copy. Applied at data load and on every settings refresh
+// vanilla-blue dome with its bright layer turned into a rim). The worn wards (Spellbreaker, Crusader, Reman) follow it too:
+// their looping dome has a Transparent copy. Applied at data load and on every settings refresh
 // (ApplyWardLook): an art form's model is read when a ward is raised, so it shows on the next ward.
 
 #include "Plugin.h"
@@ -47,14 +46,30 @@ namespace Plugin
 		constexpr const char*      kSphereWornHand = "Magic\\Glow Wards\\Vanilla\\wardinhandfxworn.nif";
 		constexpr std::string_view kWardLook = "IlluminatedWardLook";  // 0 vanilla blue, 1 transparent
 		int                        gLookApplied = -1;                  // the look last put on the forms (-1 none yet)
-		// his call: the dome (without 360 Ward) and the hand (always) wear OUR vanilla-blue copies (their own textures, so no
+		// the dome (without 360 Ward) and the hand (always) wear OUR vanilla-blue copies (their own textures, so no
 		// other mod's loose textures reach them)
 		constexpr std::uint32_t kHandArt = 0x0253F1;        // Skyrim.esm: magic\wardinhandfx.nif
 		constexpr std::uint32_t kWardHandLight = 0x02F3EF;  // Skyrim.esm MagicLightWardHand01: every ward's own hand light
 		constexpr const char*   kBlueDome = "Magic\\Glow Wards\\Blue\\wardbodyfx.nif";
 		constexpr const char*   kBlueHand = "Magic\\Glow Wards\\Blue\\wardinhandfx.nif";
 
-		// HIS REPORT (Spellbreaker - the old fix, lost in a handoff purge): a WORN ward - Spellbreaker, the Divine
+		// every model string an art form wore before a settings change repointed it, kept for the session: a loader thread may be
+		// copying the old one while the main thread swaps it (RELight's Wards.cpp the same, the audit's I21 / R16)
+		std::vector<RE::BSFixedString> gKeptModels;
+
+		void SetModelKept(RE::BGSArtObject* a_art, const char* a_model)
+		{
+			const char* now = a_art->GetModel();
+			if (now && std::string_view(now) == a_model) {
+				return;
+			}
+			if (!a_art->model.empty() && std::ranges::none_of(gKeptModels, [a_art](const RE::BSFixedString& a_kept) { return a_kept.data() == a_art->model.data(); })) {
+				gKeptModels.push_back(a_art->model);
+			}
+			a_art->SetModel(a_model);
+		}
+
+		// a WORN ward - Spellbreaker, the Divine
 		// Crusader shield, the Shield of Reman - never drives a cast ward's transitions, so the vanilla meshes sit idle: only
 		// the swirl, and the dome flashes as the ward ends. They wear copies of our dome and hand on Magic\\BeginLoopEnd.hkx
 		// (`wardgen.py warddomes`), in art forms of their own, so the cast wards keep theirs.
@@ -301,12 +316,19 @@ namespace Plugin
 				});
 			}
 		};
-		const auto turn = LightKit::Turn();
-		paint(a_caster->castingArtData.attachedArt.get());
-		// in first person Light Placer hangs them on the third-person node of the magic node's name
-		if (auto* third = actor ? actor->Get3D(false) : nullptr; third && a_caster->magicNode) {
-			paint(third->GetObjectByName(a_caster->magicNode->name));
+		// the node Light Placer hangs a caster's lights on, found its way (its RE::GetCastingArtNode, powerof3, credited): her attached
+		// art in third person, the third-person node of the magic node's name in first person, everyone else's magic node - so the one
+		// name search on this worker thread is the one Light Placer makes at this same call
+		RE::NiAVObject* root = a_caster->magicNode;
+		if (actor && actor->IsPlayerRef()) {
+			if (actor->Is3rdPersonVisible()) {
+				root = a_caster->castingArtData.attachedArt.get();
+			} else if (auto* third = actor->Get3D(false); third && a_caster->magicNode) {
+				root = third->GetObjectByName(a_caster->magicNode->name);
+			}
 		}
+		const auto turn = LightKit::Turn();
+		paint(root);
 	}
 
 	// on the record route the ward hand's casting light is a record light made from the config's blue row, not the game's hand light
@@ -344,10 +366,10 @@ namespace Plugin
 			return;
 		}
 		gLookApplied = look;
-		// the worn wards follow the look (his answer 2026-10-13): their own looping dome, which they wear without 360 Ward - set
+		// the worn wards follow the look: their own looping dome, which they wear without 360 Ward - set
 		// first, so a missing vanilla dome art form below never leaves it without a model
 		if (gWornDome) {
-			gWornDome->SetModel(look == 1 ? kClearWornDome : kBlueWornDome);
+			SetModelKept(gWornDome, look == 1 ? kClearWornDome : kBlueWornDome);
 		}
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		auto* dome = dh ? dh->LookupForm<RE::BGSArtObject>(kDomeArt, "Skyrim.esm") : nullptr;
@@ -358,19 +380,19 @@ namespace Plugin
 		if (PluginLoaded(k360Plugin) && gOtherColor) {
 			SKSE::log::info("wards: 360 Ward's sphere is recolored by another mod ({}) - left as it is, its light in its color", gSphereModel);
 			if (auto* flash = dh->LookupForm<RE::BGSArtObject>(kFlashArt, k360Plugin); flash && !gFlashOther) {
-				flash->SetModel(kBlueFlash);  // the sphere file alone: the stock orange flash would not match it
+				SetModelKept(flash, kBlueFlash);  // the sphere file alone: the stock orange flash would not match it
 			}
 		} else if (PluginLoaded(k360Plugin)) {
-			dome->SetModel(look == 1 ? kClearSphere : kBlueSphere);
+			SetModelKept(dome, look == 1 ? kClearSphere : kBlueSphere);
 			if (auto* flash = dh->LookupForm<RE::BGSArtObject>(kFlashArt, k360Plugin)) {
-				flash->SetModel(kBlueFlash);
+				SetModelKept(flash, kBlueFlash);
 			}
 			SKSE::log::info("wards: 360 Ward is loaded - its sphere {} ({}), its flash in the vanilla blue",
 				look == 1 ? "transparent" : "in the vanilla blue", look == 1 ? kClearSphere : kBlueSphere);
 		} else if (StrangeWardsInstalled()) {
 			SKSE::log::info("wards: the dome is Strange Wards' own, left as it is (the Ward look does not change it)");
 		} else {
-			dome->SetModel(look == 1 ? kClearDome : kBlueDome);
+			SetModelKept(dome, look == 1 ? kClearDome : kBlueDome);
 			SKSE::log::info("wards: the dome {} ({})", look == 1 ? "transparent" : "in our vanilla blue", look == 1 ? kClearDome : kBlueDome);
 		}
 	}

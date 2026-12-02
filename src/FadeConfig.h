@@ -15,8 +15,8 @@ namespace Fade::Mod
 	inline constexpr const char* kSettingsPath = "Data/SKSE/Plugins/Illuminated/Fading.ini";                           // the settings file
 	inline constexpr const char* kRulesDir = "Data/SKSE/Plugins/Illuminated/Fading";                                   // the rule files (*.json)
 	inline constexpr const char* kRulesDirText = "Data\\SKSE\\Plugins\\Illuminated\\Fading";                           // the same, as a player reads it
-	inline constexpr const char* kItemsPath = "Data/SKSE/Plugins/Illuminated/Lights by Item.ini";                      // FadeItems.cpp (his order)
-	inline constexpr const char* kAdvancedPath = "Data/SKSE/Plugins/Illuminated/Illuminated - Advanced Settings.ini";  // FadeTuning.cpp (his rule)
+	inline constexpr const char* kItemsPath = "Data/SKSE/Plugins/Illuminated/Lights by Item.ini";                      // FadeItems.cpp
+	inline constexpr const char* kAdvancedPath = "Data/SKSE/Plugins/Illuminated/Illuminated - Advanced Settings.ini";  // FadeTuning.cpp
 	// the player's own lines, in no download: they win over the file and an update never replaces them
 	inline constexpr const char* kAdvancedCustomPath = "Data/SKSE/Plugins/Illuminated/Illuminated - Advanced Settings - Custom.ini";
 	inline constexpr const char* kHudArtDir = "Data/SKSE/Plugins/Illuminated/HUD/";  // FadeMenu.cpp's soul gem sheets

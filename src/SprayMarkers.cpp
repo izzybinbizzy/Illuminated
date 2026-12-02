@@ -79,7 +79,7 @@ namespace Plugin
 			}
 		}
 		for (auto& [name, kv] : markers) {
-			// (the old Reduced marker cannot hold any more: there are no Full / Reduced tiers - his call, the Brightness slider)
+			// (the old Reduced marker cannot hold any more: there are no Full / Reduced tiers, the Brightness slider does it)
 			if (name == "illuminated sprays - frost.txt" && ParseRgb(kv["frost"], sc.frost)) {
 				sc.frostSet = true;
 				sc.found += "frost ";
