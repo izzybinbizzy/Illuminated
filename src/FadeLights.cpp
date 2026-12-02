@@ -290,6 +290,10 @@ namespace Fade
 		// light that has left the weapon would never be let go)
 		void ApplyLight(RE::NiPointLight* a_light, const HandTrack& a_hand, bool a_found = true)
 		{
+			// a light merged between her hands holds the merge's values until the next player update (HandMerge.h)
+			if (HandMerge::Holds(a_light)) {
+				return;
+			}
 			if (const auto shared = gShared.find(a_light); shared != gShared.end()) {
 				// an entry unseen a while may be another light that lived at this address: forgotten, never restored from
 				if (gFrame - shared->second.frame <= kSharedStale) {
@@ -841,7 +845,7 @@ namespace Fade
 				return;
 			}
 			RE::BSVisit::TraverseScenegraphLights(a_root, [&](RE::NiPointLight* a_light) {
-				if (!a_light || a_light == a_skip || gLights.contains(a_light)) {
+				if (!a_light || a_light == a_skip || gLights.contains(a_light) || HandMerge::Holds(a_light)) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
 				auto it = gShared.find(a_light);

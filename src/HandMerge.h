@@ -73,13 +73,12 @@ namespace HandMerge
 			if (Same(rt.radius, it->radius)) {
 				rt.radius = it->ownRadius;
 			}
-			// Light Placer keeps its own verdict in the first word (ambient red's top byte) and culls by it: a light it hid since the
-			// merge changed that word, and stays as it left it
-			const bool wordsOurs = LightKit::Isl::Read(it->light.get()) == it->words;
-			if (it->culled && wordsOurs && it->light->GetAppCulled()) {
+			// shown again whatever wrote the words since: nothing hides a merged light before this call (Light Placer culls only in
+			// the caster update, inside the player update after it; a pass of ours that runs between takes the merge back first)
+			if (it->culled && it->light->GetAppCulled()) {
 				it->light->SetAppCulled(it->ownCulled);
 			}
-			if (it->isl && wordsOurs) {
+			if (it->isl && LightKit::Isl::Read(it->light.get()) == it->words) {
 				LightKit::Isl::Write(it->light.get(), it->ownWords);
 			}
 		}
