@@ -45,7 +45,7 @@ namespace Translation
 		{
 			std::mutex                                                          lock;
 			std::string                                                         name;
-			std::string                                                         path;    // the file of the game's language, as Load found it
+			std::string                                                         path;    // the file of the game's language, as Load's task found it
 			std::unordered_map<std::string, std::string, Hash, std::equal_to<>> lines;   // a line's cache key (CacheKey) -> what the menu shows
 			std::thread::id                                                     main{};  // the game's main thread, the one place the translator is read
 			std::unordered_set<std::string>                                     asked;   // cache keys asked for off it (copied: a caller's text may not outlive the call)
