@@ -1,9 +1,11 @@
 # Pull request titles follow Conventional Commits (feat:, fix:, docs: ...).
 name: "PR: Lint"
 
+# pull_request, not pull_request_target: the title check needs no secrets, and GitHub blocks
+# pull_request_target on public repositories by default
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
 
 permissions:
   pull-requests: read
