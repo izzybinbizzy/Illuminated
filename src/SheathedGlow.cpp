@@ -2,7 +2,7 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.txt and the notice at the top of main.cpp.
 //
-// The Flame Thrall's glow while the spell is put away (his checklist 1047, a player's ask): with the spell equipped and her hands
+// The Flame Thrall's glow while the spell is put away (a player's ask): with the spell equipped and her hands
 // down the game makes no casting art and no casting light at all (plugin coding 7, SelectSpellImpl queues the art only with the
 // hands out), so with the switch on a light of ours hangs on the hand that holds the spell, in that spell's own casting light
 // (its record, so the sliders reach it). It goes the moment her hands come out, where the game's own light takes over.
@@ -162,9 +162,11 @@ namespace Plugin
 		const bool                 on = scene && third && weapon == RE::WEAPON_STATE::kSheathed && !her->IsDead() && SettingValue(kSwitch, 0) != 0 && HandLightsOn() && !LightsOff();
 		const auto*                camera = RE::PlayerCamera::GetSingleton();
 		const bool                 firstPerson = camera && camera->IsInFirstPerson();
+		// in first person both hands share the body node: one light there, not two at twice the strength
+		const bool oneInFirst = on && firstPerson && ThrallLight(her, false) != nullptr;
 		for (const bool left : { false, true }) {
 			auto&       held = gHeld[left ? 1 : 0];
-			const auto* record = on ? ThrallLight(her, left) : nullptr;
+			const auto* record = on && !(left && oneInFirst) ? ThrallLight(her, left) : nullptr;
 			auto*       node = record ? HandNode(third, left, firstPerson) : nullptr;
 			if (held.light && (held.node.get() != node || held.record != record || held.light->parent != node)) {
 				Drop(held, scene);

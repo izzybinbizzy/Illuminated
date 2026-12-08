@@ -4,7 +4,7 @@
 //
 // Pass 6: the light of a spray, a stream or a bolt - and a ward dome's light.
 //
-// RELight's method (Illuminated's CLAUDE.md): a spray, stream or bolt keeps the PROJECTILE'S OWN LIGHT RECORD;
+// RELight's method: a spray, stream or bolt keeps the PROJECTILE'S OWN LIGHT RECORD;
 // a row of small lights (below) lights its length. Each cone, beam and flamethrower projectile
 // keeps its own light, Streams on or off; an in-memory copy of that light carries the color its row wears, picked again on
 // every settings refresh: a BEAM's row in the Streams folder whose settings hold (the data's color - the build moves every beam
@@ -57,8 +57,9 @@ namespace Plugin
 	{
 		// Choose Your Own Color on a spray's, stream's or bolt's own light: the spells and staves that fire each projectile (made
 		// once at data load), and a copy of the light it wears in the color a player chose (the sliders reach it as they reach that light)
-		std::unordered_map<const RE::BGSProjectile*, std::vector<RE::FormID>>            gFiredBy;
-		std::map<std::pair<const RE::TESObjectLIGH*, std::uint32_t>, RE::TESObjectLIGH*> gChosenCopy;  // one per light and color: projectiles may share a light
+		std::unordered_map<const RE::BGSProjectile*, std::vector<RE::FormID>> gFiredBy;
+		// one copy per projectile and light it wears, recolored in place: a copy per color grew with every slider step
+		std::map<std::pair<const RE::BGSProjectile*, const RE::TESObjectLIGH*>, RE::TESObjectLIGH*> gChosenCopy;
 
 		void NoteFiredBy(RE::FormID a_item, const RE::BSTArray<RE::Effect*>& a_effects)
 		{
@@ -114,7 +115,7 @@ namespace Plugin
 		return std::nullopt;
 	}
 
-	RE::TESObjectLIGH* ChosenLightOf(RE::TESObjectLIGH* a_light, const RE::NiColor& a_color)
+	RE::TESObjectLIGH* ChosenLightOf(const RE::BGSProjectile* a_proj, RE::TESObjectLIGH* a_light, const RE::NiColor& a_color)
 	{
 		if (!a_light) {
 			return nullptr;
@@ -124,7 +125,7 @@ namespace Plugin
 		}
 		const auto         byte = [](float a_c) { return static_cast<std::uint8_t>(std::lround(std::clamp(a_c, 0.0f, 1.0f) * 255.0f)); };
 		const std::uint8_t r = byte(a_color.red), g = byte(a_color.green), b = byte(a_color.blue);
-		auto [it, fresh] = gChosenCopy.try_emplace({ a_light, (std::uint32_t{ r } << 16) | (std::uint32_t{ g } << 8) | b }, nullptr);
+		auto [it, fresh] = gChosenCopy.try_emplace({ a_proj, a_light }, nullptr);
 		if (fresh) {
 			it->second = CopyLight(a_light);
 			if (const auto lc = std::ranges::find(LightCopies(), a_light, &LightCopy::form); it->second && lc != LightCopies().end()) {
@@ -506,9 +507,11 @@ namespace Plugin
 			const bool isl = InverseSquare();
 			// ENB and Vanilla (Lighting.cpp): the reach asked for, drawn by the game's own lighting. Brightness,
 			// as every light copy takes it (LightCopies.cpp)
+			// the slider's place is looked up once: a ward made in a fight does no text search
+			static const OptionSet                  wardStrength = OptionSetOf(kWardStrength);
 			const auto                              plain = LightKit::PlainAt(r.fade, 0.0f, r.radius);
 			const float                             radius = (isl ? r.radius : plain.radius) * Percent("IlluminatedReach");
-			const float                             fade = (isl ? r.fade : plain.fade) * BrightnessNow() * OptionScale(OptionSetOf(kWardStrength));
+			const float                             fade = (isl ? r.fade : plain.fade) * BrightnessNow() * OptionScale(wardStrength);
 			std::vector<RE::NiPointer<RE::BSLight>> made;
 			if (auto* light = LightKit::CloneLight()) {  // ReLight's master-and-clone (LightKit.h)
 				light->name = kLightName;
@@ -707,7 +710,7 @@ namespace Plugin
 				++skipped;
 				continue;
 			}
-			// RELight's method (CLAUDE.md): the projectile keeps its OWN light record; its length is lit by a row of
+			// RELight's method: the projectile keeps its OWN light record; its length is lit by a row of
 			// small lights (StreamRows.cpp). One with neither a light of its own nor a row light is left as it is.
 			// a beam whose rows the build moved out of Light Placer (lagen move_beams): the data's color for it, and its light when
 			// the projectile has none of its own (taken again on every settings refresh - ApplyStreamLights)
@@ -964,7 +967,7 @@ namespace Plugin
 			if (natureOff) {
 				wanted = DarkLightOf(own);  // unlit, as the switch says
 			} else if (const auto choice = !LightsOff() ? ProjectileChoice(proj) : std::nullopt; choice && wanted) {
-				wanted = ChosenLightOf(wanted, *choice);  // Choose Your Own Color: the spell's or staff's pick, or Off
+				wanted = ChosenLightOf(proj, wanted, *choice);  // Choose Your Own Color: the spell's or staff's pick, or Off
 			}
 			if (proj->data.light != wanted) {
 				proj->data.light = wanted;

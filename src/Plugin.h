@@ -259,7 +259,7 @@ namespace Plugin
 	// sprays and streams put on their choices again (one task queued when the fading pass changes the choices)
 	void                                     NoteProjectileItems();
 	[[nodiscard]] std::optional<RE::NiColor> ProjectileChoice(const RE::BGSProjectile* a_projectile);
-	[[nodiscard]] RE::TESObjectLIGH*         ChosenLightOf(RE::TESObjectLIGH* a_light, const RE::NiColor& a_color);
+	[[nodiscard]] RE::TESObjectLIGH*         ChosenLightOf(const RE::BGSProjectile* a_proj, RE::TESObjectLIGH* a_light, const RE::NiColor& a_color);
 	void                                     WearChoices();
 	void                                     UnparkHandBudget();  // the save did not load: the old world's put-out list back
 
@@ -287,7 +287,7 @@ namespace Plugin
 	void NoteWeaponLook() noexcept;  // any thread: something changed what a drawn weapon wants (ArtLights.cpp)
 	// a light of ours in a record's numbers: this color and fade, its radius and size, the words its lighting reads (main thread)
 	void DressAsRecord(RE::NiPointLight* a_light, const RE::TESObjectLIGH* a_record, const RE::NiColor& a_color, float a_fade);
-	// SheathedGlow.cpp: the Flame Thrall's glow on her hand while the spell is put away (his checklist 1047)
+	// SheathedGlow.cpp: the Flame Thrall's glow on her hand while the spell is put away
 	void TickSheathedGlow();               // the player update (main thread)
 	void NoteSheathedGlow() noexcept;      // any thread: an equip, her hands, the camera or a setting moved
 	void DropSheathedGlow();               // a game loads, a new one starts, or a loading screen ends (main thread)

@@ -401,7 +401,7 @@ namespace Plugin
 				const char* tip;
 				int         brightness, reach, flicker, hands, streams;
 			};
-			// no color look with them (no Light colors pick - CLAUDE.md): every light keeps its own color
+			// no color look with them (no Light colors pick): every light keeps its own color
 			const Preset presets[] = {
 				{ T("Subtle"), T("Softer lights that stay close to the spell."), 75, 80, 1, -1, -1 },
 				{ T("Default"), T("Every light as it was made."), 100, 100, 1, 0, 1 },
@@ -528,8 +528,8 @@ namespace Plugin
 			float            column{ 0.0f };  // where a dropdown beside its switch stands: a second one goes under it
 			bool             beside{ false };
 			std::string      sub;
-			// on Configs a switch's sliders sit behind a Settings button on its line (CLAUDE.md, BEHIND A SETTINGS BUTTON); a
-			// dropdown that follows one of them still stands beside the button
+			// on Configs a switch's sliders sit behind a Settings button on its line; a dropdown that follows one of them still
+			// stands beside the button
 			const bool                    behindButton = page == "Configs";
 			std::vector<std::string_view> hidden;
 			const auto&                   order = gOrder[a_page];

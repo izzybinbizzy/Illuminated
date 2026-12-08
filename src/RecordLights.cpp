@@ -22,8 +22,7 @@
 //   Truman's (RE::Light's controller.h, GPL-3.0; his permission for RELight's code, credited), each light starting at its
 //   own place in the loop as RE::Light's random start does. Nothing walks the scene: each caster writes the one light it
 //   holds, on the thread the game updates it on. Not in VR (the caster's layout there is not proven; VR is never played here).
-// The color: the row's own, on Vanilla through VanillaLook (his 384). 🚫🚫 The Light colors pick that drew it paler or deeper is gone, twice by his
-// word (2026-10-09 "remove all color presets", 2026-10-21 "pale and deep also need to be removed" - CLAUDE.md).
+// The color: the row's own, on Vanilla through VanillaLook. No pick draws it paler or deeper.
 // On Community Shaders a record light of an inverse-square row is flagged as one, with its cutoff in the falloff field and
 // its size in the field of view - what Community Shaders reads off a record (LightKit.h), as pass 0's lights are.
 // A model with several rows takes the strongest one whose settings hold now: a record has ONE light. Passes 1 and 2

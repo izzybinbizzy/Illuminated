@@ -209,7 +209,7 @@ namespace Plugin
 			}
 			// Choose Your Own Color: the spell's or staff's pick (or Off) over the color the art pick gives
 			if (const auto choice = !LightsOff() ? ProjectileChoice(s.proj) : std::nullopt) {
-				s.proj->data.light = ChosenLightOf(s.proj->data.light, *choice);
+				s.proj->data.light = ChosenLightOf(s.proj, s.proj->data.light, *choice);
 			}
 		}
 #ifdef FADE_DEBUG_PAGE

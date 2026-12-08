@@ -98,7 +98,7 @@ namespace HandMerge
 	inline std::atomic<bool> gAnchored{ false };
 
 	// the Anchored style's place in her third-person root's frame: before her chest and out past her hands, so no part of her arms
-	// stands close to it (at 40 out her forearms threw a magnified shadow onto the floor in front of her; at 60 none - leg a8)
+	// stands close to it (at 40 out her forearms threw a magnified shadow onto the floor in front of her; at 60 none)
 	inline constexpr RE::NiPoint3 kAnchor{ 0.0f, 60.0f, 95.0f };
 
 	// one per carrier (kCarriers); gAimAt names each one's shadow light while armed
@@ -127,7 +127,7 @@ namespace HandMerge
 	inline void Record(std::atomic<std::uint32_t>& a_count, std::atomic<double>& a_sum, std::atomic<float>& a_last, std::atomic<float>& a_worst, float a_value)
 	{
 		a_count.fetch_add(1, std::memory_order_relaxed);
-		a_sum.store(a_sum.load(std::memory_order_relaxed) + a_value, std::memory_order_relaxed);
+		a_sum.fetch_add(a_value, std::memory_order_relaxed);
 		a_last.store(a_value, std::memory_order_relaxed);
 		if (a_value > a_worst.load(std::memory_order_relaxed)) {
 			a_worst.store(a_value, std::memory_order_relaxed);
@@ -822,7 +822,7 @@ namespace HandMerge
 		};
 
 		// HER HANDS OUT OF THEIR OWN FLAME'S SHADOW. A hand carrier stands about 4 from her hand and 13 from her forearm, so a point
-		// light there throws them onto the floor many times their size (leg m8); a real flame, wider than her hand, throws none. The
+		// light there throws them onto the floor many times their size; a real flame, wider than her hand, throws none. The
 		// omni shadow light's walk (BSShadowLight::Accumulate, slot 9 - Signatures 108626 / 1.5.97 101623) starts from the light's own
 		// root list (sceneAccumArray) when it holds any, else from the fourth child of its scene's shadow scene node. For a hand
 		// carrier that list is given, for that one call, the same roots with only the branches down to her hands opened up: her hands'
@@ -1067,7 +1067,7 @@ namespace HandMerge
 		}
 
 		// a glow on a person's body (a cloak, a burning body), not in a hand: that person's third-person body, which its shadow leaves
-		// out as a hand light leaves her hands out - from inside her, her own body shadowed all round her (leg h8, Flame Cloak). Null
+		// out as a hand light leaves her hands out - from inside her, her own body shadowed all round her (a Flame Cloak). Null
 		// for any other kind, a hand's glow and an enchanted weapon's, whose holder's body still casts
 		[[nodiscard]] inline RE::NiAVObject* GlowBody(const RE::NiPointLight* a_light, std::uint32_t a_kind)
 		{
