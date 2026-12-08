@@ -372,10 +372,17 @@ namespace Translation
 			Detail::BecomeReady();
 			return std::format("translation: no task interface - {}'s menu stays English", a_name);
 		}
-		tasks->AddTask([]() {
-			Detail::FindAndImport();
+		// a task that could not be added (its memory) runs nothing: the queue is drained here and the names stay English, or every
+		// WhenReady work after this would wait for a task that never comes
+		try {
+			tasks->AddTask([]() {
+				Detail::FindAndImport();
+				Detail::BecomeReady();
+			});
+		} catch (...) {
 			Detail::BecomeReady();
-		});
+			return std::format("translation: the main-thread task could not be queued - {}'s menu stays English", a_name);
+		}
 		return std::format("translation: {}'s file of the game's language is looked for and read on the main thread (its own line follows there)", a_name);
 	}
 

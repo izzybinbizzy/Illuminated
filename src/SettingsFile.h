@@ -5,14 +5,18 @@
 // used to read as no settings at all, and the next save wrote the defaults over the player's file (the plugin framework, section 3).
 // A file saved as UTF-16 (Notepad's "Unicode") is text like any other: it is turned into UTF-8 and read, and the next save writes
 // it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Windows-1252). A file marked
-// as UTF-8 that is not whole UTF-8 is damaged and unreadable. A file of any size is read; when the memory for it cannot be had, that
-// is the reason given.
-// A plugin that gets kUnreadable says so once and does not save that session. Game-free, tested off the game (SettingsFileChecks.h).
+// as UTF-8 with bytes that are not UTF-8 (a Windows quote pasted into a note) is damaged: read, each such byte as U+FFFD, so its
+// values hold, and never written over that session. A file of any size is read; when the memory for it cannot be had, that is the
+// reason given. Every write goes through WriteText, which names the cause of a write that failed.
+// A plugin that gets kUnreadable or kDamaged (Unreadable()) says so once and does not save that session. Game-free, tested off the
+// game (SettingsFileChecks.h).
 
 #pragma once
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <new>
@@ -29,16 +33,19 @@ namespace SettingsFile
 	{
 		kAbsent,     // no file: the defaults, and a save may write one
 		kRead,       // the whole file, in text
+		kDamaged,    // marked as UTF-8 with bytes that are not: its text read (each such byte as U+FFFD), never written over this session
 		kUnreadable  // a file is there and could not be read whole: never written over this session
 	};
 
 	struct Read
 	{
 		State            state{ State::kAbsent };
-		std::string      text;  // kRead: the file as UTF-8, CR LF as LF
-		std::string_view why;   // kUnreadable: what stopped it, in plain words (a fixed text, so giving it needs no memory)
+		std::string      text;  // kRead and kDamaged: the file as UTF-8, CR LF as LF
+		std::string_view why;   // kUnreadable and kDamaged: what is wrong, in plain words (a fixed text, so giving it needs no memory)
 
-		[[nodiscard]] bool Unreadable() const noexcept { return state == State::kUnreadable; }
+		// not read whole: never written over this session (a damaged file's text is still there to read)
+		[[nodiscard]] bool Unreadable() const noexcept { return state == State::kUnreadable || state == State::kDamaged; }
+		[[nodiscard]] bool Damaged() const noexcept { return state == State::kDamaged; }
 	};
 
 	namespace Detail
@@ -139,46 +146,73 @@ namespace SettingsFile
 			return out;
 		}
 
-		// whole UTF-8 sequences only: no stray continuation byte, no cut sequence, no overlong form, no surrogate, nothing past U+10FFFF
+		// the length of the whole UTF-8 sequence at a_at, or 0 when none starts there: a stray continuation byte, a cut sequence, an
+		// overlong form, a surrogate, anything past U+10FFFF
+		[[nodiscard]] inline std::size_t SequenceAt(std::string_view a_text, std::size_t a_at) noexcept
+		{
+			const auto  c = static_cast<unsigned char>(a_text[a_at]);
+			std::size_t n = 0;
+			char32_t    cp = 0;
+			if (c < 0x80) {
+				return 1;
+			}
+			if ((c & 0xE0) == 0xC0) {
+				n = 1;
+				cp = c & 0x1F;
+			} else if ((c & 0xF0) == 0xE0) {
+				n = 2;
+				cp = c & 0x0F;
+			} else if ((c & 0xF8) == 0xF0) {
+				n = 3;
+				cp = c & 0x07;
+			} else {
+				return 0;
+			}
+			if (a_at + n >= a_text.size()) {
+				return 0;
+			}
+			for (std::size_t k = 1; k <= n; ++k) {
+				const auto b = static_cast<unsigned char>(a_text[a_at + k]);
+				if ((b & 0xC0) != 0x80) {
+					return 0;
+				}
+				cp = (cp << 6) | (b & 0x3F);
+			}
+			constexpr char32_t kLeast[4] = { 0, 0x80, 0x800, 0x10000 };
+			if (cp < kLeast[n] || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
+				return 0;
+			}
+			return n + 1;
+		}
+
+		// whole UTF-8 sequences only
 		[[nodiscard]] inline bool IsUtf8(std::string_view a_text) noexcept
 		{
-			std::size_t i = 0;
-			while (i < a_text.size()) {
-				const auto  c = static_cast<unsigned char>(a_text[i]);
-				std::size_t n = 0;
-				char32_t    cp = 0;
-				if (c < 0x80) {
-					++i;
-					continue;
-				} else if ((c & 0xE0) == 0xC0) {
-					n = 1;
-					cp = c & 0x1F;
-				} else if ((c & 0xF0) == 0xE0) {
-					n = 2;
-					cp = c & 0x0F;
-				} else if ((c & 0xF8) == 0xF0) {
-					n = 3;
-					cp = c & 0x07;
-				} else {
+			for (std::size_t i = 0; i < a_text.size();) {
+				const auto n = SequenceAt(a_text, i);
+				if (n == 0) {
 					return false;
 				}
-				if (i + n >= a_text.size()) {
-					return false;
-				}
-				for (std::size_t k = 1; k <= n; ++k) {
-					const auto b = static_cast<unsigned char>(a_text[i + k]);
-					if ((b & 0xC0) != 0x80) {
-						return false;
-					}
-					cp = (cp << 6) | (b & 0x3F);
-				}
-				constexpr char32_t kLeast[4] = { 0, 0x80, 0x800, 0x10000 };
-				if (cp < kLeast[n] || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
-					return false;
-				}
-				i += n + 1;
+				i += n;
 			}
 			return true;
+		}
+
+		// UTF-8 with each byte that starts no whole sequence written as U+FFFD (the replacement mark), so the rest of the file reads
+		[[nodiscard]] inline std::string Utf8Lossy(std::string_view a_text)
+		{
+			std::string out;
+			out.reserve(a_text.size() + a_text.size() / 8);
+			for (std::size_t i = 0; i < a_text.size();) {
+				if (const auto n = SequenceAt(a_text, i); n != 0) {
+					out.append(a_text.substr(i, n));
+					i += n;
+				} else {
+					out.append("\xEF\xBF\xBD");
+					++i;
+				}
+			}
+			return out;
 		}
 
 		// the old 8-bit Windows text (Windows-1252, Notepad's "ANSI" on a Western Windows) into UTF-8: 0x80-0x9F are its own letters
@@ -201,12 +235,22 @@ namespace SettingsFile
 
 	// what the bytes of a file that was read whole come to: UTF-8 or UTF-16 text is read, and a file in the old 8-bit Windows text
 	// (an accented letter Notepad saved as "ANSI") is read as that text, so the text handed on is always UTF-8; anything else is said to
-	// be unreadable
+	// be unreadable - but a file marked as UTF-8 with a few bytes that are not is read as damaged (kDamaged)
 	[[nodiscard]] inline Read Judge(std::string&& a_text)
 	{
 		try {
 			std::string text;
-			if (const auto order = Detail::WideOrder(a_text); order != Detail::Order::kNone) {
+			bool        damaged = false;
+			if (a_text.starts_with("\xEF\xBB\xBF")) {
+				// marked as UTF-8: its zero bytes never make it UTF-16, and a mark on text that is not whole UTF-8 is damage, never
+				// the old 8-bit text (its mark would turn into letters). A zero byte is no text; a few bytes that are not UTF-8 (a Windows
+				// quote pasted into a note) are read as U+FFFD, so the player's values hold, and the file is never written over
+				if (a_text.find('\0') != std::string::npos) {
+					return { State::kUnreadable, {}, "it is saved as UTF-8 and part of it is damaged" };
+				}
+				damaged = !Detail::IsUtf8(a_text);
+				text = damaged ? Detail::Utf8Lossy(a_text) : std::move(a_text);
+			} else if (const auto order = Detail::WideOrder(a_text); order != Detail::Order::kNone) {
 				auto wide = Detail::FromWide(a_text, order);
 				if (!wide) {
 					return { State::kUnreadable, {}, "it is saved as UTF-16 (\"Unicode\") and part of it is damaged" };
@@ -220,9 +264,6 @@ namespace SettingsFile
 				return { State::kUnreadable, {}, "it holds bytes that are not text" };
 			} else if (Detail::IsUtf8(a_text)) {
 				text = std::move(a_text);
-			} else if (a_text.starts_with("\xEF\xBB\xBF")) {
-				// marked as UTF-8 and not whole UTF-8: damaged, never taken for the old 8-bit text (its mark would turn into letters)
-				return { State::kUnreadable, {}, "it is saved as UTF-8 and part of it is damaged" };
 			} else {
 				text = Detail::FromAnsi(a_text);
 			}
@@ -232,6 +273,9 @@ namespace SettingsFile
 				if (text[i] != '\r' || i + 1 >= text.size() || text[i + 1] != '\n') {
 					out.push_back(text[i]);
 				}
+			}
+			if (damaged) {
+				return { State::kDamaged, std::move(out), "it is saved as UTF-8 and a few of its letters are not UTF-8 (they read as question marks)" };
 			}
 			return { State::kRead, std::move(out), {} };
 		} catch (const std::bad_alloc&) {
@@ -278,4 +322,27 @@ namespace SettingsFile
 		}
 		return Judge(std::move(text));
 	}
+
+	// a text written whole through the C runtime's own file, so a step that fails hands back its cause (a full disk, no
+	// permission) for the log, where a stream says only that it failed: 0, or the cause of the first step that failed (EIO when
+	// the runtime gave none). a_lineEnds: text mode, each line end two bytes on the disk as Notepad writes; else the bytes as
+	// they are. The Illuminated Core Framework's way (its Kernel.cpp WriteText)
+	[[nodiscard]] inline int WriteText(const std::filesystem::path& a_path, std::string_view a_text, bool a_lineEnds)
+	{
+		std::FILE* file = nullptr;
+		if (const errno_t opened = _wfopen_s(&file, a_path.c_str(), a_lineEnds ? L"w" : L"wb"); opened != 0 || !file) {
+			return opened != 0 ? opened : EIO;
+		}
+		errno = 0;
+		const bool whole = std::fwrite(a_text.data(), 1, a_text.size(), file) == a_text.size();
+		int        cause = whole ? 0 : (errno != 0 ? errno : EIO);
+		errno = 0;
+		if (std::fclose(file) != 0 && cause == 0) {
+			cause = errno != 0 ? errno : EIO;
+		}
+		return cause;
+	}
+
+	// a cause WriteText gave, in words for the log
+	[[nodiscard]] inline std::string Cause(int a_cause) { return std::generic_category().message(a_cause); }
 }

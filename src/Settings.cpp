@@ -11,11 +11,15 @@
 
 #include "Fade.h"
 #include "EnbShaderLights.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 #include "SettingsFile.h"
 #include "StrangeRunes.h"
 
+#include <array>
+#include <cstdint>
 #include <fstream>
+#include <utility>
 
 namespace Plugin
 {
@@ -47,9 +51,20 @@ namespace Plugin
 		// Strange Runes' switch (lagen.py strange_runes_switch): 1 = its runes light the casting hands and our hand rows wait on 0.
 		// Read as 0 while Strange Runes is not loaded, so no row waits on a mod that is not there
 		constexpr std::string_view kStrangeRunes = "IlluminatedStrangeRunesLight";
-		constexpr std::string_view kHandShadows = "IlluminatedHandShadows";
-		constexpr std::string_view kBurnEm = "IlluminatedBurnEmBannersLight";
-		const std::string          kStrangeClause = LightKit::Lower(kStrangeRunes);
+		// Lights > Hand lights (lagen.py strange_runes_switch puts our casting-art rows under it too): 0 = no hand light of ours
+		constexpr std::string_view kHandLightsOn = "IlluminatedHandLightsOn";
+		constexpr std::string_view kHerShadows = "IlluminatedHerShadows";
+		constexpr std::string_view kHandShadows = "IlluminatedHandShadowStyle";
+		// the Shadows page's Spells ticks, each with its kind bit (HandMerge.h)
+		constexpr std::array<std::pair<std::string_view, std::uint32_t>, 5> kSpellShadows{ {
+			{ "IlluminatedStreamShadows", HandMerge::kStreams },
+			{ "IlluminatedExplosionShadows", HandMerge::kExplosions },
+			{ "IlluminatedGroundShadows", HandMerge::kGround },
+			{ "IlluminatedGlowShadows", HandMerge::kGlows },
+			{ "IlluminatedEnchantedShadows", HandMerge::kEnchanted },
+		} };
+		constexpr std::string_view                                          kBurnEm = "IlluminatedBurnEmBannersLight";
+		const std::string                                                   kStrangeClause = LightKit::Lower(kStrangeRunes);
 		// powerofthree's ENB Lights For Effect Shaders' switch (lagen.py enbl_shaders_switch): 1 = its lights glow on FEC's bodies and
 		// our rows there wait on 0 (EnbShaderLights.h gives its light back). Read as 0 while that DLL is not loaded
 		constexpr std::string_view kEnbShaderLights = "IlluminatedENBShaderLights";
@@ -177,6 +192,7 @@ namespace Plugin
 					c.flicker = block["flicker"] == "1";
 					c.kind = KindOf(block["kind"]);
 					c.element = GroundElement::OfKind(block["kind"]);
+					c.strengthIds = block["strengths"];
 					if (!c.id.empty() && !c.base.empty() && gLightIds.insert(Lower(c.id)).second) {
 						gLights.push_back(std::move(c));
 					}
@@ -235,7 +251,7 @@ namespace Plugin
 			return RegisterEditorID(g, a_id) && RE::TESForm::LookupByEditorID<RE::TESGlobal>(a_id) == g ? g : nullptr;
 		}
 
-		// the file is there and was not read whole (locked, UTF-16, too big, cut short): the defaults this session, never written over
+		// the file is there and was not read whole (locked, cut short, no text, damaged): never written over this session
 		std::atomic_bool gIniUnread{ false };
 
 		std::map<std::string, std::map<std::string, std::string>> ReadIni()
@@ -243,8 +259,8 @@ namespace Plugin
 			std::map<std::string, std::map<std::string, std::string>> out;
 			const auto                                                file = SettingsFile::Whole(IniPath());
 			if (file.Unreadable() && !gIniUnread.exchange(true)) {
-				SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is",
-					Fade::PathText(IniPath()), file.why);
+				SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", Fade::PathText(IniPath()), file.why,
+					file.Damaged() ? "its values are used" : "the defaults are used");
 			}
 			std::istringstream in(file.text);
 			std::string        line, section;
@@ -268,21 +284,6 @@ namespace Plugin
 				}
 			}
 			return out;
-		}
-
-		// his 668: the Bottled Shaders Shadows installer's pick - its marker carries OneShadow=1 for the one shadow from between
-		// the hands - is where a player who never saved "A shadow from each hand" starts
-		[[nodiscard]] bool ShadowInstallerPicksOne()
-		{
-			std::ifstream in("Data/SKSE/Plugins/Illuminated/Bottled Shaders Shadows.ini");
-			std::string   line;
-			while (std::getline(in, line)) {
-				std::erase_if(line, [](unsigned char a_c) { return std::isspace(a_c) != 0; });
-				if (Lower(line) == "oneshadow=1") {
-					return true;
-				}
-			}
-			return false;
 		}
 
 		// the saved picks onto the settings; a setting the INI does not name keeps its default
@@ -325,9 +326,6 @@ namespace Plugin
 					if (met && (!fromIni || newlySeen)) {
 						v = 1;
 					}
-				}
-				if (!fromIni && Lower(s.id) == Lower(kHandShadows) && ShadowInstallerPicksOne()) {
-					v = 0;
 				}
 				s.value = AllowedValue(s, v);
 			}
@@ -438,6 +436,10 @@ namespace Plugin
 		});
 		for (const auto& f : files) {
 			ReadSettingsFile(f);
+		}
+		// a light's option strengths, once every file's settings are known
+		for (auto& c : gLights) {
+			c.strengths = OptionSetOf(c.strengthIds);
 		}
 		std::size_t made = 0;
 		for (auto& s : gSettings) {
@@ -624,14 +626,10 @@ namespace Plugin
 		}
 		// a crash or a full disk mid-write leaves the old file, never half of one
 		const auto tmp = fs::path(IniPath()).concat(".tmp");
-		{
-			std::ofstream file(tmp, std::ios::trunc);
-			file << out.str();
-			if (!file.flush()) {
-				SKSE::log::warn("settings: {} could not be written", Fade::PathText(IniPath()));
-				fs::remove(tmp, ec);
-				return;
-			}
+		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+			SKSE::log::warn("settings: {} could not be written ({})", Fade::PathText(IniPath()), SettingsFile::Cause(cause));
+			fs::remove(tmp, ec);
+			return;
 		}
 		fs::rename(tmp, IniPath(), ec);
 		if (ec) {
@@ -710,7 +708,20 @@ namespace Plugin
 	}
 
 	bool StrangeRunesHands() { return StrangeRunes::Loaded() && SettingValue(kStrangeRunes, 0) != 0; }
-	bool ShadowFromEachHand() { return SettingValue(kHandShadows, 1) != 0; }
+	bool HandLightsOn() { return SettingValue(kHandLightsOn, 1) != 0; }
+	bool HandAndStaffShadows() { return SettingValue(kHerShadows, 1) != 0; }
+	bool HandShadowsAnchored() { return SettingValue(kHandShadows, 0) == 1; }
+
+	std::uint32_t SpellShadowKinds()
+	{
+		std::uint32_t kinds = 0;
+		for (const auto& [id, bit] : kSpellShadows) {
+			if (SettingValue(id, 1) != 0) {
+				kinds |= bit;
+			}
+		}
+		return kinds;
+	}
 	bool BurnEmBannersLightsItself() { return SettingValue(kBurnEm, 0) != 0; }
 
 	bool LightsOff()
@@ -748,6 +759,34 @@ namespace Plugin
 	float StreamStrength()
 	{
 		return static_cast<float>(SettingValue(kStreamStrength, 100)) / 100.0f;
+	}
+
+	OptionSet OptionSetOf(std::string_view a_ids)
+	{
+		OptionSet set;
+		// Split leaves no empty piece: a light with no strengths= line answers to none
+		for (const auto& id : Split(a_ids, '|')) {
+			const auto it = gIndex.find(Lower(id));
+			if (it == gIndex.end() || !gSettings[it->second].isSlider || it->second > 0xFFFF) {
+				SKSE::log::warn("[SETTING-SKIPPED] strength {} | no such slider; the light keeps its other strengths", id);
+				continue;
+			}
+			if (set.count == set.index.size()) {
+				SKSE::log::warn("[SETTING-SKIPPED] strength {} | a light answers to {} option strengths at most", id, set.index.size());
+				break;
+			}
+			set.index[set.count++] = static_cast<std::uint16_t>(it->second);
+		}
+		return set;
+	}
+
+	float OptionScale(const OptionSet& a_set)
+	{
+		float scale = 1.0f;
+		for (std::size_t i = 0; i < a_set.count; ++i) {
+			scale *= static_cast<float>(gSettings[a_set.index[i]].value.load()) / 100.0f;
+		}
+		return scale;
 	}
 
 	std::size_t GlowLimit()

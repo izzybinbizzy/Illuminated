@@ -519,7 +519,7 @@ namespace Fade
 		// charge; three sizes, because the loader reads only the top mip (no mip maps), so a sheet squeezed far below its own
 		// size shimmers as the gem turns - the one nearest the drawn size is used (the gem's cell is drawn ~45 px tall at
 		// 1080p, ~60 at 1440p, ~90 at 4K at Gem size 100 %, up to ~225). BC7, ~0.9 MB in all, loaded on the render thread (the
-		// HUD callback, as Arcane Overdrive's bar sheets) the first time a gem shows - a sheet that did not load is tried again
+		// HUD callback, as Crossfire's old bar sheets) the first time a gem shows - a sheet that did not load is tried again
 		// a few times. Missing or wrong-sized sheets: the drawn gem below. The constants below are measured off the renders; the
 		// sheet tool refuses renders that no longer match kBody.
 		struct GemArt

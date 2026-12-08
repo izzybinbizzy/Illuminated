@@ -37,9 +37,10 @@ namespace StreamRows
 		float ReachNow() { return gHost.reach ? gHost.reach() : 1.0f; }
 		bool  RowOn(const Recipe& a_rec) { return gHost.rowOn && gHost.rowOn(a_rec); }
 		bool  CloudOn(RE::FormID a_base) { return gHost.cloudOn && gHost.cloudOn(a_base); }
+		float OwnStrength(const Recipe& a_rec) { return gHost.strength && a_rec.strengthKey != 0 ? gHost.strength(a_rec.strengthKey) : 1.0f; }
 
-		// the same row lifted the ground 3-33 per band on Community Shaders, 9-24 on Vanilla and 33-72 on ENB (2026-10-20 18:29-18:43):
-		// Vanilla brighter, ENB softer, to align with Community Shaders
+		// the same row lifts the ground less on Vanilla and more on ENB than on Community Shaders: Vanilla brighter, ENB softer, so
+		// all three match
 		[[nodiscard]] float RowStrengthFor(int a_lighting)
 		{
 			switch (a_lighting) {
@@ -134,6 +135,7 @@ namespace StreamRows
 			RE::NiPointer<RE::BSLight>       light;
 			RE::FormID                       base{ 0 };
 			RE::FormID                       spell{ 0 };  // its chosen color, read after the cone is gone too
+			RE::FormID                       staff{ 0 };  // the staff that fired it: its chosen color when the spell has none
 			RE::NiPoint3                     launch;
 			RE::NiPoint3                     spot;
 			float                            sinceEnd{ -1.0f };  // seconds since the cone ended; below 0 while it flies
@@ -342,6 +344,19 @@ namespace StreamRows
 			return a_spell && gHost.spellColor ? gHost.spellColor(a_spell) : std::nullopt;
 		}
 
+		// the color chosen for what fired it: its spell's, else the staff's (a staff fires its enchantment)
+		std::optional<RE::NiColor> FiredColor(RE::FormID a_spell, RE::FormID a_staff)
+		{
+			const auto own = SpellColor(a_spell);
+			return own ? own : SpellColor(a_staff);
+		}
+
+		[[nodiscard]] RE::FormID StaffOf(const RE::Projectile* a_proj)
+		{
+			const auto* weapon = a_proj ? a_proj->GetProjectileRuntimeData().weaponSource : nullptr;
+			return weapon && weapon->IsStaff() ? weapon->GetFormID() : 0;
+		}
+
 		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame. Main thread,
 		// gLiveLock held by the caller.
 		void MoveRows()
@@ -377,12 +392,13 @@ namespace StreamRows
 				RE::NiColor color = rec->second.colorFrom ? ColorOf(rec->second.colorFrom) : rec->second.color;
 				auto*       fired = live.beam ? live.beam->As<RE::Projectile>() : nullptr;
 				auto*       spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (const auto own = SpellColor(spell ? spell->GetFormID() : 0)) {
-					color = *own;  // the spell's chosen color reaches its row too
+				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, StaffOf(fired))) {
+					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				const auto                        kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
 				const auto                        seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
 				const auto                        toLocal = live.root->world.Invert();
+				const float                       own = OwnStrength(rec->second);
 				static std::vector<BeamRow::Spot> row;  // main thread; its storage kept from row to row and frame to frame
 				BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec->second.reach, kRowHeight);
 				for (std::size_t i = 0; i < live.lights.size(); ++i) {
@@ -400,9 +416,9 @@ namespace StreamRows
 					// the radius is the scene's own units - the root's scale moves a child light's place, never its radius
 					const float reach = s.reach * reachPct * RowReachFor(LightingNow());
 					// at full strength five lights wash a stream out white off Community Shaders
-					const float want = rec->second.fade * s.strength * bright * (isl ? 1.0f : kRowPlain);
+					const float want = rec->second.fade * s.strength * bright * own * (isl ? 1.0f : kRowPlain);
 					// a dimmer Brightness lowers the cap too, so the sliders still reach a capped row
-					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright, 1.0f) : 0.0f);
+					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright * own, 1.0f) : 0.0f);
 					Dress(light, color, steady * (flickers ? BeamRow::Pulsing(kind, seconds, i, seed) : 1.0f), reach, isl);
 					light->local.translate = toLocal * (axis.start + axis.dir * (s.along * length));  // on the path, in the root's units
 					light->Update(update);
@@ -450,7 +466,7 @@ namespace StreamRows
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(a_root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, a_ref->GetPosition(), a_ref->GetPosition() });
+				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, StaffOf(proj), a_ref->GetPosition(), a_ref->GetPosition() });
 			if (static std::size_t told = 0; told < 6) {
 				++told;
 				SKSE::log::info("[STREAM-CLOUD] {} | one light where its cloud is, held {:.1f} s after the cone ends", Label(a_ref->GetBaseObject()),
@@ -482,11 +498,11 @@ namespace StreamRows
 			// one light, not a row: where the inverse-square cap holds, its reach (and with it that cap) is its own
 			const float cloudReach = isl ? BeamRow::gTune.cloudReachShaders.load(std::memory_order_relaxed) : RowReachFor(LightingNow());
 			const float reach = rec->second.reach * ReachNow() * cloudReach;
-			const float rowBright = BrightnessNow();
+			const float rowBright = BrightnessNow() * OwnStrength(rec->second);
 			const float want = rec->second.fade * rowBright * RowStrengthFor(LightingNow());
 			const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright, 1.0f) : 0.0f);
 			RE::NiColor color = rec->second.color;
-			if (const auto own = SpellColor(a_c.spell)) {
+			if (const auto own = FiredColor(a_c.spell, a_c.staff)) {
 				color = *own;
 			}
 			Dress(light, color, steady * left, reach, isl);

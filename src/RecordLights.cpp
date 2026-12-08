@@ -372,6 +372,8 @@ namespace Plugin
 											  light->data.color.blue),
 							.base = copy.id,
 							.kind = copy.kind,
+							.element = copy.element,
+							.strengths = copy.strengths,
 							.form = light,
 							.startFade = copy.startFade * share,
 							.startRadius = copy.startRadius,

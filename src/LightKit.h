@@ -380,15 +380,16 @@ namespace LightKit
 	[[nodiscard]] inline RE::ShadowSceneNode* Scene() { return RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0]; }
 
 	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own (field of
-	// view 90, the one a shadowless light is given), never a shadow caster - shadows from lights are the shader mod's job.
-	// a_portalStrict false: a row that lets its light through portals. nullptr when the scene refused it - the caller then
-	// detaches it. Main thread.
+	// view 90, the one a shadowless light is given). a_shadow: an omni shadow caster, added as the game's GenDynamic adds a light
+	// record with the omni shadow flag (her hand and staff shadow carriers, HandMerge.h; RELight's Candlelight with the Bottled
+	// Shaders shadow download). a_portalStrict false: a row that lets its light through portals. nullptr when the scene refused
+	// it - the caller then detaches it. Main thread.
 	[[nodiscard]] inline RE::BSLight* AddToScene(RE::ShadowSceneNode* a_scene, RE::NiPointLight* a_light, float a_falloff = 1.0f,
 		bool a_portalStrict = true, bool a_shadow = false)
 	{
 		RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
 		params.dynamic = true;
-		params.shadowLight = a_shadow;  // only RELight's optional Bottled Shaders shadow patch asks
+		params.shadowLight = a_shadow;
 		params.portalStrict = a_portalStrict;
 		params.affectLand = true;
 		params.affectWater = true;

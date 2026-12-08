@@ -27,6 +27,7 @@ namespace FloorLightFix
 	// true when this plugin's copy is the one that went in
 	[[nodiscard]] bool Installed() noexcept;
 
-	// the lights taken off the floors since the last call (a host logs it at each save); 0 when this copy did not go in
+	// the lights taken off the floors since the last call (Lingering Light Fix logs it at each save; the mods carrying the module do
+	// not ask); 0 when this copy did not go in
 	[[nodiscard]] std::uint64_t TakeCleared() noexcept;
 }

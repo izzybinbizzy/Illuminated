@@ -71,6 +71,10 @@ namespace LightKit
 		inline constexpr std::uint32_t kFlag = 1u << 10;
 		inline constexpr std::uint32_t kInitialised = 1u << 8;  // Light Limit Fix marks every light it makes so (LightFlags::Initialised)
 		inline constexpr float         kLowestCutoff = 0.01f, kHighestCutoff = 0.99f;
+		// a light the game made (a spell's spray light) carries cutoff exactly 1, which Light Limit Fix reads as "none of its own"
+		// and draws at its default of 0.05, the value Open Shaders and Bottled Shaders document for a light that casts no shadow
+		inline constexpr float        kUnsetCutoff = 1.0f, kUnsetCutoffDrawn = 0.05f;
+		[[nodiscard]] constexpr float DrawnCutoff(float a_cutoff) noexcept { return a_cutoff == kUnsetCutoff ? kUnsetCutoffDrawn : a_cutoff; }
 	}
 
 	// cutoff = K * fade / (reach² + size²), kept where Community Shaders reads a cutoff

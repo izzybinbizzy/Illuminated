@@ -109,6 +109,9 @@ namespace Fade::Items
 		// another DLL's items: ids of their own, far above any form the catalog holds, so a lookup needs no table
 		constexpr RE::FormID kExternalFirst = 0xFFFE0000;
 		void (*gExternalListener)(){ nullptr };
+		// the host's note that the choices moved, for the lights a choice reaches away from the hand (a spray's own light record):
+		// called inside the fading pass's lock, so it only notes and the host acts after the pass
+		void (*gChoiceListener)(){ nullptr };
 
 		[[nodiscard]] constexpr bool           IsExternal(RE::FormID a_id) noexcept { return a_id >= kExternalFirst; }
 		std::mutex                             gLock;  // the choices: the menu (render thread) changes them, the main thread applies
@@ -279,15 +282,11 @@ namespace Fade::Items
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
 			const std::string tmp = std::string(Mod::kItemsPath) + ".tmp";
-			{
-				std::ofstream out(tmp, std::ios::trunc);
-				out << text.str();
-				out.close();  // a close that fails is a write that failed
-				if (out.fail()) {
-					SKSE::log::warn("lights by item: {} could not be written", Mod::kItemsPath);
-					std::filesystem::remove(tmp, ec);
-					return false;
-				}
+			// text mode (each line end two bytes, as Notepad writes); a failed step's cause goes into the log
+			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+				SKSE::log::warn("lights by item: {} could not be written ({})", Mod::kItemsPath, SettingsFile::Cause(cause));
+				std::filesystem::remove(tmp, ec);
+				return false;
 			}
 			if (std::filesystem::rename(tmp, Mod::kItemsPath, ec); ec) {
 				SKSE::log::warn("lights by item: {} could not be replaced ({})", Mod::kItemsPath, ec.message());
@@ -304,6 +303,8 @@ namespace Fade::Items
 			gSaveFailures.store(0, std::memory_order_relaxed);
 			gChangedAt.store(NowMs(), std::memory_order_relaxed);
 			gDirty.store(true, std::memory_order_release);
+			// only the hands' pass applies a choice (Apply), and it may rest with nothing in hand: a spray's own light waits on it too
+			WakeHands();
 		}
 
 		void Set(RE::FormID a_id, const Choice& a_choice)
@@ -554,7 +555,8 @@ namespace Fade::Items
 				if (from == Mod::kItemsPath) {
 					gItemsUnread.store(true, std::memory_order_relaxed);
 				}
-				SKSE::log::warn("lights by item: {} is there but {}: no choice is read from it this session", from, file.why);
+				SKSE::log::warn("lights by item: {} is there but {}: {}", from, file.why,
+					file.Damaged() ? "its choices are read, and it is not written over this session" : "no choice is read from it this session");
 			}
 			std::istringstream in(file.text);
 			std::string        line;
@@ -707,6 +709,9 @@ namespace Fade::Items
 					gExternalListener();
 				}
 			}
+			if (gChoiceListener) {
+				gChoiceListener();
+			}
 		}
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!gApplied.empty()) {
@@ -791,6 +796,11 @@ namespace Fade::Items
 		gGeneration.fetch_add(1, std::memory_order_relaxed);
 		// only the hands' pass applies it (Apply), and it may rest with nothing else to wake it
 		WakeHands();
+	}
+
+	void ListenChoices(void (*a_changed)())
+	{
+		gChoiceListener = a_changed;
 	}
 
 	bool AnyChoice() noexcept

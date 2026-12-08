@@ -15,8 +15,8 @@ namespace Plugin::Ground
 	// the twins stand on the record route only (no Light Placer): Vanilla, ENB, and Community Shaders without Light Placer
 	[[nodiscard]] inline bool Wanted() { return RecordRoute(); }
 
-	// Performance's switch: every light of the mod off
-	[[nodiscard]] inline bool AllOff() { return LightsOff(); }
+	// Performance's switch: every light of the mod off; Hand lights off: no hand light of ours, so no twin either
+	[[nodiscard]] inline bool AllOff() { return LightsOff() || !HandLightsOn(); }
 
 	// a casting light the mod keeps dark: none here (RELight darkens a switched-off option's light)
 	[[nodiscard]] inline bool WantedDark(RE::NiLight*) { return false; }

@@ -27,6 +27,9 @@
 #include "StrangeRunes.h"
 #include "StreamRows.h"
 
+#include <map>
+#include <utility>
+
 // One stretched light cannot be drawn inside our mods, so a bolt, a flame spray and a cone wear a ROW of small lights spread over their real length
 // every frame (BeamRow.h: no two farther apart than BeamRow::kSpacing, spots under 5 %, the light staying near the beam), beside
 // their own light at its own size; a cone the data lights as a cloud gets one light where its cloud is (HangCloud). The row's
@@ -52,9 +55,107 @@ namespace Plugin
 
 	namespace
 	{
+		// Choose Your Own Color on a spray's, stream's or bolt's own light: the spells and staves that fire each projectile (made
+		// once at data load), and a copy of the light it wears in the color a player chose (the sliders reach it as they reach that light)
+		std::unordered_map<const RE::BGSProjectile*, std::vector<RE::FormID>>            gFiredBy;
+		std::map<std::pair<const RE::TESObjectLIGH*, std::uint32_t>, RE::TESObjectLIGH*> gChosenCopy;  // one per light and color: projectiles may share a light
+
+		void NoteFiredBy(RE::FormID a_item, const RE::BSTArray<RE::Effect*>& a_effects)
+		{
+			for (const auto* effect : a_effects) {
+				const auto* mgef = effect ? effect->baseEffect : nullptr;
+				if (const auto* proj = mgef ? mgef->data.projectileBase : nullptr) {
+					auto& items = gFiredBy[proj];
+					if (std::ranges::find(items, a_item) == items.end()) {
+						items.push_back(a_item);
+					}
+				}
+			}
+		}
+	}
+
+	void NoteProjectileItems()
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) {
+			return;
+		}
+		gFiredBy.clear();
+		for (auto* spell : dh->GetFormArray<RE::SpellItem>()) {
+			if (spell) {
+				NoteFiredBy(spell->GetFormID(), spell->effects);
+			}
+		}
+		for (auto* weapon : dh->GetFormArray<RE::TESObjectWEAP>()) {
+			if (weapon && weapon->IsStaff() && weapon->formEnchanting) {
+				NoteFiredBy(weapon->GetFormID(), weapon->formEnchanting->effects);
+			}
+		}
+		// the fading pass calls this inside its lock when the choices move: one main-thread task wears them after the pass
+		Fade::Items::ListenChoices([]() {
+			if (auto* tasks = SKSE::GetTaskInterface()) {
+				tasks->AddTask([]() { LightKit::Guarded("choose your own color on sprays", WearChoices); });
+			}
+		});
+		SKSE::log::info("choose your own color: {} projectiles know the spells and staves that fire them", gFiredBy.size());
+	}
+
+	std::optional<RE::NiColor> ProjectileChoice(const RE::BGSProjectile* a_projectile)
+	{
+		const auto it = a_projectile ? gFiredBy.find(a_projectile) : gFiredBy.end();
+		if (it == gFiredBy.end()) {
+			return std::nullopt;
+		}
+		for (const auto item : it->second) {
+			if (auto choice = Fade::Items::ChoiceColor(item)) {
+				return choice;
+			}
+		}
+		return std::nullopt;
+	}
+
+	RE::TESObjectLIGH* ChosenLightOf(RE::TESObjectLIGH* a_light, const RE::NiColor& a_color)
+	{
+		if (!a_light) {
+			return nullptr;
+		}
+		if (a_color.red <= 0.0f && a_color.green <= 0.0f && a_color.blue <= 0.0f) {
+			return DarkLightOf(a_light);  // Off
+		}
+		const auto         byte = [](float a_c) { return static_cast<std::uint8_t>(std::lround(std::clamp(a_c, 0.0f, 1.0f) * 255.0f)); };
+		const std::uint8_t r = byte(a_color.red), g = byte(a_color.green), b = byte(a_color.blue);
+		auto [it, fresh] = gChosenCopy.try_emplace({ a_light, (std::uint32_t{ r } << 16) | (std::uint32_t{ g } << 8) | b }, nullptr);
+		if (fresh) {
+			it->second = CopyLight(a_light);
+			if (const auto lc = std::ranges::find(LightCopies(), a_light, &LightCopy::form); it->second && lc != LightCopies().end()) {
+				auto entry = *lc;
+				entry.id = "chosen " + entry.id;
+				entry.form = it->second;
+				LightCopies().push_back(std::move(entry));
+			}
+		}
+		if (auto* copy = it->second) {
+			copy->data.color.red = r;
+			copy->data.color.green = g;
+			copy->data.color.blue = b;
+			copy->data.flags = a_light->data.flags;  // its flicker bits as the light it copies holds them now (HoldFlicker)
+		}
+		return it->second ? it->second : a_light;
+	}
+
+	void WearChoices()
+	{
+		ApplySprayColors();
+		ApplyStreamLights(false);
+	}
+
+	namespace
+	{
 		constexpr std::string_view kStreamSetting = "IlluminatedStreamLights";
 		constexpr std::string_view kWardSetting = "IlluminatedWardLights";
-		constexpr float            kWardRadius = 220.0f;  // a ward dome is about waist-high and an arm in front
+		constexpr std::string_view kWardStrength = "IlluminatedWardLightsStrength";    // Configs > Wards' own Strength
+		constexpr std::string_view kSprayStrength = "IlluminatedSprayLightsStrength";  // Configs > Spray lights' own Strength
+		constexpr float            kWardRadius = 220.0f;                               // a ward dome is about waist-high and an arm in front
 		constexpr float            kWardFade = 1.0f;
 		// a ward with no color of its own: the pale blue-white of the vanilla dome
 		constexpr float       kWardRed = 0.62f, kWardGreen = 0.78f, kWardBlue = 1.0f;
@@ -171,6 +272,13 @@ namespace Plugin
 			                                  std::pair{ a_light->fade, static_cast<float>(a_light->data.radius) };
 		}
 
+		// the option strengths one of our copies answers to; none for a record of the game's own
+		OptionSet StrengthsOf(const RE::TESObjectLIGH* a_light)
+		{
+			const auto c = std::ranges::find(LightCopies(), a_light, &LightCopy::form);
+			return c != LightCopies().end() ? c->strengths : OptionSet{};
+		}
+
 		struct Raised
 		{
 			float reach{ 0.0f };
@@ -214,8 +322,30 @@ namespace Plugin
 
 		// the rows along bolts, flame sprays and cones live in the shared StreamRows module (Tools\Shared Plugin Code\); this pass
 		// keeps their table - each projectile's row recipe, its raised copy and color - and hands it over (StreamRows::Claim)
-		std::unordered_map<RE::FormID, StreamRows::Recipe> gRows;               // beam base form -> its row
-		bool                                               gSprayRows = false;  // pass 4's sprays wear a row: the Spray Lights setting holds and all lights are not off
+		std::unordered_map<RE::FormID, StreamRows::Recipe> gRows;  // beam base form -> its row
+		// the option strengths the rows answer to, each set once: a recipe's strengthKey is its place here + 1 (StreamRows' host)
+		std::vector<OptionSet> gRowStrengths;
+
+		[[nodiscard]] std::uint32_t RowStrengthKey(const OptionSet& a_set)
+		{
+			if (a_set.count == 0) {
+				return 0;
+			}
+			const auto same = std::ranges::find_if(gRowStrengths, [&](const OptionSet& a_s) {
+				return a_s.count == a_set.count && std::ranges::equal(a_s.index, a_set.index);
+			});
+			if (same != gRowStrengths.end()) {
+				return static_cast<std::uint32_t>(same - gRowStrengths.begin()) + 1;
+			}
+			gRowStrengths.push_back(a_set);
+			return static_cast<std::uint32_t>(gRowStrengths.size());
+		}
+
+		[[nodiscard]] float RowStrength(std::uint32_t a_key)
+		{
+			return a_key != 0 && a_key <= gRowStrengths.size() ? OptionScale(gRowStrengths[a_key - 1]) : 1.0f;
+		}
+		bool gSprayRows = false;  // pass 4's sprays wear a row: the Spray Lights setting holds and all lights are not off
 
 		bool RowOn(const StreamRows::Recipe& a_rec)
 		{
@@ -378,7 +508,7 @@ namespace Plugin
 			// as every light copy takes it (LightCopies.cpp)
 			const auto                              plain = LightKit::PlainAt(r.fade, 0.0f, r.radius);
 			const float                             radius = (isl ? r.radius : plain.radius) * Percent("IlluminatedReach");
-			const float                             fade = (isl ? r.fade : plain.fade) * BrightnessNow();
+			const float                             fade = (isl ? r.fade : plain.fade) * BrightnessNow() * OptionScale(OptionSetOf(kWardStrength));
 			std::vector<RE::NiPointer<RE::BSLight>> made;
 			if (auto* light = LightKit::CloneLight()) {  // ReLight's master-and-clone (LightKit.h)
 				light->name = kLightName;
@@ -535,6 +665,7 @@ namespace Plugin
 	void StreamLights()
 	{
 		gRecipes.clear();
+		gRowStrengths.clear();
 		gHandLight.clear();
 		gStreamCopy.clear();
 		gStreamColor.clear();
@@ -601,7 +732,7 @@ namespace Plugin
 				const auto* original = SprayOriginal(proj);
 				const auto* tint = SprayCopyOf(proj);
 				const auto [fade, reach] = StartOf(original);  // before the sliders: the row module puts them on
-				gRows[proj->GetFormID()] = { ColorOf(tint ? tint : original), fade, reach, false, true, tint };
+				gRows[proj->GetFormID()] = { ColorOf(tint ? tint : original), fade, reach, false, true, tint, false, RowStrengthKey(OptionSetOf(kSprayStrength)) };
 				++kept;
 				continue;
 			}
@@ -622,11 +753,12 @@ namespace Plugin
 			// (and since his 2026-10-20 "Do the flame sprays and cones in Illuminated first", a flame spray and a cone the same way,
 			// along their aim)
 			const auto [baseFade, baseReach] = StartOf(base);  // before the sliders: the row module puts them on
-			gRows[proj->GetFormID()] = { ColorOf(copy), baseFade, baseReach, beam, false, nullptr, cloud };
+			gRows[proj->GetFormID()] = { ColorOf(copy), baseFade, baseReach, beam, false, nullptr, cloud, RowStrengthKey(StrengthsOf(base)) };
 			// the sliders reach it like every copy (LightCopies.cpp ApplyLightStrength): the cutoff too, so Reach moves an inverse-square
 			// stream's reach (it is Community Shaders' only lever)
 			LightCopies().push_back({ .id = "stream " + id,
 				.base = EditorID(base),
+				.strengths = StrengthsOf(base),
 				.form = copy,
 				.startFade = copy->fade,
 				.startRadius = copy->data.radius,
@@ -682,8 +814,10 @@ namespace Plugin
 		host.lighting = []() { return static_cast<int>(LightingFound()); };
 		host.inverseSquare = []() { return InverseSquare(); };
 		host.lightLimitFix = []() { return LightLimitFix(); };
+		host.strength = [](std::uint32_t a_key) { return RowStrength(a_key); };
 		StreamRows::Install(host);
 		StreamRows::Claim(gRows);
+		NoteProjectileItems();
 		ApplyStreamLights(true);
 		ApplySprayColors();  // pass 4's sprays put back on their own light from the start - their rows light the length
 	}
@@ -769,6 +903,7 @@ namespace Plugin
 				if (const auto lc = std::ranges::find_if(LightCopies(), [&](const LightCopy& a_c) { return a_c.form == lit; });
 					lc != LightCopies().end()) {
 					lc->base = EditorID(now);
+					lc->strengths = StrengthsOf(now);
 					lc->startFade = lit->fade;
 					lc->startRadius = lit->data.radius;
 					lc->startCutoff = r.cutoff;
@@ -784,12 +919,14 @@ namespace Plugin
 					const auto [fade, reach] = StartOf(c.borrowed);
 					row->second.fade = fade;
 					row->second.reach = reach;
+					row->second.strengthKey = RowStrengthKey(StrengthsOf(c.borrowed));
 				}
 				// a cloud takes its Streams row's light as the settings pick it now, at that light's own numbers
 				if (const auto* now = c.cloud ? RowLight(StreamRowFor(c.model)) : nullptr) {
 					const auto [fade, reach] = StartOf(now);
 					row->second.fade = fade;
 					row->second.reach = reach;
+					row->second.strengthKey = RowStrengthKey(StrengthsOf(now));
 				}
 				StreamRows::Recolor(formID, row->second);
 			}
@@ -826,6 +963,8 @@ namespace Plugin
 			}
 			if (natureOff) {
 				wanted = DarkLightOf(own);  // unlit, as the switch says
+			} else if (const auto choice = !LightsOff() ? ProjectileChoice(proj) : std::nullopt; choice && wanted) {
+				wanted = ChosenLightOf(wanted, *choice);  // Choose Your Own Color: the spell's or staff's pick, or Off
 			}
 			if (proj->data.light != wanted) {
 				proj->data.light = wanted;

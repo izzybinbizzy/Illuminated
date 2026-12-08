@@ -65,13 +65,15 @@ namespace Fade
 		Settings                 s;
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
-		// a file that is there and could not be read whole keeps the defaults for this session and is never written over (an old-name
-		// file is never written at all, so the new one may still be made)
+		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
+		// never written over (an old-name file is never written at all, so the new one may still be made)
 		const auto file = SettingsFile::Whole(from);
 		if (file.Unreadable()) {
 			gUnread = from == Mod::kSettingsPath;
-			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
-		} else if (file.state == SettingsFile::State::kRead) {
+			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
+				file.Damaged() ? "its values are used" : "the defaults are used");
+		}
+		if (file.state == SettingsFile::State::kRead || file.Damaged()) {
 			std::istringstream in(file.text);
 			read = SettingsText::Read(in, s);
 		}
@@ -112,15 +114,9 @@ namespace Fade
 		std::error_code   ec;
 		// the folder the installer ships; made here too, so a missing one never loses a setting
 		std::filesystem::create_directories(std::filesystem::path(Mod::kSettingsPath).parent_path(), ec);
-		std::ofstream out(tmp, std::ios::trunc);  // text mode: Windows line ends, as Notepad writes
-		if (!out) {
-			SKSE::log::warn("settings: {} could not be written", Mod::kSettingsPath);
-			return;
-		}
-		out << text.str();
-		out.close();
-		if (!out) {
-			SKSE::log::warn("settings: {} could not be written", Mod::kSettingsPath);
+		// text mode: Windows line ends, as Notepad writes; a failed step's cause goes into the log
+		if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+			SKSE::log::warn("settings: {} could not be written ({})", Mod::kSettingsPath, SettingsFile::Cause(cause));
 		} else if (std::filesystem::rename(tmp, Mod::kSettingsPath, ec); ec) {
 			SKSE::log::warn("settings: {} could not be replaced ({})", Mod::kSettingsPath, ec.message());
 		}

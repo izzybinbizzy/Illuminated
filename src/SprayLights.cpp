@@ -165,7 +165,12 @@ namespace Plugin
 			}
 			gOriginal[proj] = bulb;
 			gCopies.push_back(sprayed);
-			LightCopies().push_back({ .id = "spray " + EditorID(proj), .base = EditorID(bulb), .form = copy, .startFade = copy->fade, .startRadius = copy->data.radius });
+			LightCopies().push_back({ .id = "spray " + EditorID(proj),
+				.base = EditorID(bulb),
+				.strengths = OptionSetOf("IlluminatedSprayLightsStrength"),
+				.form = copy,
+				.startFade = copy->fade,
+				.startRadius = copy->data.radius });
 			++raised;
 			SKSE::log::info("[SPRAY-RAISED] {} | range {} | radius {} | from {} | family {} | color {},{},{}", Label(proj), range,
 				radius, EditorID(bulb), FamilyName(family), copy->data.color.red, copy->data.color.green, copy->data.color.blue);
@@ -201,6 +206,10 @@ namespace Plugin
 				s.proj->data.light = s.tint;
 			} else {
 				s.proj->data.light = s.original;
+			}
+			// Choose Your Own Color: the spell's or staff's pick (or Off) over the color the art pick gives
+			if (const auto choice = !LightsOff() ? ProjectileChoice(s.proj) : std::nullopt) {
+				s.proj->data.light = ChosenLightOf(s.proj->data.light, *choice);
 			}
 		}
 #ifdef FADE_DEBUG_PAGE

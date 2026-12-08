@@ -109,6 +109,13 @@ namespace Plugin
 	};
 	inline constexpr std::size_t kLightKinds = 5;  // the arrays indexed by LightKind
 
+	// the Configs options' own Strength sliders a light copy answers to (lagen option_strengths_of): their settings' indices
+	struct OptionSet
+	{
+		std::array<std::uint16_t, 4> index{};
+		std::uint8_t                 count{ 0 };
+	};
+
 	// one in-memory copy of a light a config names; the sliders set its fade, radius and cutoff (LightCopies.cpp)
 	struct LightCopy
 	{
@@ -119,6 +126,8 @@ namespace Plugin
 		bool                   flicker{ false };           // its lights flicker (a fadeController): Brightness is applied as they are drawn
 		LightKind              kind{ LightKind::kOther };  // the strength it answers to beside Brightness (Settings.cpp KindStrength)
 		GroundElement::Element element{};                  // a ground spell's element (its kind= after "ground-"): [Ground Effects]
+		OptionSet              strengths{};                // the options' Strength sliders it answers to, on top of its kind's
+		std::string            strengthIds{};              // its strengths= line, read into strengths once every settings file is read
 		RE::TESObjectLIGH*     form{ nullptr };
 		float                  startFade{ 0.0f };
 		std::uint32_t          startRadius{ 0 };
@@ -164,15 +173,20 @@ namespace Plugin
 	[[nodiscard]] bool                            SettingAvailable(const Setting& a_setting);
 	[[nodiscard]] int                             AllowedValue(const Setting& a_setting, int a_value);  // clamped, and on a slider's step
 	[[nodiscard]] int                             SettingValue(std::string_view a_id, int a_fallback);
-	[[nodiscard]] float                           KindStrength(LightKind a_kind);  // Configs > a kind's Strength: 1 = as made
-	[[nodiscard]] float                           StreamStrength();                // Configs > Streams' Strength: the rows and the clouds
-	[[nodiscard]] bool                            LightsOff();                     // Performance > all of Illuminated's lights off (his switch)
-	[[nodiscard]] bool                            StrangeRunesHands();             // Strange Runes loaded and its switch on: its runes light the hands
-	[[nodiscard]] bool                            ShadowFromEachHand();            // both hands lit: each casts its own shadow
-	[[nodiscard]] bool                            BurnEmBannersLightsItself();     // its switch on: Burn'em Banners' own banner light, not ours
-	[[nodiscard]] bool                            PulseRealistic();                // Dynamic Lighting is Realistic: hand lights and rows pulse in their kind's shape (Pulse.h)
-	[[nodiscard]] bool                            PerformanceMode();               // Performance > Quality is on Performance: the rows of lights go, hand lights for the player and followers
-	[[nodiscard]] std::size_t                     GlowLimit();                     // Performance > Limit glows on people: the most glows on people lit at once (no limit: the type's max)
+	[[nodiscard]] float                           KindStrength(LightKind a_kind);       // Configs > a kind's Strength: 1 = as made
+	[[nodiscard]] float                           StreamStrength();                     // Configs > Streams' Strength: the rows and the clouds
+	[[nodiscard]] OptionSet                       OptionSetOf(std::string_view a_ids);  // "id|id": the option Strength sliders among them
+	[[nodiscard]] float                           OptionScale(const OptionSet& a_set);  // their values multiplied: 1 = as made
+	[[nodiscard]] bool                            LightsOff();                          // Performance > all of Illuminated's lights off (his switch)
+	[[nodiscard]] bool                            StrangeRunesHands();                  // Strange Runes loaded and its switch on: its runes light the hands
+	[[nodiscard]] bool                            HandLightsOn();                       // Lights > Hand lights: off, every spell keeps the game's own casting light
+	[[nodiscard]] bool                            HandAndStaffShadows();                // her hand and staff lights cast a shadow (HerShadow.cpp)
+	[[nodiscard]] bool                            HandShadowsAnchored();                // Anchored: one steady shadow from between her hands
+	[[nodiscard]] std::uint32_t                   SpellShadowKinds();                   // Shadows > Spells: the ticked kinds' bits (HandMerge.h)
+	[[nodiscard]] bool                            BurnEmBannersLightsItself();          // its switch on: Burn'em Banners' own banner light, not ours
+	[[nodiscard]] bool                            PulseRealistic();                     // Dynamic Lighting is Realistic: hand lights and rows pulse in their kind's shape (Pulse.h)
+	[[nodiscard]] bool                            PerformanceMode();                    // Performance > Quality is on Performance: the rows of lights go, hand lights for the player and followers
+	[[nodiscard]] std::size_t                     GlowLimit();                          // Performance > Limit glows on people: the most glows on people lit at once (no limit: the type's max)
 	[[nodiscard]] bool                            RegisterEditorID(RE::TESForm* a_form, const std::string& a_id);
 	[[nodiscard]] std::vector<LightCopy>&         LightCopies();
 	void                                          MakeLightCopies();         // LightCopies.cpp
@@ -240,7 +254,14 @@ namespace Plugin
 	void                                                  DropHandBudget();                         // LightCopies.cpp, a game loads: the casting lights the budget put out are the old game's
 	void                                                  ParkHandBudget();                         // a save's pre-load: the put-out list set aside, so no new light meets an old address
 	[[nodiscard]] RE::TESObjectLIGH*                      DarkLightOf(RE::TESObjectLIGH* a_light);  // StreamLights.cpp, main thread: its dark copy, made once (none for none)
-	void                                                  UnparkHandBudget();                       // the save did not load: the old world's put-out list back
+	// Choose Your Own Color on a projectile's own light (StreamLights.cpp, main thread): which spells and staves fire each
+	// projectile (data load), the first of them with a choice, the light in that color (Off: its dark copy), and the
+	// sprays and streams put on their choices again (one task queued when the fading pass changes the choices)
+	void                                     NoteProjectileItems();
+	[[nodiscard]] std::optional<RE::NiColor> ProjectileChoice(const RE::BGSProjectile* a_projectile);
+	[[nodiscard]] RE::TESObjectLIGH*         ChosenLightOf(RE::TESObjectLIGH* a_light, const RE::NiColor& a_color);
+	void                                     WearChoices();
+	void                                     UnparkHandBudget();  // the save did not load: the old world's put-out list back
 
 	// ------------------------------------------------------------------ RecordLights.cpp: the game's own light records (no Light Placer)
 	void                             DecideRecordRoute();      // before ReadCoverage, after ReadLighting: Vanilla / ENB, or no Light Placer
@@ -263,7 +284,14 @@ namespace Plugin
 	void DropArtLights();  // a game loads, or a new one starts
 	// an art started somewhere, or the settings changed (any thread): TickArtLights walks every effect again
 	void NoteArtLook();
-	void NoteWeaponLook() noexcept;        // any thread: something changed what a drawn weapon wants (ArtLights.cpp)
+	void NoteWeaponLook() noexcept;  // any thread: something changed what a drawn weapon wants (ArtLights.cpp)
+	// a light of ours in a record's numbers: this color and fade, its radius and size, the words its lighting reads (main thread)
+	void DressAsRecord(RE::NiPointLight* a_light, const RE::TESObjectLIGH* a_record, const RE::NiColor& a_color, float a_fade);
+	// SheathedGlow.cpp: the Flame Thrall's glow on her hand while the spell is put away (his checklist 1047)
+	void TickSheathedGlow();               // the player update (main thread)
+	void NoteSheathedGlow() noexcept;      // any thread: an equip, her hands, the camera or a setting moved
+	void DropSheathedGlow();               // a game loads, a new one starts, or a loading screen ends (main thread)
+	void WatchHerHands();                  // data load: her equips, draws, sheathes and camera (SheathedGlow.cpp)
 	void WatchWeaponGlows();               // data load, Light Placer route: a weapon's draw or equip places its glow's light (HerShadow.cpp)
 	void NoteWeaponGlow(RE::FormID a_id);  // any thread: this actor's weapon lights are placed at the weapon's middle again (HerShadow.cpp)
 	void RenewAfterFailedLoad();           // a save that did not load: the lights kPreLoadGame let go made again (Events.cpp)
@@ -304,7 +332,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t GroundLightCount();
 	[[nodiscard]] std::size_t GroundLightsMade();
 	[[nodiscard]] std::size_t GroundLightsLeftHidden();  // GroundLights.cpp: casting lights the game holds hidden on a caster whose hands are down
-	// HerShadow.cpp: with the Bottled Shaders shadow download, both her hands' lights at one point between her hands (one shadow)
+	// HerShadow.cpp: her hand and staff lights' shadow, carried by lights of our own on every lighting (HandMerge.h)
 	void                                     PlaceHerShadow();                                             // the player update, after every pass wrote its fades (main thread)
 	void                                     WatchBurningBanners();                                        // data load: Burn'em Banners on Vanilla - a burning banner's fire light (BurningBanners.cpp)
 	void                                     WatchRadiantBow();                                            // data load: our Radiant Bow lights follow its color picks (RadiantBowColors.cpp)
@@ -314,7 +342,7 @@ namespace Plugin
 	void                                     TickBurningBanners();                                         // the player update: the banners the game said started or stopped burning (main thread)
 	void                                     RetuneBurningBanners();                                       // a slider moved: the burning banners' lights under the new values (main thread)
 	void                                     DropBurningBanners();                                         // a load or a loading screen: every banner light let go (main thread)
-	void                                     DropHerShadow();                                              // a game loads, or a new one starts
+	void                                     DropHerShadow();                                              // a game loads, a new one starts, or a loading screen ends
 	[[nodiscard]] bool                       IsOurLightPlacerLight(const RE::NiPointLight& a_light);       // LightCopies.cpp: Light Placer's light of one of our copies
 	// automatic lights: a light of ours in a_color, at the middle strength and reach of the tuned
 	// hand lights a_tuned (made once per color, at data load; follows the sliders)

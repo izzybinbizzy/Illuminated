@@ -217,6 +217,7 @@ namespace Fade
 		[[nodiscard]] std::optional<RE::NiColor> ChoiceColor(RE::FormID a_id);                                       // main thread: an item's own color, black when off, none on Auto
 		bool                                     SetFromText(RE::FormID a_id, std::string_view a_choice);            // "auto", "off" or "r,g,b", as the menu would
 		void                                     SetAutoColor(RE::FormID a_id, std::optional<RE::NiColor> a_color);  // another mod's own pick, worn while the item is on Auto
+		void                                     ListenChoices(void (*a_changed)());                                 // data load: called when the choices change, main thread inside the fading pass's lock - only note it
 		void                                     Release();                                                          // every light back as its owner left it (a load)
 		void                                     Render();                                                           // the Choose Your Own Color list
 		[[nodiscard]] bool                       Unread() noexcept;                                                  // any thread: the file is there and was not read whole

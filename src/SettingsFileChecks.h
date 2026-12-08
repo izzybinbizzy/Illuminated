@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <string>
 #include <system_error>
@@ -15,7 +16,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 23;
+	inline constexpr int kCount = 30;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -52,11 +53,18 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xE9").text == "A=\xC3\xA9");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3\xA9").text == "A=\xC3\xA9");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3").text == "A=\xC3\x83");
-		// the 8-bit text is Windows-1252: 0x80 is the euro sign, an unused byte (0x81) keeps its code point; a UTF-8 mark on bytes
-		// that are not UTF-8 is a damaged file, never read as 8-bit text
+		// the 8-bit text is Windows-1252: 0x80 is the euro sign, an unused byte (0x81) keeps its code point
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x80").text == "A=\xE2\x82\xAC");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x81\xE9").text == "A=\xC2\x81\xC3\xA9");
-		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\n; \xC3").Unreadable());
+		// a UTF-8 mark on bytes that are not all UTF-8 (a Windows quote pasted into a note) is damaged: read, each such byte as U+FFFD,
+		// its values used and never written over; never read as 8-bit text (its mark would turn into letters)
+		const auto quoted = SettingsFile::Judge("\xEF\xBB\xBF[S]\n; \x93quoted\x94\nA=1");
+		SETTINGSFILE_CHECK(quoted.Damaged() && quoted.Unreadable() && quoted.text == "\xEF\xBB\xBF[S]\n; \xEF\xBF\xBDquoted\xEF\xBF\xBD\nA=1");
+		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\n; \xC3").text == "\xEF\xBB\xBF[S]\n; \xEF\xBF\xBD");
+		SETTINGSFILE_CHECK(!SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=\xC3\xA9").Unreadable());
+		// a UTF-8 mark wins over the UTF-16 guess: its zero bytes, laid out the way UTF-16's fall, make it damaged, never UTF-16
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xEF\xBB\xBF\x41\x00\x42", 6)).Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xEF\xBB\xBF\x00\x41\x00\x3D\x00\x31\x00", 10)).Unreadable());
 		// on the disk: no file is absent, never unreadable; a file is read whole, UTF-16 too, at any size; a folder in its place is
 		// unreadable. A folder this run made itself, so two runs at once never share or remove each other's files
 		std::filesystem::path folder;
@@ -94,6 +102,15 @@ namespace SettingsFileChecks
 		}
 		const auto bigRead = SettingsFile::Whole(folder / "big.ini");
 		SETTINGSFILE_CHECK(bigRead.state == State::kRead && bigRead.text == big);
+		// a text written whole: the bytes as they are, or each line end as two bytes in text mode; a folder that is not there gives the
+		// failed step's cause, never 0
+		const auto bytesOf = [](const std::filesystem::path& a_path) {
+			std::ifstream in(a_path, std::ios::binary);
+			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		};
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "lf.ini", "[S]\nA=1\n", false) == 0 && bytesOf(folder / "lf.ini") == "[S]\nA=1\n");
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "crlf.ini", "[S]\nA=1\n", true) == 0 && bytesOf(folder / "crlf.ini") == "[S]\r\nA=1\r\n");
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "no folder" / "x.ini", "A=1\n", true) != 0);
 		std::filesystem::remove_all(folder, ec);
 	}
 

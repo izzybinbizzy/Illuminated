@@ -12,6 +12,7 @@
 #ifndef NOMINMAX
 #	define NOMINMAX  // the build defines it too (xmake.lua)
 #endif
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <utility>
@@ -61,6 +62,8 @@ namespace Plugin
 		// "Default to ENB Light Settings" sits under the Version heading, greyed where it does nothing: ENB Light not loaded, or
 		// Vanilla, which draws no ENB light
 		constexpr std::string_view kYieldENBId = "IlluminatedYieldENBLight";
+		// the hand shadow style means nothing while her lights cast no shadow
+		constexpr std::string_view kHandShadowsId = "IlluminatedHandShadowStyle";
 		constexpr std::string_view kVersionGroup = "Version";  // lagen.py: the first heading on Lights
 
 		bool YieldUsable() { return ENBLightLoaded() && LightingFound() != Lighting::kVanilla; }
@@ -175,7 +178,7 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			const bool greyed = a_s.id == kYieldENBId && !YieldUsable();
+			const bool greyed = (a_s.id == kYieldENBId && !YieldUsable()) || (a_s.id == kHandShadowsId && !HandAndStaffShadows());
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
 				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however
@@ -260,8 +263,8 @@ namespace Plugin
 			std::vector<std::pair<std::string, UserPreset>> out;
 			const auto                                      file = SettingsFile::Whole(PresetsPath());
 			if (file.Unreadable() && !gPresetsUnread.exchange(true)) {
-				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is",
-					Fade::PathText(PresetsPath()), file.why);
+				SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is",
+					Fade::PathText(PresetsPath()), file.why, file.Damaged() ? "its presets are read, but " : "");
 			}
 			std::istringstream in(file.text);
 			std::string        line;
@@ -306,14 +309,10 @@ namespace Plugin
 			std::error_code ec;
 			fs::create_directories(PresetsPath().parent_path(), ec);
 			const auto tmp = fs::path(PresetsPath()).concat(".tmp");
-			{
-				std::ofstream out(tmp, std::ios::trunc);
-				out << text.str();
-				if (!out.flush()) {
-					SKSE::log::warn("presets: {} could not be written", Fade::PathText(PresetsPath()));
-					fs::remove(tmp, ec);
-					return;
-				}
+			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+				SKSE::log::warn("presets: {} could not be written ({})", Fade::PathText(PresetsPath()), SettingsFile::Cause(cause));
+				fs::remove(tmp, ec);
+				return;
 			}
 			fs::rename(tmp, PresetsPath(), ec);
 			if (ec) {
@@ -529,8 +528,14 @@ namespace Plugin
 			float            column{ 0.0f };  // where a dropdown beside its switch stands: a second one goes under it
 			bool             beside{ false };
 			std::string      sub;
-			for (const std::size_t i : gOrder[a_page]) {
-				auto& s = settings[i];
+			// on Configs a switch's sliders sit behind a Settings button on its line (CLAUDE.md, BEHIND A SETTINGS BUTTON); a
+			// dropdown that follows one of them still stands beside the button
+			const bool                    behindButton = page == "Configs";
+			std::vector<std::string_view> hidden;
+			const auto&                   order = gOrder[a_page];
+			for (std::size_t at = 0; at < order.size(); ++at) {
+				const std::size_t i = order[at];
+				auto&             s = settings[i];
 				if (s.group != group) {
 					if (s.group != kVersionGroup) {
 						presets();
@@ -552,11 +557,45 @@ namespace Plugin
 					}
 				}
 				const bool wasBeside = std::exchange(beside, false);
-				if (!s.follows.empty()) {
+				if (s.follows.empty()) {
+					hidden.clear();
+				} else {
 					if (!SettingAvailable(s)) {
 						continue;
 					}
-					if (s.follows == drawn) {  // beside the setting it follows; on its own line when that one is not installed
+					if (behindButton && s.isSlider && s.follows == drawn) {
+						// this slider and the sliders right after it that follow the same switch or one of these sliders
+						std::vector<std::size_t> inPopup{ i };
+						hidden.assign({ std::string_view(s.id) });
+						std::size_t next = at + 1;
+						for (; next < order.size(); ++next) {
+							const auto& n = settings[order[next]];
+							if (!n.isSlider || (n.follows != drawn && !std::ranges::contains(hidden, std::string_view(n.follows)))) {
+								break;
+							}
+							hidden.push_back(n.id);
+							if (SettingAvailable(n)) {
+								inPopup.push_back(order[next]);
+							}
+						}
+						ImGuiMCP::SameLine(0.0f, 24.0f);
+						ImGuiMCP::PushID(s.id.c_str());
+						if (ImGuiMCP::SmallButton(T("Settings"))) {
+							ImGuiMCP::OpenPopup("sliders");
+						}
+						MenuStyle::Tip(T("Opens this option's brightness settings."));
+						if (ImGuiMCP::BeginPopup("sliders")) {
+							for (const std::size_t k : inPopup) {
+								ImGuiMCP::SetNextItemWidth(220.0f);
+								DrawSetting(k, settings[k]);
+							}
+							ImGuiMCP::EndPopup();
+						}
+						ImGuiMCP::PopID();
+						at = next - 1;
+						continue;  // drawn stays the switch: a dropdown after the sliders still stands beside the button
+					}
+					if (s.follows == drawn || std::ranges::contains(hidden, std::string_view(s.follows))) {  // beside the setting it follows; on its own line when that one is not installed
 						if (wasBeside) {
 							ImGuiMCP::SetCursorPosX(column);
 						} else {
@@ -658,6 +697,12 @@ namespace Plugin
 			SKSE::log::warn("settings name {} pages; the menu shows the first {}", gPages.size(), kMaxPages);
 			gPages.resize(kMaxPages);
 		}
+		// Praedy's Staves right below Configs: its own settings file is read after Settings.txt, which names Shadows after Configs
+		if (const auto praedy = std::ranges::find(gPages, kPraedyPage); praedy != gPages.end()) {
+			if (const auto configs = std::ranges::find(gPages, std::string_view{ "Configs" }); configs != gPages.end() && configs + 1 < praedy) {
+				std::rotate(configs + 1, praedy, praedy + 1);
+			}
+		}
 		for (std::size_t p = 0; p < gPages.size(); ++p) {
 			std::vector<std::size_t>      onPage;
 			std::vector<std::string_view> groups;
@@ -680,7 +725,7 @@ namespace Plugin
 		// Praedy's Staves only with Praedy's Staves AIO loaded (its settings file ships in the main download since the merge, so
 		// only its plugin says it is installed: "Praedy's StavesAIO..." - read off his install, the Legacy of the Dragonborn
 		// version -, or a Patch Hub patch, "Praedystaves..." / "PraedyStaves...", which needs it as a master - his "yes, fix it"
-		// 2026-10-18). The settings files name it after Configs (lagen.py MENU_PAGE_ORDER), so it lands right below Configs
+		// 2026-10-18). It was moved right below Configs above
 		const bool withPraedys = PraedyStavesLoaded();
 		gItemsAt = kMaxPages;
 		for (std::size_t i = 0; i < gPages.size(); ++i) {
