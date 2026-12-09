@@ -26,6 +26,9 @@
 #include "Plugin.h"
 #include "WardColor.h"
 
+#include <algorithm>
+#include <set>
+
 namespace Plugin
 {
 	namespace
@@ -505,23 +508,27 @@ namespace Plugin
 					}
 				}
 			}
-			std::size_t shieldExtras = 0;
+			// an effect is one record for every enchantment carrying it: one that an enchantment without the worn ward also carries
+			// keeps its art for that enchantment's sake
+			std::set<RE::EffectSetting*> companions;
+			std::set<RE::EffectSetting*> alone;
 			for (auto* ench : dh->GetFormArray<RE::EnchantmentItem>()) {
 				if (!ench) {
 					continue;
 				}
-				bool carries = false;
-				for (const auto* effect : ench->effects) {
-					carries = carries || (effect && wornEffects.contains(effect->baseEffect));
-				}
-				if (!carries) {
-					continue;
-				}
+				const bool carries = std::ranges::any_of(ench->effects,
+					[&wornEffects](const RE::Effect* a_effect) { return a_effect && wornEffects.contains(a_effect->baseEffect); });
 				for (auto* effect : ench->effects) {
 					auto* base = effect ? effect->baseEffect : nullptr;
-					if (base && !wornEffects.contains(base) && !castable.contains(base) && WearsWardArt(base) && Silence(base)) {
-						++shieldExtras;
+					if (base && !wornEffects.contains(base) && !castable.contains(base) && WearsWardArt(base)) {
+						(carries ? companions : alone).insert(base);
 					}
+				}
+			}
+			std::size_t shieldExtras = 0;
+			for (auto* base : companions) {
+				if (!alone.contains(base) && Silence(base)) {
+					++shieldExtras;
 				}
 			}
 			HoldWornModels();

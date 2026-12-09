@@ -1276,7 +1276,13 @@ namespace Plugin
 			c.form->fade = c.flicker ? c.startFade : c.startFade * kindScale;  // a flicker's Brightness is applied as it is written
 			c.form->data.radius = static_cast<std::uint32_t>(std::lround(static_cast<double>(c.startRadius) * reach / 100.0 * reachHere));
 			if (c.startCutoff > 0.0f) {
-				const float cutoff = std::clamp(c.startCutoff * LightKit::ReachCutoffFactor(kindScale, stretch * reachHere, c.startFade, c.startCutoff, LightKit::LightPlacerSize(c.form->data.fov)), kLowestCutoff, kHighestCutoff);
+				// a record that leaves its cutoff to the shader (exactly 1) is scaled from the cutoff the shader draws it at, and keeps
+				// its 1 while the sliders rest; a cutoff worked out stays under 1, which the shader would read as "none of its own"
+				const float made = LightKit::Isl::DrawnCutoff(c.startCutoff);
+				const float factor = LightKit::ReachCutoffFactor(kindScale, stretch * reachHere, c.startFade, made, LightKit::LightPlacerSize(c.form->data.fov));
+				const float cutoff = c.startCutoff == LightKit::Isl::kUnsetCutoff && factor == 1.0f ?
+				                         c.startCutoff :
+				                         std::clamp(made * factor, kLowestCutoff, LightKit::Isl::kHighestCutoff);
 				c.form->data.fallofExponent = cutoff;
 				if (lit != gLit.end()) {
 					std::lock_guard l{ gFlickerLock };

@@ -36,10 +36,23 @@ namespace DevBenchGlue
 	// written as null: the reply is always valid JSON
 	inline std::string Dump(const json& a_j) { return a_j.dump(-1, ' ', false, json::error_handler_t::replace); }
 
-	inline void Reply(void* a_sink, DevBenchAPI::WriteFn a_write, const json& a_j)
+	// the writer is called ONCE whatever happens: a text that cannot be built (no memory) becomes a fixed refusal, and a writer
+	// that throws keeps its throw here - a handler's catch that answered again would call the writer a second time
+	inline void Reply(void* a_sink, DevBenchAPI::WriteFn a_write, const json& a_j) noexcept
 	{
-		if (a_write)
-			a_write(a_sink, Dump(a_j).c_str());
+		if (!a_write)
+			return;
+		std::string text;
+		try {
+			text = Dump(a_j);
+		} catch (...) {
+			text.clear();
+		}
+		try {
+			a_write(a_sink, text.empty() ? R"({"ok":false,"error":"the reply could not be built"})" : text.c_str());
+		} catch (...) {
+			// called once: its throw ends here
+		}
 	}
 
 	// a refusal an agent can act on: what was wrong and the values that would have worked
@@ -116,7 +129,7 @@ namespace DevBenchGlue
 				promise->set_value(fn());
 			} catch (...) {
 				try {
-					promise->set_value(Refusal("the change failed on the main thread"));
+					promise->set_value(Refusal("the work failed on the main thread"));  // a read (inspect) or a change
 				} catch (...) {
 					// out of memory even for the refusal: the promise breaks and the caller reads no answer
 				}

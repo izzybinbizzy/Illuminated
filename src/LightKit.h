@@ -379,8 +379,8 @@ namespace LightKit
 	// the game's shadow scene node, which every light of ours is registered with (none before the world is up)
 	[[nodiscard]] inline RE::ShadowSceneNode* Scene() { return RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0]; }
 
-	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own (field of
-	// view 90, the one a shadowless light is given). a_shadow: an omni shadow caster, added as the game's GenDynamic adds a light
+	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own. a_shadow:
+	// an omni shadow caster, added as the game's GenDynamic adds a light
 	// record with the omni shadow flag (her hand and staff shadow carriers, HandMerge.h; RELight's Candlelight with the Bottled
 	// Shaders shadow download). a_portalStrict false: a row that lets its light through portals. nullptr when the scene refused
 	// it - the caller then detaches it. Main thread.
@@ -394,7 +394,8 @@ namespace LightKit
 		params.affectLand = true;
 		params.affectWater = true;
 		params.neverFades = true;
-		params.fov = a_shadow ? 6.2831855f : 90.0f;  // an omni shadow caster sees all round
+		// in radians, read only for a shadow light (AddLight, Signatures 106326): two pi, so a shadow caster sees all round
+		params.fov = 6.2831855f;
 		params.falloff = a_falloff;
 		params.nearDistance = 5.0f;
 		params.depthBias = 1.0f;

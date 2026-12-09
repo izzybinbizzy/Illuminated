@@ -17,6 +17,8 @@
 
 #include "DevBenchGlue.h"
 
+#include <iterator>
+
 namespace Fade
 {
 	namespace
@@ -48,6 +50,17 @@ namespace Fade
 			for (const auto& l : LightsNow()) {
 				out["lights"].push_back({ { "fade", l.fade }, { "base", l.base }, { "radius", l.radius }, { "frozen", l.frozen } });
 			}
+#ifdef FADE_DEBUG_PAGE
+			// which thread each write hook ran on so far: [main, other]
+			{
+				constexpr const char* kSites[] = { "referenceEffect", "caster", "shaderEffect", "fleshPlacer", "hudDraw" };
+				static_assert(std::size(kSites) == static_cast<std::size_t>(HookSite::kCount));
+				const auto threads = HookThreads();
+				for (std::size_t i = 0; i < threads.size(); ++i) {
+					out["hookThreads"][kSites[i]] = { { "main", threads[i][0] }, { "other", threads[i][1] } };
+				}
+			}
+#endif
 			const auto& p = PreviewState();
 			const auto  s = Config();
 			out["preview"] = p.on.load();

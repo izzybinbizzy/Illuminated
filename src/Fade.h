@@ -10,6 +10,10 @@
 #include "FadeSettingsText.h"
 #include "LightMath.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
 namespace Fade
 {
 	using LightKit::StringHash;  // LightMath.h: std::string keys looked up by std::string_view without a temporary string
@@ -32,7 +36,6 @@ namespace Fade
 	[[nodiscard]] Settings Config();                                           // a copy, safe from any thread
 	void                   WatchHands();                                       // data load: the events that wake the hands' pass
 	void                   WakeHands() noexcept;                               // any thread: the hands' pass runs next frame
-	void                   NoteActor3D(const RE::Actor* a_actor) noexcept;     // any thread: that actor's 3D came or went (each mod's own hook)
 	[[nodiscard]] bool     HandsAsleep() noexcept;                             // the hands' pass is asleep (DevBench)
 	[[nodiscard]] bool     ShaderGlowsWanted() noexcept;                       // a hand whose glow the shader update could fade
 	[[nodiscard]] bool     EffectsWanted() noexcept;                           // any thread: an effect's update has fading work
@@ -122,9 +125,26 @@ namespace Fade
 																														  // the effect's own model too
 	void AfterCaster(RE::ActorMagicCaster* a_caster);                                                                     // after a hand caster's update: Lights by Item's choices again on its lights
 	void AfterShaderEffect(RE::ShaderReferenceEffect* a_effect);                                                          // after the game animates an enchantment's shader
-	void ReapplyAll();                                                                                                    // after a cell's light animation: this frame's numbers again, every hand's
-	void Rebase(RE::NiPointLight* a_light, float a_ratio, float a_now);                                                   // the plugin's Brightness moved a steady light
-	void ReleaseAll();                                                                                                    // every light back as we found it
+#ifdef FADE_DEBUG_PAGE
+	// the testing DLL's count of which thread the game runs each write hook on (CodeRabbit's off-main-thread points): calls on
+	// the main thread and calls on any other, per site, read by inspect
+	enum class HookSite : std::uint8_t
+	{
+		kReferenceEffect,
+		kCaster,
+		kShaderEffect,
+		kFleshPlacer,
+		kHudDraw,
+		kCount
+	};
+	// [main, other] per site
+	using HookCounts = std::array<std::array<std::uint64_t, 2>, static_cast<std::size_t>(HookSite::kCount)>;
+	void                     NoteHookThread(HookSite a_site) noexcept;
+	[[nodiscard]] HookCounts HookThreads() noexcept;
+#endif
+	void ReapplyAll();                                                   // after a cell's light animation: this frame's numbers again, every hand's
+	void Rebase(RE::NiPointLight* a_light, float a_ratio, float a_now);  // the plugin's Brightness moved a steady light
+	void ReleaseAll();                                                   // every light back as we found it
 	// Lights by Item wrote this light (FadeItems.cpp, under gLock): the fading pass and Brightness keep their own base
 	void NoteItemWrite(RE::NiPointLight* a_light, float a_fadeBefore, float a_fadeAfter, const RE::NiColor& a_colorBefore,
 		const RE::NiColor& a_colorAfter);

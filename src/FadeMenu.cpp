@@ -870,6 +870,9 @@ namespace Fade
 		// always with Show at full charge - with no halo. Render thread: it reads only Hud().
 		void __stdcall RenderHud()
 		{
+#ifdef FADE_DEBUG_PAGE
+			NoteHookThread(HookSite::kHudDraw);
+#endif
 			using namespace ImGuiMCP;
 			static std::array<float, 2>      shown{ 0.0f, 0.0f };  // each side's fade, 0..1
 			static std::array<float, 2>      fill{ 1.0f, 1.0f };

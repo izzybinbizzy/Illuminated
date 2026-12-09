@@ -33,6 +33,41 @@ namespace Plugin
 		};
 		std::vector<SprayCopy> gCopies;
 
+		// a held spray is one projectile for the whole cast, its light made from the record once at the start: on a refresh the
+		// sprays in flight take the color and fade their record wears now, as a fresh cast would. The game stores the NiPointLight
+		// GenDynamic made there, though CommonLib types the field BSLight (plugin framework section 7). Main thread
+		void RepaintLiveSprays()
+		{
+			auto* manager = RE::Projectile::Manager::GetSingleton();
+			if (!manager) {
+				return;
+			}
+			std::vector<RE::ProjectileHandle> live;
+			{
+				RE::BSSpinLockGuard guard(manager->projectileLock);
+				live.reserve(manager->limited.size() + manager->unlimited.size());
+				live.insert(live.end(), manager->limited.begin(), manager->limited.end());
+				live.insert(live.end(), manager->unlimited.begin(), manager->unlimited.end());
+			}
+			for (const auto& handle : live) {
+				const auto  ref = handle.get();
+				auto*       flying = ref ? ref->As<RE::Projectile>() : nullptr;
+				const auto* base = flying ? flying->GetProjectileBase() : nullptr;
+				const auto* worn = base ? base->data.light : nullptr;
+				if (!worn || std::ranges::find(gCopies, base, &SprayCopy::proj) == gCopies.end()) {
+					continue;
+				}
+				auto* light = netimmerse_cast<RE::NiPointLight*>(reinterpret_cast<RE::NiObject*>(flying->GetProjectileRuntimeData().light.get()));
+				if (!light) {
+					continue;
+				}
+				const auto turn = LightKit::Turn();
+				auto&      data = light->GetLightRuntimeData();
+				data.diffuse = { worn->data.color.red / 255.0f, worn->data.color.green / 255.0f, worn->data.color.blue / 255.0f };
+				data.fade = worn->fade;
+			}
+		}
+
 		// 64-bit: a marker's shift may be any int, and a channel plus INT_MAX must not overflow before the clamp (CodeRabbit, #26)
 		std::uint8_t Clamp255(std::int64_t a_value)
 		{
@@ -212,6 +247,7 @@ namespace Plugin
 				s.proj->data.light = ChosenLightOf(s.proj, s.proj->data.light, *choice);
 			}
 		}
+		RepaintLiveSprays();
 #ifdef FADE_DEBUG_PAGE
 		// a held Frostbite after a Frost Art switch still wore the old pick's color in game while every refresh ran: one line
 		// per family says what its copies hold now, so the log tells "the copy did not change" from "the game did not take

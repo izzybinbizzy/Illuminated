@@ -158,8 +158,8 @@ namespace Plugin
 			Follow(a_kept);
 			RE::NiUpdateData update{};
 			light->Update(update);
-			// a light on her goes through doorways with her: portal strict, it lit only the room's own meshes, never her or the
-			// people beside her indoors
+			// never portal strict, whatever its row says: every art light rides a body or a weapon through doorways, and portal strict
+			// it lit only the room's own meshes, never her or the people beside her indoors
 			auto* bs = LightKit::AddToScene(a_scene, light, 1.0f, false);
 			if (!bs) {
 				a_root->DetachChild(light);
