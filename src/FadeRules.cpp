@@ -218,9 +218,12 @@ namespace Fade
 				// read whole at any size (UTF-16 turned into UTF-8); a file that cannot be read, or whose reading fails part way (memory
 				// included), is named with its reason and the next file is read
 				const auto read = SettingsFile::Whole(path);
-				if (read.Unreadable()) {
+				if (read.Unreadable() && !read.Damaged()) {
 					loaded.problems.push_back(file + ": could not be read (" + std::string(read.why) + ")");
 					continue;
+				}
+				if (read.Damaged()) {
+					loaded.problems.push_back(file + ": " + std::string(read.why) + " - its rules are read");
 				}
 				// gone since the folder was read (moved or removed): named as not read, never handed on as an empty file
 				if (read.state == SettingsFile::State::kAbsent) {

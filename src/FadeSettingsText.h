@@ -8,7 +8,8 @@
 //   [Settings]
 //   Defaults=2                a stamp, not a setting: the defaults the file was brought to. A file stamped below 2 (or
 //                             not at all) that set Curve or ReachFollows is moved once to Curve=0 / ReachFollows=100;
-//                             either way it is saved with the stamp. A stamp above this build's is kept (and logged)
+//                             either way it is saved with the stamp. A stamp above this build's is kept (and logged);
+//                             a damaged file is never moved
 //   Enabled=1
 //   EmptyBrightness=10        percent, 0 to 50 - what is left of the light at 0% charge
 //   Curve=0                   0 linear, 1 gentle (stays bright longer)
@@ -276,8 +277,9 @@ namespace Fade
 			std::vector<std::string> problems;        // "Key=value: why", for the log
 		};
 
-		// reads the [Settings] lines into a_s; a line that cannot be used keeps the default and is reported
-		inline ReadResult Read(std::istream& a_in, Settings& a_s)
+		// reads the [Settings] lines into a_s; a line that cannot be used keeps the default and is reported. A damaged file (a few
+		// letters that are not UTF-8) is never moved: its stamp may be the line that was damaged, so its values stay as written
+		inline ReadResult Read(std::istream& a_in, Settings& a_s, bool a_damaged)
 		{
 			ReadResult  r;
 			bool        versioned = false, setFade = false;  // setFade: the file set Curve or ReachFollows
@@ -329,7 +331,7 @@ namespace Fade
 					++r.taken;
 				}
 			}
-			if (r.taken == 0) {
+			if (r.taken == 0 || a_damaged) {
 				return r;
 			}
 			// a file from before a defaults change is moved once, one step per version, so a later pick of the player stays
@@ -348,6 +350,8 @@ namespace Fade
 			r.moved = a_s.defaults != stamped || a_s.tuning.curve != curve || a_s.tuning.reachFollows != reach;
 			return r;
 		}
+
+		inline ReadResult Read(std::istream& a_in, Settings& a_s) { return Read(a_in, a_s, false); }
 
 		// The file to read: a_path, or - while a_path is not there yet - the same file under the mod's old name (RELight - Spell
 		// Lighting NG kept its settings as RelightSpellAddon up to 2.5). The old file is only ever read - never written, moved or

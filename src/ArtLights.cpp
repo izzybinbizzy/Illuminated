@@ -137,32 +137,10 @@ namespace Plugin
 		// this frame's numbers of the record onto our light
 		void Follow(Kept& a_kept)
 		{
-			const auto        turn = LightKit::Turn();
-			auto&             data = a_kept.light->GetLightRuntimeData();
 			const auto&       c = a_kept.record->data.color;
 			const RE::NiColor own{ c.red / 255.0f, c.green / 255.0f, c.blue / 255.0f };
-			data.diffuse = a_kept.hue ? LightKit::FleshFx::Shown(*a_kept.hue, own) : own;
-			data.fade = RecordFadeNow(a_kept.record, a_kept.light.get()) * a_kept.fec;
-			const float radius = (std::max)(static_cast<float>(a_kept.record->data.radius), 1.0f);
-			const bool  isl = InverseSquare() && (a_kept.record->data.flags.underlying() & LightKit::kRecordInverseSquare) != 0;
-			// an inverse-square record's field of view is its row's size (RecordLights.cpp): the peak goes by 1 / size^2
-			data.radius.z = isl ? LightKit::LightPlacerSize(a_kept.record->data.fov) : LightKit::kLightSize;
-			if (data.radius.x != radius) {
-				data.radius.x = radius;
-				data.radius.y = radius;
-				a_kept.light->SetLightAttenuation(radius);
-			}
-			if (InverseSquare()) {
-				// after SetLightAttenuation, which writes the same two words: a light of our own, its words written whole (LightKit.h);
-				// the record's cutoff when it is an inverse-square light, else the cutoff that reaches its radius at this fade (a
-				// plain record's falloff exponent is no cutoff)
-				LightKit::Isl::SetOwn(a_kept.light.get());
-				LightKit::Isl::SetCutoff(a_kept.light.get(), isl ? a_kept.record->data.fallofExponent : LightKit::CutoffFor(data.fade, radius), 0.01f, 1.0f);
-			} else if (LightLimitFix()) {
-				LightKit::Isl::SetOwnLinear(a_kept.light.get());
-			} else {
-				data.ambient = { data.diffuse.red * kAmbient, data.diffuse.green * kAmbient, data.diffuse.blue * kAmbient };
-			}
+			DressAsRecord(a_kept.light.get(), a_kept.record, a_kept.hue ? LightKit::FleshFx::Shown(*a_kept.hue, own) : own,
+				RecordFadeNow(a_kept.record, a_kept.light.get()) * a_kept.fec);
 		}
 
 		bool Make(Kept& a_kept, RE::NiNode* a_root, const RE::TESObjectLIGH* a_record, RE::ShadowSceneNode* a_scene)
@@ -180,8 +158,8 @@ namespace Plugin
 			Follow(a_kept);
 			RE::NiUpdateData update{};
 			light->Update(update);
-			// a light on her goes through doorways with her: portal strict, it lit only the room's own meshes, never her or the
-			// people beside her indoors
+			// never portal strict, whatever its row says: every art light rides a body or a weapon through doorways, and portal strict
+			// it lit only the room's own meshes, never her or the people beside her indoors
 			auto* bs = LightKit::AddToScene(a_scene, light, 1.0f, false);
 			if (!bs) {
 				a_root->DetachChild(light);
@@ -559,19 +537,6 @@ namespace Plugin
 			}
 		}
 
-		// the game draws an art's 3D: neither it nor a node above it culled (a hand art the game hides while the hands are down
-		// would otherwise keep our light on her with nothing drawn)
-		[[nodiscard]] bool Drawn(const RE::NiAVObject* a_3d)
-		{
-			std::size_t depth = 0;
-			for (const auto* object = a_3d; object && depth < 64; object = object->parent, ++depth) {
-				if (object->GetAppCulled()) {
-					return false;
-				}
-			}
-			return true;
-		}
-
 		// one effect: its light kept while a row lights it now; true while it is to be visited again before the next walk (an art
 		// a row lights waits there for its 3D, or until the game draws it; a flesh shader - KeepFlesh)
 		bool Visit(RE::BSTempEffect* a_effect, RE::PlayerCharacter* a_player)
@@ -586,7 +551,8 @@ namespace Plugin
 				if (!record) {
 					return false;
 				}
-				if (art->artObject3D && Drawn(art->artObject3D.get())) {
+				// only while something of the art is drawn: a hand art the game hides, an equip art whose emitters stop with her hands down
+				if (art->artObject3D && LightKit::ArtSeen(art->artObject3D.get())) {
 					const RE::NiAVObject* hand = nullptr;
 					gToKeep.push_back({ art, RE::NiPointer<RE::NiAVObject>(ArtNode(art, hand)), record, art->target.get().get() == a_player });
 					const auto  target = hand ? art->target.get() : RE::NiPointer<RE::TESObjectREFR>{};
@@ -606,6 +572,34 @@ namespace Plugin
 			gArts.clear();
 			gWeaponWants.clear();
 			gArtLook.store(true, std::memory_order_relaxed);  // every effect walked at the next pass
+		}
+	}
+
+	void DressAsRecord(RE::NiPointLight* a_light, const RE::TESObjectLIGH* a_record, const RE::NiColor& a_color, float a_fade)
+	{
+		const auto turn = LightKit::Turn();
+		auto&      data = a_light->GetLightRuntimeData();
+		data.diffuse = a_color;
+		data.fade = a_fade;
+		const float radius = (std::max)(static_cast<float>(a_record->data.radius), 1.0f);
+		const bool  isl = InverseSquare() && (a_record->data.flags.underlying() & LightKit::kRecordInverseSquare) != 0;
+		// an inverse-square record's field of view is its row's size (RecordLights.cpp): the peak goes by 1 / size^2
+		data.radius.z = isl ? LightKit::LightPlacerSize(a_record->data.fov) : LightKit::kLightSize;
+		if (data.radius.x != radius) {
+			data.radius.x = radius;
+			data.radius.y = radius;
+			a_light->SetLightAttenuation(radius);
+		}
+		if (InverseSquare()) {
+			// after SetLightAttenuation, which writes the same two words: a light of our own, its words written whole (LightKit.h);
+			// the record's cutoff when it is an inverse-square light, else the cutoff that reaches its radius at this fade (a
+			// plain record's falloff exponent is no cutoff)
+			LightKit::Isl::SetOwn(a_light);
+			LightKit::Isl::SetCutoff(a_light, isl ? a_record->data.fallofExponent : LightKit::CutoffFor(data.fade, radius), 0.01f, 1.0f);
+		} else if (LightLimitFix()) {
+			LightKit::Isl::SetOwnLinear(a_light);
+		} else {
+			data.ambient = { data.diffuse.red * kAmbient, data.diffuse.green * kAmbient, data.diffuse.blue * kAmbient };
 		}
 	}
 

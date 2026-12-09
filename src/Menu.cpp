@@ -12,6 +12,7 @@
 #ifndef NOMINMAX
 #	define NOMINMAX  // the build defines it too (xmake.lua)
 #endif
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <utility>
@@ -61,6 +62,8 @@ namespace Plugin
 		// "Default to ENB Light Settings" sits under the Version heading, greyed where it does nothing: ENB Light not loaded, or
 		// Vanilla, which draws no ENB light
 		constexpr std::string_view kYieldENBId = "IlluminatedYieldENBLight";
+		// the hand shadow style means nothing while her lights cast no shadow
+		constexpr std::string_view kHandShadowsId = "IlluminatedHandShadowStyle";
 		constexpr std::string_view kVersionGroup = "Version";  // lagen.py: the first heading on Lights
 
 		bool YieldUsable() { return ENBLightLoaded() && LightingFound() != Lighting::kVanilla; }
@@ -175,7 +178,7 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			const bool greyed = a_s.id == kYieldENBId && !YieldUsable();
+			const bool greyed = (a_s.id == kYieldENBId && !YieldUsable()) || (a_s.id == kHandShadowsId && !HandAndStaffShadows());
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
 				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however
@@ -253,15 +256,21 @@ namespace Plugin
 
 		// the file is there and was not read whole: a save of this session's presets would write over the player's others
 		std::atomic_bool gPresetsUnread{ false };
+		// every such read held only a few letters that are not UTF-8: its presets are read
+		std::atomic_bool gPresetsDamaged{ false };
 
 		// every preset in the file, by section "<lighting>|<name>", in file order
 		std::vector<std::pair<std::string, UserPreset>> ReadPresets()
 		{
 			std::vector<std::pair<std::string, UserPreset>> out;
 			const auto                                      file = SettingsFile::Whole(PresetsPath());
-			if (file.Unreadable() && !gPresetsUnread.exchange(true)) {
-				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is",
-					Fade::PathText(PresetsPath()), file.why);
+			if (file.Unreadable()) {
+				const bool before = gPresetsUnread.exchange(true);
+				gPresetsDamaged = file.Damaged() && (!before || gPresetsDamaged);
+				if (!before) {
+					SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is",
+						Fade::PathText(PresetsPath()), file.why, file.Damaged() ? "its presets are read, but " : "");
+				}
 			}
 			std::istringstream in(file.text);
 			std::string        line;
@@ -306,14 +315,10 @@ namespace Plugin
 			std::error_code ec;
 			fs::create_directories(PresetsPath().parent_path(), ec);
 			const auto tmp = fs::path(PresetsPath()).concat(".tmp");
-			{
-				std::ofstream out(tmp, std::ios::trunc);
-				out << text.str();
-				if (!out.flush()) {
-					SKSE::log::warn("presets: {} could not be written", Fade::PathText(PresetsPath()));
-					fs::remove(tmp, ec);
-					return;
-				}
+			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+				SKSE::log::warn("presets: {} could not be written ({})", Fade::PathText(PresetsPath()), SettingsFile::Cause(cause));
+				fs::remove(tmp, ec);
+				return;
 			}
 			fs::rename(tmp, PresetsPath(), ec);
 			if (ec) {
@@ -402,7 +407,7 @@ namespace Plugin
 				const char* tip;
 				int         brightness, reach, flicker, hands, streams;
 			};
-			// no color look with them (no Light colors pick - CLAUDE.md): every light keeps its own color
+			// no color look with them (no Light colors pick): every light keeps its own color
 			const Preset presets[] = {
 				{ T("Subtle"), T("Softer lights that stay close to the spell."), 75, 80, 1, -1, -1 },
 				{ T("Default"), T("Every light as it was made."), 100, 100, 1, 0, 1 },
@@ -486,17 +491,31 @@ namespace Plugin
 			const MenuStyle::Page style;
 			const auto&           page = gPages[a_page];
 			// a settings file held unread, one line each: only what is saved to that file stays unsaved this session, the rest saves
-			if (IniUnread()) {
+			if (IniDamaged()) {
+				MenuStyle::Warning(T("The settings file has a few letters that are not UTF-8 text (the log names it). Its readable values are used, and a damaged value is skipped, so that setting keeps the value it already had (its default when nothing set it before). Changes to the menu's settings work only for this session and are not saved, and the file is left as it was. Fix those letters, save the file as UTF-8 and restart the game to save changes again."));
+			} else if (IniUnread()) {
 				MenuStyle::Warning(T("The settings file could not be read (the log names it). Changes to the menu's settings work this session but are not saved, and the file is left as it was."));
 			}
-			if (gPresetsUnread) {
+			if (gPresetsDamaged) {
+				MenuStyle::Warning(T("The presets file has a few letters that are not UTF-8 text. Its readable presets are used. Presets saved or deleted here work only for this session and are not saved, and the file is left as it was. Fix those letters, save the file as UTF-8 and restart the game to save presets again."));
+			} else if (gPresetsUnread) {
 				MenuStyle::Warning(T("The presets file could not be read. Presets saved or deleted here work this session but are not saved, and the file is left as it was."));
 			}
-			if (Fade::FadingUnread()) {
+			if (Fade::FadingDamaged()) {
+				MenuStyle::Warning(T("The Fading file has a few letters that are not UTF-8 text. Its readable values are used, and a damaged value is skipped, so that setting keeps the value it already had (its default when nothing set it before). Changes on the Fading and HUD pages work only for this session and are not saved, and the file is left as it was. Fix those letters, save the file as UTF-8 and restart the game to save changes again."));
+			} else if (Fade::FadingUnread()) {
 				MenuStyle::Warning(T("The Fading file could not be read. Changes on the Fading and HUD pages work this session but are not saved, and the file is left as it was."));
 			}
-			if (Fade::Items::Unread()) {
+			if (Fade::Items::Damaged()) {
+				MenuStyle::Warning(T("The Choose Your Own Color file has a few letters that are not UTF-8 text. Its readable colors are used. Colors picked there work only for this session and are not saved, and the file is left as it was. Fix those letters, save the file as UTF-8 and restart the game to save colors again."));
+			} else if (Fade::Items::Unread()) {
 				MenuStyle::Warning(T("The Choose Your Own Color file could not be read. Colors picked there work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::Tuning::Damaged()) {
+				MenuStyle::Warning(T("An Advanced Settings file of this mod has a few letters that are not UTF-8 text (the log names it). Its readable values are used, and a damaged value is skipped, so that setting keeps the value it already had (its default when nothing set it before). The file is left as it was. Fix those letters, save the file as UTF-8 and restart the game to clear this."));
+			}
+			if (const auto unread = Fade::Tuning::Unread(); !unread.empty()) {
+				MenuStyle::Warning(Translation::Fill(T("An Advanced Settings file of this mod could not be read: {}. Its values are not used this session, and the file is left as it was."), unread).c_str());
 			}
 			// no status lines here (the Version heading shows the lighting found; devbench and the log still say it); CS Light
 			// loaded stays one warning line, its how-to in the hover text. The Version heading (the lighting found + "Default to
@@ -529,8 +548,14 @@ namespace Plugin
 			float            column{ 0.0f };  // where a dropdown beside its switch stands: a second one goes under it
 			bool             beside{ false };
 			std::string      sub;
-			for (const std::size_t i : gOrder[a_page]) {
-				auto& s = settings[i];
+			// on Configs a switch's sliders sit behind a Settings button on its line; a dropdown that follows one of them still
+			// stands beside the button
+			const bool                    behindButton = page == "Configs";
+			std::vector<std::string_view> hidden;
+			const auto&                   order = gOrder[a_page];
+			for (std::size_t at = 0; at < order.size(); ++at) {
+				const std::size_t i = order[at];
+				auto&             s = settings[i];
 				if (s.group != group) {
 					if (s.group != kVersionGroup) {
 						presets();
@@ -552,11 +577,46 @@ namespace Plugin
 					}
 				}
 				const bool wasBeside = std::exchange(beside, false);
-				if (!s.follows.empty()) {
+				if (s.follows.empty()) {
+					hidden.clear();
+				} else {
 					if (!SettingAvailable(s)) {
 						continue;
 					}
-					if (s.follows == drawn) {  // beside the setting it follows; on its own line when that one is not installed
+					if (behindButton && s.isSlider && s.follows == drawn) {
+						// this slider and the sliders right after it that follow the same switch or one of these sliders
+						std::vector<std::size_t> inPopup{ i };
+						hidden.assign({ std::string_view(s.id) });
+						std::size_t next = at + 1;
+						for (; next < order.size(); ++next) {
+							const auto& n = settings[order[next]];
+							// a slider under another heading leaves the popup, so the normal loop draws that heading above it
+							if (!n.isSlider || n.group != s.group || n.sub != s.sub || (n.follows != drawn && !std::ranges::contains(hidden, std::string_view(n.follows)))) {
+								break;
+							}
+							hidden.push_back(n.id);
+							if (SettingAvailable(n)) {
+								inPopup.push_back(order[next]);
+							}
+						}
+						ImGuiMCP::SameLine(0.0f, 24.0f);
+						ImGuiMCP::PushID(s.id.c_str());
+						if (ImGuiMCP::SmallButton(T("Settings"))) {
+							ImGuiMCP::OpenPopup("sliders");
+						}
+						MenuStyle::Tip(T("Opens this option's brightness settings."));
+						if (ImGuiMCP::BeginPopup("sliders")) {
+							for (const std::size_t k : inPopup) {
+								ImGuiMCP::SetNextItemWidth(220.0f);
+								DrawSetting(k, settings[k]);
+							}
+							ImGuiMCP::EndPopup();
+						}
+						ImGuiMCP::PopID();
+						at = next - 1;
+						continue;  // drawn stays the switch: a dropdown after the sliders still stands beside the button
+					}
+					if (s.follows == drawn || std::ranges::contains(hidden, std::string_view(s.follows))) {  // beside the setting it follows; on its own line when that one is not installed
 						if (wasBeside) {
 							ImGuiMCP::SetCursorPosX(column);
 						} else {
@@ -658,6 +718,12 @@ namespace Plugin
 			SKSE::log::warn("settings name {} pages; the menu shows the first {}", gPages.size(), kMaxPages);
 			gPages.resize(kMaxPages);
 		}
+		// Praedy's Staves right below Configs: its own settings file is read after Settings.txt, which names Shadows after Configs
+		if (const auto praedy = std::ranges::find(gPages, kPraedyPage); praedy != gPages.end()) {
+			if (const auto configs = std::ranges::find(gPages, std::string_view{ "Configs" }); configs != gPages.end() && configs + 1 < praedy) {
+				std::rotate(configs + 1, praedy, praedy + 1);
+			}
+		}
 		for (std::size_t p = 0; p < gPages.size(); ++p) {
 			std::vector<std::size_t>      onPage;
 			std::vector<std::string_view> groups;
@@ -680,7 +746,7 @@ namespace Plugin
 		// Praedy's Staves only with Praedy's Staves AIO loaded (its settings file ships in the main download since the merge, so
 		// only its plugin says it is installed: "Praedy's StavesAIO..." - read off his install, the Legacy of the Dragonborn
 		// version -, or a Patch Hub patch, "Praedystaves..." / "PraedyStaves...", which needs it as a master - his "yes, fix it"
-		// 2026-10-18). The settings files name it after Configs (lagen.py MENU_PAGE_ORDER), so it lands right below Configs
+		// 2026-10-18). It was moved right below Configs above
 		const bool withPraedys = PraedyStavesLoaded();
 		gItemsAt = kMaxPages;
 		for (std::size_t i = 0; i < gPages.size(); ++i) {

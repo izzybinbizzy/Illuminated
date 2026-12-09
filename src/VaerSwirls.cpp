@@ -26,6 +26,11 @@
 
 #include "Plugin.h"
 
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <span>
+
 namespace Plugin
 {
 	namespace
@@ -209,32 +214,78 @@ namespace Plugin
 			return low == "synthesis.esp" || low == "smashed patch.esp" || low.starts_with("bashed patch") || low == "merged patch.esp";
 		}
 
-		// The plugin that changed this effect last, when it knows VAER (VAEReborn.esp is one of its masters) - its change is
-		// deliberate and stays. Measured (his Precision magic trails report): VAER's own Vibrant Weapons patch
-		// (VAER_EAE.esp) takes the swirl off six fire / frost / shock effects and gives them the vanilla shader so Enchantment Art
-		// Extender dresses the weapon, and this pass was putting VAER's swirl back over it.
+		struct Visuals
+		{
+			RE::FormID shader{ 0 };
+			RE::FormID art{ 0 };
+
+			bool operator==(const Visuals&) const = default;
+		};
+
+		// the effect's enchant shader and enchant art as one plugin file writes them (its DATA: the shader at 36, the art at
+		// 116 - read back off VAEReborn.esp's records against VAER_VANILLA_FORMS), read through the game's own file calls at
+		// data load, as No Grass In Objects NG and Protean read a record the game does not keep (GPL-3.0, method only)
+		[[nodiscard]] std::optional<Visuals> VisualsIn(RE::TESFile* a_file, RE::EffectSetting* a_effect)
+		{
+			constexpr std::uint32_t kData = 'D' | 'A' << 8 | 'T' << 16 | 'A' << 24;
+			if (!a_file || !a_file->OpenTES(RE::NiFile::OpenMode::kReadOnly, false)) {
+				return std::nullopt;
+			}
+			std::optional<Visuals> out;
+			if (a_file->SeekForm(a_effect)) {
+				while (a_file->SeekNextSubrecord()) {
+					if (a_file->GetCurrentSubRecordType() != kData) {
+						continue;
+					}
+					std::array<std::uint32_t, 38> data{};
+					const auto                    size = (std::min)(a_file->GetCurrentSubRecordSize(), static_cast<std::uint32_t>(sizeof(data)));
+					if (size >= 120 && a_file->ReadData(data.data(), size)) {
+						const auto runtime = [a_file](std::uint32_t a_raw) { return a_raw ? a_file->GetRuntimeFormID(a_raw) : 0; };
+						out = Visuals{ runtime(data[36 / 4]), runtime(data[116 / 4]) };
+					}
+					break;
+				}
+			}
+			a_file->CloseTES(false);
+			return out;
+		}
+
+		// The plugin that changed this effect last, when it knows VAER (VAEReborn.esp is one of its masters) and set the effect's
+		// look itself - its change is deliberate and stays. Measured (his Precision magic trails report): VAER's own Vibrant Weapons
+		// patch (VAER_EAE.esp) takes the swirl off six fire / frost / shock effects and gives them the vanilla shader so Enchantment
+		// Art Extender dresses the weapon, and this pass was putting VAER's swirl back over it.
 		// A generated patch that won only carries an earlier plugin's change forward, so the judge is the newest plugin before it
 		// that is not one (RELight 2.2's code review: VAER_EAE.esp's change carried by Synthesis.esp is still VAER's own patch's).
-		[[nodiscard]] const RE::TESFile* VaerAwareChange(const RE::EffectSetting* a_effect)
+		// One that kept the shader and art of the plugin before it changed something else: the look is that plugin's, judged the same way; a
+		// record that cannot be read counts as set on purpose.
+		[[nodiscard]] const RE::TESFile* VaerAwareChange(RE::EffectSetting* a_effect)
 		{
 			const auto* files = a_effect ? a_effect->sourceFiles.array : nullptr;
 			if (!files) {
 				return nullptr;
 			}
 			for (auto n = files->size(); n-- > 0;) {
-				const auto* last = (*files)[n];
+				auto* last = (*files)[n];
 				if (!last || GeneratedPatch(last->fileName)) {
 					continue;
 				}
 				if (_stricmp(last->fileName, kVaerPlugin.data()) == 0) {
 					return nullptr;
 				}
-				for (std::uint32_t i = 0; last->masterPtrs && i < last->masterCount; ++i) {
-					if (const auto* master = last->masterPtrs[i]; master && _stricmp(master->fileName, kVaerPlugin.data()) == 0) {
-						return last;
+				const bool knowsVaer = std::ranges::any_of(std::span(last->masterPtrs, last->masterPtrs ? last->masterCount : 0),
+					[](const RE::TESFile* a_master) { return a_master && _stricmp(a_master->fileName, kVaerPlugin.data()) == 0; });
+				if (!knowsVaer) {
+					return nullptr;
+				}
+				if (auto* before = n > 0 ? (*files)[n - 1] : nullptr) {
+					const auto mine = VisualsIn(last, a_effect);
+					if (mine && mine == VisualsIn(before, a_effect)) {
+						SKSE::log::info("[VAER] {:08X}: {} keeps the enchant art and shader {} gave it", a_effect->GetFormID(),
+							last->fileName, before->fileName);
+						continue;
 					}
 				}
-				return nullptr;
+				return last;
 			}
 			return nullptr;
 		}

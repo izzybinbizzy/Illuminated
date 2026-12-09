@@ -51,12 +51,12 @@ namespace AdvancedLayout
 		{ "Vanilla and ENB", "Values used only without Community Shaders." },
 		{ "Performance", "Limits that keep big fights smooth." },
 		{ "HUD", "Where the charge gems sit on screen." },
-		// Arcane Overdrive's sections: after every other mod's, so none of theirs moves
-		{ "Overdrive", "How the Overdrive bar fills and drains, and how long Overdrive lasts." },
+		// Crossfire's sections: after every other mod's, so none of theirs moves
+		{ "Surge", "How the Surge bar fills and drains, and how long Surge lasts." },
 		{ "Heat", "How Heat climbs and cools, where its stages start, and the sweet spot." },
-		{ "Damage Bonus", "The damage bonus Heat and Overdrive give spells." },
+		{ "Damage Bonus", "The damage bonus Heat and Surge give spells." },
 		{ "Hand and Hit Lights", "How the hand lights grow and how bright a hit's afterglow is." },
-		{ "Spell Growth", "How much spells grow with the Overdrive bar and act wild when hot." },
+		{ "Spell Growth", "How much spells grow with the Surge bar and act wild when hot." },
 		{ "Scorch and Frost Marks", "The marks Overheating fire and frost spells leave on the ground." },
 		{ "Performance Preset", "Which effects the menu's Performance visual preset turns off: 1 off." },
 	} };

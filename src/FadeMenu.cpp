@@ -501,15 +501,21 @@ namespace Fade
 			std::set<std::string>             open;
 		};
 
-		// the HUD steps aside: a hiding menu is open, or the game is paused (SKSE Menu Framework's own window pauses it)
+		// the HUD steps aside: a hiding menu is open, or the game is paused (SKSE Menu Framework's own window pauses it), or the
+		// game's own HUD is hidden (the tm toggle and the HUD-hiding keys that use it). RE::UI's pause count and HUD flag are the main
+		// thread's: read there, live; a draw on any other thread (a loading screen's, census leg k2) takes the last main-thread reading
 		bool HideHud()
 		{
 			if (MenusHideHud()) {
 				return true;
 			}
-			// the game's own HUD hidden (the tm toggle and the HUD-hiding keys that use it) hides our gems too
-			auto* ui = RE::UI::GetSingleton();
-			return ui && (ui->GameIsPaused() || !ui->IsShowingMenus());
+			static std::atomic<bool> uiHides{ false };
+			const auto*              main = RE::Main::GetSingleton();
+			if (main && REX::W32::GetCurrentThreadId() == main->threadID) {
+				auto* ui = RE::UI::GetSingleton();
+				uiHides.store(ui && (ui->GameIsPaused() || !ui->IsShowingMenus()), std::memory_order_relaxed);
+			}
+			return uiHides.load(std::memory_order_relaxed);
 		}
 
 		// THE 3D SOUL GEM (detailed, yet cheap to draw). Pre-rendered in Blender by the mod's own render and
@@ -519,7 +525,7 @@ namespace Fade
 		// charge; three sizes, because the loader reads only the top mip (no mip maps), so a sheet squeezed far below its own
 		// size shimmers as the gem turns - the one nearest the drawn size is used (the gem's cell is drawn ~45 px tall at
 		// 1080p, ~60 at 1440p, ~90 at 4K at Gem size 100 %, up to ~225). BC7, ~0.9 MB in all, loaded on the render thread (the
-		// HUD callback, as Arcane Overdrive's bar sheets) the first time a gem shows - a sheet that did not load is tried again
+		// HUD callback, as Crossfire's old bar sheets) the first time a gem shows - a sheet that did not load is tried again
 		// a few times. Missing or wrong-sized sheets: the drawn gem below. The constants below are measured off the renders; the
 		// sheet tool refuses renders that no longer match kBody.
 		struct GemArt
@@ -870,6 +876,9 @@ namespace Fade
 		// always with Show at full charge - with no halo. Render thread: it reads only Hud().
 		void __stdcall RenderHud()
 		{
+#ifdef FADE_DEBUG_PAGE
+			NoteHookThread(HookSite::kHudDraw);
+#endif
 			using namespace ImGuiMCP;
 			static std::array<float, 2>      shown{ 0.0f, 0.0f };  // each side's fade, 0..1
 			static std::array<float, 2>      fill{ 1.0f, 1.0f };

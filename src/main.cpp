@@ -146,6 +146,7 @@ namespace
 		WatchWeaponGlows();     // a glowing weapon's light at the weapon's middle on every route (HerShadow.cpp)
 		WatchBurningBanners();  // Burn'em Banners: a burning banner's fire light where that mod gives none (Vanilla)
 		WatchRadiantBow();      // Radiant Bow: our lights on its bow and Sky Rune follow its color picks
+		WatchHerHands();        // the Flame Thrall's glow while put away, on every route (SheathedGlow.cpp)
 		if (cov.files == 0) {
 			SKSE::log::warn(
 				"no Illuminated configs were found under Data\\LightPlacer: passes 1 to 4 skipped (pass 0, VAER, the wards and "
@@ -195,6 +196,7 @@ namespace
 		DropBurningBanners();
 		ForgetDrawn();
 		DropHerShadow();
+		DropSheathedGlow();
 		DropStreamLights();
 		DropFleshRoots();
 		Fade::OnGameLoading();
@@ -278,12 +280,13 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// 14 bytes per 5-byte call site: the three Light Placer update wraps and Burn'em's burn start, and the shared Floor Light Fix's
+	// 14 bytes per 5-byte call site: the three Light Placer update wraps, Burn'em's burn start, the projectile light call
+	// (StreamLights.cpp MadeLight), and the shared Floor Light Fix's
 	// (AE 2 x 14, 1.5.97 its drain call alone); `trampoline check.py` counts them. VR writes none of them, so it asks for none
 	const bool vr = REL::Module::IsVR();
 	const bool ae = REL::Module::IsAE();
-	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : ae ? 4 * 14 + FloorLightFix::kTrampolineBytes :
-	                                                                        4 * 14 + FloorLightFix::kTrampolineBytes - 14 });
+	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : ae ? 5 * 14 + FloorLightFix::kTrampolineBytes :
+	                                                                        5 * 14 + FloorLightFix::kTrampolineBytes - 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {
 		return true;

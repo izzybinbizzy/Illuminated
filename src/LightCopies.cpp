@@ -146,6 +146,9 @@ namespace Plugin
 			float                  cutoff{ 0.0f };             // 0: not an inverse-square light
 			LightKind              kind{ LightKind::kOther };  // the strength beside Brightness its lights take
 			GroundElement::Element element{};                  // a ground spell's element: its [Ground Effects] strength
+			OptionSet              options{};                  // the options' Strength sliders it answers to
+			float                  optionNow{ 1.0f };          // their product as ApplyLightStrength last applied it
+			float                  optionBefore{ 1.0f };       // and before a slider moved: a steady light's ratio (Frame)
 		};
 		Fade::StringMap<Lit> gLit;
 
@@ -157,6 +160,7 @@ namespace Plugin
 			const RE::TESObjectCELL*        cell{ nullptr };            // where that reference was when the light was found
 			LightKind                       kind{ LightKind::kOther };  // its copy's: the strength it is scaled by
 			GroundElement::Element          element{};                  // its copy's ground element
+			const Lit*                      lit{ nullptr };             // its copy's entry: the option strengths applied
 			float                           written{ -1.0f };           // what the light held after our last write
 		};
 		std::unordered_map<const RE::NiPointLight*, Flicker> gFlickers;
@@ -229,7 +233,8 @@ namespace Plugin
 			auto& fade = a_flicker.light->GetLightRuntimeData().fade;
 			if (fade != a_flicker.written) {
 				// this frame's own value from Light Placer; a ground spell's element strength too
-				fade *= KindScale(a_flicker.kind) * (a_flicker.kind == LightKind::kGround ? GroundElement::StrengthOf(a_flicker.element) : 1.0f);
+				fade *= KindScale(a_flicker.kind) * (a_flicker.kind == LightKind::kGround ? GroundElement::StrengthOf(a_flicker.element) : 1.0f) *
+				        (a_flicker.lit ? a_flicker.lit->optionNow : 1.0f);
 			}
 			a_flicker.written = fade;
 		}
@@ -280,7 +285,7 @@ namespace Plugin
 				if (const auto* lit = a_light ? LitOf(*a_light) : nullptr; lit && lit->flicker) {
 					auto [it, added] = gFlickers.try_emplace(a_light);
 					if (added) {
-						it->second = { RE::NiPointer<RE::NiPointLight>(a_light), a_owner->GetFormID(), a_owner->GetParentCell(), lit->kind, lit->element };
+						it->second = { RE::NiPointer<RE::NiPointLight>(a_light), a_owner->GetFormID(), a_owner->GetParentCell(), lit->kind, lit->element, lit };
 						Index(it->second);
 					}
 					Scale(it->second);
@@ -325,13 +330,14 @@ namespace Plugin
 				if (!lit->flicker) {
 					// a light both lit and queued is scaled once (only on the frame a slider moved - a short list)
 					if (a_changed && std::ranges::find(a_moved, light, &Moved::light) == a_moved.end()) {
-						const float ratio = a_ratio[static_cast<std::size_t>(lit->kind)][static_cast<std::size_t>(lit->element)];
+						const float ratio = a_ratio[static_cast<std::size_t>(lit->kind)][static_cast<std::size_t>(lit->element)] *
+						                    (lit->optionBefore > 0.0f ? lit->optionNow / lit->optionBefore : 1.0f);
 						data.fade *= ratio;
 						a_moved.push_back({ light, data.fade, ratio });
 					}
 				} else if (auto [it, added] = gFlickers.try_emplace(light); added) {
 					const auto* owner = OwnerOf(light);
-					it->second = { RE::NiPointer<RE::NiPointLight>(light), owner ? owner->GetFormID() : 0, owner ? owner->GetParentCell() : nullptr, lit->kind, lit->element };
+					it->second = { RE::NiPointer<RE::NiPointLight>(light), owner ? owner->GetFormID() : 0, owner ? owner->GetParentCell() : nullptr, lit->kind, lit->element, lit };
 					Index(it->second);
 				}
 			}
@@ -499,6 +505,10 @@ namespace Plugin
 				}
 			}
 			if (changed) {
+				// each copy's option strengths as applied before this change: VisitList moves a steady light by now over before
+				for (auto& lit : gLit | std::views::values) {
+					lit.optionBefore = lit.optionNow;
+				}
 				RefreshLights();
 				ApplyWardLook();     // the Ward look pick: the next ward raised wears it
 				SwapDynamicTwins();  // the Dynamic Lighting switch shows now, not at Light Placer's next test
@@ -607,7 +617,7 @@ namespace Plugin
 		{
 			static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 			{
-				// her merged hand lights (HerShadow.cpp) back to their own values before anything of this frame reads or writes them
+				// her hand lights darkened for the shadow carriers (HerShadow.cpp) back to their own values before anything of this frame reads them
 				if (!HandMerge::gWritten.empty()) {
 					LightKit::Guarded("her hands merged, taken back", []() { HandMerge::TakeBack(); });
 				}
@@ -620,13 +630,14 @@ namespace Plugin
 					if (RecordRoute()) {
 						RefreshDrawn();
 					}
-					TickArtLights();  // before the fading module, which finds and fades them on the weapons (ArtLights.cpp)
+					TickArtLights();     // before the fading module, which finds and fades them on the weapons (ArtLights.cpp)
+					TickSheathedGlow();  // the Flame Thrall's glow while put away, only after an equip, a draw or a setting (SheathedGlow.cpp)
 					if (!RecordRoute()) {
 						NoteFleshRoots();  // for the flesh spells' Light Placer lights, recolored on the worker threads (FleshLights.cpp)
 					}
 					Fade::UpdateHands(a_delta);
-					PlaceHerShadow();      // with the shadow download: her two hands' lights at one point (HerShadow.cpp)
-					TickGroundLights();    // last: the hand lights' numbers of this frame are written (GroundLights.cpp)
+					TickGroundLights();    // the hand lights' numbers of this frame are written (GroundLights.cpp)
+					PlaceHerShadow();      // after every writer of her hand lights: their shadow carried by lights of ours (HerShadow.cpp)
 					TickBurningBanners();  // a banner the game said started or stopped burning (BurningBanners.cpp)
 					LightKit::Cost::FrameEnd();
 				});
@@ -1031,6 +1042,7 @@ namespace Plugin
 		void InstallHooks()
 		{
 			PlayerUpdate::Install();
+			HandMerge::Install();
 			CasterUpdate::Install();
 			EffectUpdate<RE::ShaderReferenceEffect>::Install();
 			EffectUpdate<RE::ModelReferenceEffect>::Install();
@@ -1157,7 +1169,7 @@ namespace Plugin
 				copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(copy->data.flags.underlying() & ~kInverseSquare);
 				++plained;
 			}
-			gLit[c.id] = { c.flicker, 0.0f, c.kind, c.element };
+			gLit[c.id] = { c.flicker, 0.0f, c.kind, c.element, c.strengths };
 			flickers += c.flicker;
 			++made;
 		}
@@ -1228,7 +1240,6 @@ namespace Plugin
 		for (const auto& strength : GroundElement::gTune.strength) {
 			scaled = scaled || strength.load(std::memory_order_relaxed) != 1.0f;
 		}
-		gScaled = scaled;
 		const bool off = LightsOff();
 		// the look is put back only when "all lights off" turns: written on every strength step it undid HoldFlicker's steady
 		// flags (the audit's M3)
@@ -1250,21 +1261,37 @@ namespace Plugin
 					continue;
 				}
 			}
-			// a ground spell's light: its element's strength and reach on top ([Ground Effects], GroundElement.h)
+			// a ground spell's light: its element's strength and reach on top ([Ground Effects], GroundElement.h); and its options' own
 			const bool  ground = c.kind == LightKind::kGround;
-			const float kindScale = KindScale(c.kind) * (ground ? GroundElement::StrengthOf(c.element) : 1.0f);
+			const float option = OptionScale(c.strengths);
+			const float kindScale = KindScale(c.kind) * (ground ? GroundElement::StrengthOf(c.element) : 1.0f) * option;
+			scaled = scaled || option != 1.0f;
+			const auto lit = gLit.find(c.id);
+			if (lit != gLit.end()) {
+				// the caster and effect hooks read it in Scale under gFlickerLock, on their own threads
+				std::lock_guard l{ gFlickerLock };
+				lit->second.optionNow = option;
+			}
 			const float reachHere = ground ? GroundElement::ReachOf(c.element) : 1.0f;
 			c.form->fade = c.flicker ? c.startFade : c.startFade * kindScale;  // a flicker's Brightness is applied as it is written
 			c.form->data.radius = static_cast<std::uint32_t>(std::lround(static_cast<double>(c.startRadius) * reach / 100.0 * reachHere));
 			if (c.startCutoff > 0.0f) {
-				const float cutoff = std::clamp(c.startCutoff * LightKit::ReachCutoffFactor(kindScale, stretch * reachHere, c.startFade, c.startCutoff, LightKit::LightPlacerSize(c.form->data.fov)), kLowestCutoff, kHighestCutoff);
+				// a record that leaves its cutoff to the shader (exactly 1) is scaled from the cutoff the shader draws it at, and keeps
+				// its 1 while the sliders rest; a cutoff worked out stays under 1, which the shader would read as "none of its own"
+				const float made = LightKit::Isl::DrawnCutoff(c.startCutoff);
+				const float factor = LightKit::ReachCutoffFactor(kindScale, stretch * reachHere, c.startFade, made, LightKit::LightPlacerSize(c.form->data.fov));
+				const float cutoff = c.startCutoff == LightKit::Isl::kUnsetCutoff && factor == 1.0f ?
+				                         c.startCutoff :
+				                         std::clamp(made * factor, kLowestCutoff, LightKit::Isl::kHighestCutoff);
 				c.form->data.fallofExponent = cutoff;
-				if (const auto it = gLit.find(c.id); it != gLit.end()) {
-					it->second.cutoff = cutoff;
+				if (lit != gLit.end()) {
+					std::lock_guard l{ gFlickerLock };
+					lit->second.cutoff = cutoff;
 				}
 			}
 			++set;
 		}
+		gScaled = scaled;        // a flickering light of Light Placer's is scaled as drawn when any of these is not 1
 		RetuneBurningBanners();  // the burning banners' fire lights under the same sliders (BurningBanners.cpp)
 		if (!a_quiet) {
 			SKSE::log::info("light strength: brightness {}% = {:.2f} with the lighting's own strength, reach {}%, strengths: explosions {:.2f} glows {:.2f} enchanted {:.2f} ground {:.2f} streams {:.2f}, hand lights for {}, on {} light copies", brightness,

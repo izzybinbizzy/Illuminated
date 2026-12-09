@@ -35,6 +35,8 @@ namespace Plugin
 		{
 			DropArtLights();
 			RenewGroundLights();
+			DropHerShadow();       // her shadow carriers too: the next player update hangs new ones
+			DropSheathedGlow();    // the Flame Thrall's glow while put away, hung again at the next player update
 			DropBurningBanners();  // a loading screen took them out of the scene; a banner lights again at its next stage
 		}
 

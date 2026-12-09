@@ -215,6 +215,44 @@ namespace LightKit
 		return opcode == 0xE8;
 	}
 
+	namespace Detail
+	{
+		// a shape under it the game draws: nothing culled on the way, and a particle system only while it holds live particles
+		[[nodiscard]] inline bool ShapeDraws(RE::NiAVObject* a_object, std::size_t a_depth)
+		{
+			if (!a_object || a_object->GetAppCulled() || a_depth > 32) {
+				return false;
+			}
+			if (auto* node = a_object->AsNode()) {
+				for (const auto& child : node->GetChildren()) {
+					if (ShapeDraws(child.get(), a_depth + 1)) {
+						return true;
+					}
+				}
+				return false;
+			}
+			if (auto* particles = a_object->AsParticlesGeom()) {
+				const auto& data = particles->GetParticlesRuntimeData().particleData;
+				return data && data->GetActiveVertexCount() > 0;
+			}
+			return a_object->AsGeometry() != nullptr;
+		}
+	}
+
+	// The game shows something of an art's 3D now: no node above it culled, and a shape of it drawn. A casting graph's idle
+	// sequence stops an art's emitters with nothing culled (the Flame Thrall's ritual body art with her hands down), so the
+	// root's flags alone say nothing.
+	[[nodiscard]] inline bool ArtSeen(RE::NiAVObject* a_3d)
+	{
+		std::size_t depth = 0;
+		for (const auto* up = a_3d ? a_3d->parent : nullptr; up && depth < 64; up = up->parent, ++depth) {
+			if (up->GetAppCulled()) {
+				return false;
+			}
+		}
+		return Detail::ShapeDraws(a_3d, 0);
+	}
+
 	// Community Shaders' inverse-square flag on a light RECORD (TESObjectLIGH): its falloff is then the cutoff
 	inline constexpr std::uint32_t kRecordInverseSquare = 1u << 14;
 	inline constexpr RE::NiPoint3  kHandPoint{ 0.0f, -40.0f, 0.0f };  // a hand light out of the palm, in the magic node's frame: in it the fingers throw long shadows
@@ -379,21 +417,23 @@ namespace LightKit
 	// the game's shadow scene node, which every light of ours is registered with (none before the world is up)
 	[[nodiscard]] inline RE::ShadowSceneNode* Scene() { return RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0]; }
 
-	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own (field of
-	// view 90, the one a shadowless light is given), never a shadow caster - shadows from lights are the shader mod's job.
-	// a_portalStrict false: a row that lets its light through portals. nullptr when the scene refused it - the caller then
-	// detaches it. Main thread.
+	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own. a_shadow:
+	// an omni shadow caster, added as the game's GenDynamic adds a light
+	// record with the omni shadow flag (her hand and staff shadow carriers, HandMerge.h; RELight's Candlelight with the Bottled
+	// Shaders shadow download). a_portalStrict false: a row that lets its light through portals. nullptr when the scene refused
+	// it - the caller then detaches it. Main thread.
 	[[nodiscard]] inline RE::BSLight* AddToScene(RE::ShadowSceneNode* a_scene, RE::NiPointLight* a_light, float a_falloff = 1.0f,
 		bool a_portalStrict = true, bool a_shadow = false)
 	{
 		RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
 		params.dynamic = true;
-		params.shadowLight = a_shadow;  // only RELight's optional Bottled Shaders shadow patch asks
+		params.shadowLight = a_shadow;
 		params.portalStrict = a_portalStrict;
 		params.affectLand = true;
 		params.affectWater = true;
 		params.neverFades = true;
-		params.fov = a_shadow ? 6.2831855f : 90.0f;  // an omni shadow caster sees all round
+		// in radians, read only for a shadow light (AddLight, Signatures 106326): two pi, so a shadow caster sees all round
+		params.fov = 6.2831855f;
 		params.falloff = a_falloff;
 		params.nearDistance = 5.0f;
 		params.depthBias = 1.0f;

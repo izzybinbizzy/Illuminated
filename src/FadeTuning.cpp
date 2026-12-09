@@ -30,6 +30,10 @@ namespace Fade::Tuning
 			std::string         was;  // the key's old name, still read (empty: never renamed)
 			std::atomic<float>* value{ nullptr };
 		};
+		// what the menu says of the two files: the names written once at data load, before the flag that publishes them
+		std::string      gUnreadNames;
+		std::atomic_bool gUnread{ false }, gDamaged{ false };
+
 		std::vector<Knob>& Knobs()
 		{
 			static std::vector<Knob> knobs;
@@ -41,12 +45,14 @@ namespace Fade::Tuning
 		constexpr std::string_view kRetired[]{ "hud|reticlegap", "hud|reticlelength", "hud|crosshairbarwidth", "hud|crossfirebarwidth",
 			"hud|crosshairbardrop", "hud|crossfirebardrop", "hud|emptypulsespeed", "hud|fullpulseseconds", "hud|reticleholdseconds" };
 
-		// a_failed: the file is there but could not be read whole (locked, cut short, no text) - told apart from a missing file, so
-		// a file that only failed to read is never taken for an empty one and written over; a_why says what stopped it
-		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, std::string& a_why)
+		// a_failed: the file is there but could not be read whole (locked, cut short, no text, damaged) - told apart from a missing file,
+		// so a file that only failed to read is never taken for an empty one and written over; a_why says what stopped it. a_damaged: its
+		// text is still handed back (bytes that are not UTF-8 read as U+FFFD), so its values hold
+		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, bool& a_damaged, std::string& a_why)
 		{
 			auto file = SettingsFile::Whole(std::filesystem::path(a_path));
 			a_failed = file.Unreadable();
+			a_damaged = file.Damaged();
 			a_why = file.why;
 			return std::move(file.text);
 		}
@@ -141,20 +147,35 @@ namespace Fade::Tuning
 		Knobs().push_back({ { std::string(a_section), std::string(a_key), std::string(a_note), a_default, a_lo, a_hi, common }, std::string(a_was), &a_value });
 	}
 
+	std::string Unread() { return gUnread.load(std::memory_order_acquire) ? gUnreadNames : std::string{}; }
+
+	bool Damaged() noexcept { return gDamaged.load(std::memory_order_acquire); }
+
 	void Load()
 	{
 		auto&             knobs = Knobs();
 		const auto        from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
-		bool              mainFailed = false, mineFailed = false;
+		bool              mainFailed = false, mineFailed = false, mainDamaged = false, mineDamaged = false;
 		std::string       mainWhy, mineWhy;
-		const std::string mainText = ReadWhole(from, mainFailed, mainWhy);
-		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineWhy);
+		const std::string mainText = ReadWhole(from, mainFailed, mainDamaged, mainWhy);
+		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineDamaged, mineWhy);
 		if (mainFailed) {
-			SKSE::log::warn("advanced settings: {} is there but could not be read ({}); its defaults hold and it is not written again", from, mainWhy);
+			SKSE::log::warn("advanced settings: {} is there but was not read whole ({}); {} and it is not written again", from, mainWhy,
+				mainDamaged ? "its values are read" : "its defaults hold");
 		}
 		if (mineFailed) {
-			SKSE::log::warn("advanced settings: {} is there but could not be read ({}); it is not used", Mod::kAdvancedCustomPath, mineWhy);
+			SKSE::log::warn("advanced settings: {} is there but was not read whole ({}); {}", Mod::kAdvancedCustomPath, mineWhy,
+				mineDamaged ? "its values are read" : "it is not used");
 		}
+		const auto nameOf = [](const std::string& a_path) { return std::filesystem::path(a_path).filename().string(); };
+		if (mainFailed && !mainDamaged) {
+			gUnreadNames = nameOf(from);
+		}
+		if (mineFailed && !mineDamaged) {
+			gUnreadNames += (gUnreadNames.empty() ? "" : ", ") + nameOf(Mod::kAdvancedCustomPath);
+		}
+		gDamaged.store(mainDamaged || mineDamaged, std::memory_order_release);
+		gUnread.store(!gUnreadNames.empty(), std::memory_order_release);
 		auto                          found = TuningText::Parse(mainText);
 		auto                          mine = TuningText::Parse(mineText);
 		std::vector<float>            fileValues;
@@ -202,13 +223,12 @@ namespace Fade::Tuning
 		const auto customName = std::filesystem::path(Mod::kAdvancedCustomPath).filename().string();
 		std::filesystem::create_directories(std::filesystem::path(Mod::kAdvancedPath).parent_path(), ec);
 		const std::string tmp = std::string(Mod::kAdvancedPath) + ".tmp";
-		{
-			std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
-			out << TuningText::Render(Mod::kName, customName, texts, fileValues);
-			if (!out.flush()) {
-				SKSE::log::warn("advanced settings: {} could not be written", Mod::kAdvancedPath);
-				return;
-			}
+		// the bytes as they are (LF line ends); a failed step's cause goes into the log
+		const auto rendered = TuningText::Render(Mod::kName, customName, texts, fileValues);
+		if (const int cause = SettingsFile::WriteText(tmp, rendered, false); cause != 0) {
+			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, SettingsFile::Cause(cause));
+			std::filesystem::remove(tmp, ec);
+			return;
 		}
 		if (std::filesystem::rename(tmp, Mod::kAdvancedPath, ec); ec) {
 			SKSE::log::warn("advanced settings: {} could not be replaced ({})", Mod::kAdvancedPath, ec.message());

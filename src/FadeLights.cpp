@@ -260,7 +260,8 @@ namespace Fade
 		}
 
 		// a hand the fading pass does not follow (Fading or Spells off, its kind off, an actor outside Whose): another mod's dim on its
-		// casting light still reaches its lights, here, from the caster's update (AfterCaster). Each light by the value not ours and
+		// casting light still reaches its lights, here, from the caster's update (AfterCaster, which only Illuminated calls: RELight's
+		// hand lights take that share where it writes them, Brightness.cpp Apply). Each light by the value not ours and
 		// what we wrote, under gLock; one the pass takes up is handed back first (ApplyLight), so the two never compound
 		// keyed by address only, never held: a light kept alive by us would stay lit on what it lit after its owner let go, so only a
 		// light found live under a hand (or handed to ApplyLight) is ever read through its key
@@ -328,9 +329,16 @@ namespace Fade
 			// on Community Shaders the reach comes from the fade and the cutoff, never the radius above: the cutoff moves with the
 			// fade (LightKit::ReachCutoffFactor) so the light reaches what "Reach follows" asks
 			if (const float cutoffBefore = Plugin::InverseSquare() && LightKit::Isl::On(a_light) ? LightKit::Isl::Cutoff(a_light) : 0.0f; cutoffBefore > 0.0f && std::isfinite(cutoffBefore)) {
+				// a light that leaves its cutoff to the shader (exactly 1) is scaled from the cutoff the shader draws it at, and keeps its
+				// 1 at full strength; a cutoff worked out stays under 1, which the shader would read as "none of its own"
 				const float q = (std::max)(a_hand.out.reach, 0.05f);
-				const float factor = LightKit::ReachCutoffFactor(brightness, q, seen.fade.base, seen.cutoff.BaseFor(cutoffBefore), data.radius.z);
-				LightKit::Isl::SetCutoff(a_light, seen.cutoff.Apply(cutoffBefore, factor));
+				const float base = seen.cutoff.BaseFor(cutoffBefore);
+				const bool  unset = base == LightKit::Isl::kUnsetCutoff;
+				const float factor = LightKit::ReachCutoffFactor(brightness, q, seen.fade.base, LightKit::Isl::DrawnCutoff(base), data.radius.z);
+				const bool  rest = unset && factor == 1.0f;
+				const float toDrawn = unset && !rest ? LightKit::Isl::kUnsetCutoffDrawn / LightKit::Isl::kUnsetCutoff : 1.0f;
+				const float next = seen.cutoff.Apply(cutoffBefore, factor * toDrawn);
+				LightKit::Isl::SetCutoff(a_light, rest ? base : next, LightKit::Isl::kLowestCutoff, rest ? LightKit::Isl::kUnsetCutoff : LightKit::Isl::kHighestCutoff);
 				seen.cutoff.written = LightKit::Isl::Cutoff(a_light);  // as clamped: our own write, never read back as another's
 				Plugin::NoteCutoffWrite(a_light, cutoffBefore, seen.cutoff.written);
 			}
@@ -362,7 +370,8 @@ namespace Fade
 			}
 			if (a_seen.cutoff.Written() && Plugin::InverseSquare() && LightKit::Isl::On(a_seen.light.get())) {
 				const float cutoffBefore = LightKit::Isl::Cutoff(a_seen.light.get());
-				LightKit::Isl::SetCutoff(a_seen.light.get(), a_seen.cutoff.Restore(cutoffBefore));
+				// as it was, a cutoff of exactly 1 (the shader's own) included
+				LightKit::Isl::SetCutoff(a_seen.light.get(), a_seen.cutoff.Restore(cutoffBefore), LightKit::Isl::kLowestCutoff, LightKit::Isl::kUnsetCutoff);
 				Plugin::NoteCutoffWrite(a_seen.light.get(), cutoffBefore, LightKit::Isl::Cutoff(a_seen.light.get()));
 			}
 			data.diffuse = a_seen.color.Restore(data.diffuse);
@@ -1188,13 +1197,6 @@ namespace Fade
 		gHandsWake.store(true, std::memory_order_relaxed);
 	}
 
-	void NoteActor3D(const RE::Actor* a_actor) noexcept
-	{
-		if (Followed(a_actor)) {
-			WakeHands();
-		}
-	}
-
 	bool HandsAsleep() noexcept
 	{
 		return gHandsAsleep.load(std::memory_order_relaxed);
@@ -1492,8 +1494,34 @@ namespace Fade
 		FinishFrame(s, hudHidden, gems, previewOn);
 	}
 
+#ifdef FADE_DEBUG_PAGE
+	namespace
+	{
+		std::array<std::array<std::atomic<std::uint64_t>, 2>, static_cast<std::size_t>(HookSite::kCount)> gHookThreads{};
+	}
+
+	void NoteHookThread(HookSite a_site) noexcept
+	{
+		const auto* main = RE::Main::GetSingleton();
+		const bool  other = !main || REX::W32::GetCurrentThreadId() != main->threadID;
+		gHookThreads[static_cast<std::size_t>(a_site)][other ? 1 : 0].fetch_add(1, std::memory_order_relaxed);
+	}
+
+	HookCounts HookThreads() noexcept
+	{
+		HookCounts out{};
+		for (std::size_t i = 0; i < out.size(); ++i) {
+			out[i] = { gHookThreads[i][0].load(std::memory_order_relaxed), gHookThreads[i][1].load(std::memory_order_relaxed) };
+		}
+		return out;
+	}
+#endif
+
 	void AfterReferenceEffect(RE::ReferenceEffect* a_effect, bool a_own3D)
 	{
+#ifdef FADE_DEBUG_PAGE
+		NoteHookThread(HookSite::kReferenceEffect);
+#endif
 		if (!EffectsWanted()) {
 			return;
 		}
@@ -1542,6 +1570,9 @@ namespace Fade
 
 	void AfterCaster(RE::ActorMagicCaster* a_caster)
 	{
+#ifdef FADE_DEBUG_PAGE
+		NoteHookThread(HookSite::kCaster);
+#endif
 		using Source = RE::MagicSystem::CastingSource;
 		if (!a_caster || (a_caster->castingSource != Source::kLeftHand && a_caster->castingSource != Source::kRightHand)) {
 			return;
@@ -1588,6 +1619,9 @@ namespace Fade
 
 	void AfterShaderEffect(RE::ShaderReferenceEffect* a_effect)
 	{
+#ifdef FADE_DEBUG_PAGE
+		NoteHookThread(HookSite::kShaderEffect);
+#endif
 		// the cheap test first: every effect shader in the loaded world comes through here every frame. A glow is kept by address only,
 		// so none is dimmed until the plugin's Detach hook is in (a data load stopped part way may never install it)
 		const bool weapons = gActiveHands.load(std::memory_order_relaxed) > 0;
@@ -1606,12 +1640,9 @@ namespace Fade
 		}
 		std::lock_guard lock(gLock);
 		const auto*     hand = enchantment ? ActiveHand(actor, left) : ActiveSpellHand(actor, left);
-		if (!hand) {
-			return;
-		}
-		// a glow can outlive its spell's turn in the hand: its own spell's kind decides, as the hand path does, and one that
-		// is off goes back to its own strength at once
-		if (glowSpell && glowSpell != hand->kindSpell && !KindOff(gFrameSettings, KindOf(glowSpell)).empty()) {
+		// a glow the pass no longer follows (its hand or kind switched off) goes back to its own strength at once, not at the Sweep;
+		// so does one that outlived its spell's turn in the hand and whose own spell's kind is off, as the hand path decides
+		if (!hand || (glowSpell && glowSpell != hand->kindSpell && !KindOff(gFrameSettings, KindOf(glowSpell)).empty())) {
 			if (const auto it = gShaders.find(a_effect); it != gShaders.end()) {
 				RestoreShader(it->second);
 				gShaders.erase(it);

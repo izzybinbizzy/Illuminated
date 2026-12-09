@@ -10,6 +10,7 @@
 #include "BeamRow.h"
 #include "LightKit.h"
 #include "RowPark.h"
+#include "StaffFired.h"
 
 #include <chrono>
 #include <format>
@@ -37,9 +38,10 @@ namespace StreamRows
 		float ReachNow() { return gHost.reach ? gHost.reach() : 1.0f; }
 		bool  RowOn(const Recipe& a_rec) { return gHost.rowOn && gHost.rowOn(a_rec); }
 		bool  CloudOn(RE::FormID a_base) { return gHost.cloudOn && gHost.cloudOn(a_base); }
+		float OwnStrength(const Recipe& a_rec) { return gHost.strength && a_rec.strengthKey != 0 ? gHost.strength(a_rec.strengthKey) : 1.0f; }
 
-		// the same row lifted the ground 3-33 per band on Community Shaders, 9-24 on Vanilla and 33-72 on ENB (2026-10-20 18:29-18:43):
-		// Vanilla brighter, ENB softer, to align with Community Shaders
+		// the same row lifts the ground less on Vanilla and more on ENB than on Community Shaders: Vanilla brighter, ENB softer, so
+		// all three match
 		[[nodiscard]] float RowStrengthFor(int a_lighting)
 		{
 			switch (a_lighting) {
@@ -79,6 +81,14 @@ namespace StreamRows
 
 		std::size_t gRowLights = 0;  // row lights in the scene now (under gLiveLock)
 
+		// the staff that fired a projectile, read once its spell or weapon is set (StaffFired.h) and never again: a staff equipped later
+		// never recolors its row, and a row parked by its switch keeps it until it hangs again (KeepFired)
+		struct Fired
+		{
+			RE::FormID staff{ 0 };
+			bool       read{ false };
+		};
+
 		// One lit projectile, keyed by its 3D ROOT, not its reference ID: a projectile's reference is temporary and the game hands its ID
 		// to a new one. The root is held here, so its address is never another 3D's while it is listed.
 		struct Live
@@ -88,6 +98,7 @@ namespace StreamRows
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
 			RE::NiPointer<RE::TESObjectREFR>        beam;       // its projectile, read every frame for its length
 			std::size_t                             want{ 0 };  // the lights its range asked for: fewer while the cap was full
+			Fired                                   fired;      // the staff that fired it (KeepFired)
 		};
 		bool gShort = false;  // main thread: a live row has fewer lights than it asked for (TopUpRows)
 		// a row let its lights go since the last awake frame: a short row is topped up, and a cap-parked projectile tried again, only then
@@ -114,15 +125,26 @@ namespace StreamRows
 		std::uint32_t           gSweepClock = 0;  // frames since the last sweep (main thread)
 		// a projectile that flies while its row cannot hang (RowPark.h): held back by the cap, tried each frame; by its switch, tried
 		// again only when the switches move (Refresh), so a row switched off keeps no pass awake (main thread)
-		RowPark::Parked<RE::NiPointer<RE::TESObjectREFR>> gParked;
-
-		[[nodiscard]] bool Ended(const RE::NiPointer<RE::TESObjectREFR>& a_parked)
+		// a parked projectile, with the staff that fired it
+		struct Waiting
 		{
-			const auto* root = a_parked ? a_parked->Get3D() : nullptr;
+			RE::NiPointer<RE::TESObjectREFR> ref;
+			Fired                            fired;
+
+			explicit operator bool() const noexcept { return static_cast<bool>(ref); }
+		};
+		RowPark::Parked<Waiting> gParked;
+
+		[[nodiscard]] bool Ended(const Waiting& a_parked)
+		{
+			const auto* root = a_parked.ref ? a_parked.ref->Get3D() : nullptr;
 			return !root || !root->parent;
 		}
 
-		void ParkRow(RE::TESObjectREFR* a_ref, RowPark::Why a_why) { gParked.Park(RE::NiPointer<RE::TESObjectREFR>(a_ref), a_why, Ended); }
+		void ParkRow(RE::TESObjectREFR* a_ref, RowPark::Why a_why, Fired a_fired = {})
+		{
+			gParked.Park(Waiting{ RE::NiPointer<RE::TESObjectREFR>(a_ref), a_fired }, a_why, Ended);
+		}
 
 		// a cone's cloud: its art leaves world-space particles along the path, so its one light hangs in the node the cone hangs in -
 		// which stays when the cone's 3D goes - and is moved there every frame (main thread)
@@ -134,9 +156,11 @@ namespace StreamRows
 			RE::NiPointer<RE::BSLight>       light;
 			RE::FormID                       base{ 0 };
 			RE::FormID                       spell{ 0 };  // its chosen color, read after the cone is gone too
+			RE::FormID                       staff{ 0 };  // the staff that fired it: its chosen color when the spell has none
 			RE::NiPoint3                     launch;
 			RE::NiPoint3                     spot;
 			float                            sinceEnd{ -1.0f };  // seconds since the cone ended; below 0 while it flies
+			bool                             read{ false };      // spell and staff read: once the cone carries its spell or weapon
 		};
 		std::vector<Cloud>    gClouds;
 		constexpr std::size_t kMostClouds = 8;
@@ -342,6 +366,28 @@ namespace StreamRows
 			return a_spell && gHost.spellColor ? gHost.spellColor(a_spell) : std::nullopt;
 		}
 
+		// the color chosen for what fired it: its spell's, else the staff's (a staff fires its enchantment)
+		std::optional<RE::NiColor> FiredColor(RE::FormID a_spell, RE::FormID a_staff)
+		{
+			const auto own = SpellColor(a_spell);
+			return own ? own : SpellColor(a_staff);
+		}
+
+		[[nodiscard]] RE::FormID StaffOf(const RE::Projectile* a_proj)
+		{
+			const auto* staff = StaffFired::Of(a_proj);
+			return staff ? staff->GetFormID() : 0;
+		}
+
+		// the staff read once its projectile carries its spell or weapon, never again (main thread)
+		[[nodiscard]] Fired KeepFired(const RE::Projectile* a_proj, Fired a_fired)
+		{
+			if (!a_fired.read && a_proj && (a_proj->GetProjectileRuntimeData().spell || a_proj->GetProjectileRuntimeData().weaponSource)) {
+				a_fired = { StaffOf(a_proj), true };
+			}
+			return a_fired;
+		}
+
 		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame. Main thread,
 		// gLiveLock held by the caller.
 		void MoveRows()
@@ -377,12 +423,14 @@ namespace StreamRows
 				RE::NiColor color = rec->second.colorFrom ? ColorOf(rec->second.colorFrom) : rec->second.color;
 				auto*       fired = live.beam ? live.beam->As<RE::Projectile>() : nullptr;
 				auto*       spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (const auto own = SpellColor(spell ? spell->GetFormID() : 0)) {
-					color = *own;  // the spell's chosen color reaches its row too
+				live.fired = KeepFired(fired, live.fired);
+				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, live.fired.staff)) {
+					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				const auto                        kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
 				const auto                        seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
 				const auto                        toLocal = live.root->world.Invert();
+				const float                       own = OwnStrength(rec->second);
 				static std::vector<BeamRow::Spot> row;  // main thread; its storage kept from row to row and frame to frame
 				BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec->second.reach, kRowHeight);
 				for (std::size_t i = 0; i < live.lights.size(); ++i) {
@@ -400,9 +448,9 @@ namespace StreamRows
 					// the radius is the scene's own units - the root's scale moves a child light's place, never its radius
 					const float reach = s.reach * reachPct * RowReachFor(LightingNow());
 					// at full strength five lights wash a stream out white off Community Shaders
-					const float want = rec->second.fade * s.strength * bright * (isl ? 1.0f : kRowPlain);
+					const float want = rec->second.fade * s.strength * bright * own * (isl ? 1.0f : kRowPlain);
 					// a dimmer Brightness lowers the cap too, so the sliders still reach a capped row
-					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright, 1.0f) : 0.0f);
+					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright * own, 1.0f) : 0.0f);
 					Dress(light, color, steady * (flickers ? BeamRow::Pulsing(kind, seconds, i, seed) : 1.0f), reach, isl);
 					light->local.translate = toLocal * (axis.start + axis.dir * (s.along * length));  // on the path, in the root's units
 					light->Update(update);
@@ -449,8 +497,10 @@ namespace StreamRows
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
+			const bool  carried = proj && (spell || proj->GetProjectileRuntimeData().weaponSource);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(a_root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, a_ref->GetPosition(), a_ref->GetPosition() });
+				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, carried ? StaffOf(proj) : 0, a_ref->GetPosition(), a_ref->GetPosition(),
+				-1.0f, carried });
 			if (static std::size_t told = 0; told < 6) {
 				++told;
 				SKSE::log::info("[STREAM-CLOUD] {} | one light where its cloud is, held {:.1f} s after the cone ends", Label(a_ref->GetBaseObject()),
@@ -465,6 +515,14 @@ namespace StreamRows
 		{
 			if (a_c.root && a_c.root->parent && a_c.ref && a_c.ref->Get3D() == a_c.root.get()) {
 				a_c.spot = a_c.launch + (a_c.ref->GetPosition() - a_c.launch) * BeamRow::kCloudAlong;
+				if (const auto* proj = a_c.read ? nullptr : a_c.ref->As<RE::Projectile>()) {
+					const auto& rt = proj->GetProjectileRuntimeData();
+					if (rt.spell || rt.weaponSource) {  // hung before its launch data was set: read once it is
+						a_c.spell = rt.spell ? rt.spell->GetFormID() : 0;
+						a_c.staff = StaffOf(proj);
+						a_c.read = true;
+					}
+				}
 			} else if (a_c.sinceEnd < 0.0f) {
 				a_c.sinceEnd = 0.0f;
 				a_c.root.reset();  // the cone is let go: only where its cloud is stays
@@ -482,11 +540,11 @@ namespace StreamRows
 			// one light, not a row: where the inverse-square cap holds, its reach (and with it that cap) is its own
 			const float cloudReach = isl ? BeamRow::gTune.cloudReachShaders.load(std::memory_order_relaxed) : RowReachFor(LightingNow());
 			const float reach = rec->second.reach * ReachNow() * cloudReach;
-			const float rowBright = BrightnessNow();
+			const float rowBright = BrightnessNow() * OwnStrength(rec->second);
 			const float want = rec->second.fade * rowBright * RowStrengthFor(LightingNow());
 			const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright, 1.0f) : 0.0f);
 			RE::NiColor color = rec->second.color;
-			if (const auto own = SpellColor(a_c.spell)) {
+			if (const auto own = FiredColor(a_c.spell, a_c.staff)) {
 				color = *own;
 			}
 			Dress(light, color, steady * left, reach, isl);
@@ -541,13 +599,15 @@ namespace StreamRows
 
 		// a bolt's, flame's or cone's row: as many small lights as its range needs (BeamRow::Lay), hung off its root, within the scene's
 		// budget. Main thread.
-		void HangRow(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, const Recipe& a_rec)
+		// a_fired: the staff that fired it, kept while it was parked (none yet for a fresh one)
+		void HangRow(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, const Recipe& a_rec, Fired a_fired = {})
 		{
 			auto* scene = LightKit::Scene();
 			auto* proj = a_ref->As<RE::Projectile>();
 			if (!scene || !proj || !Mine(a_base)) {
 				return;
 			}
+			a_fired = KeepFired(proj, a_fired);
 			if (a_rec.cloud) {
 				// one light where its cloud is, not a row along the cone; not hangable yet: tried every frame for a while
 				if (!HangCloud(a_ref, a_root, a_base) && gCloudWait.size() < kMostClouds * 4) {
@@ -556,7 +616,7 @@ namespace StreamRows
 				return;
 			}
 			if (!RowOn(a_rec)) {
-				ParkRow(a_ref, RowPark::Why::kHeldBack);
+				ParkRow(a_ref, RowPark::Why::kHeldBack, a_fired);
 				return;
 			}
 			std::size_t n = 0;
@@ -575,7 +635,7 @@ namespace StreamRows
 				wanted = want.size();
 			}
 			if (!n) {
-				ParkRow(a_ref, RowPark::Why::kCap);  // the light cap is full: tried again when a row lets its lights go
+				ParkRow(a_ref, RowPark::Why::kCap, a_fired);  // the light cap is full: tried again when a row lets its lights go
 				if (!wanted) {
 					// no length to light yet, not the cap: no release would ever free room for it
 					gMakeFailed.store(true, std::memory_order_relaxed);
@@ -604,7 +664,7 @@ namespace StreamRows
 					made.size(), proj->GetProjectileRuntimeData().range, a_rec.reach, a_rec.fade);
 			}
 			if (made.empty()) {
-				ParkRow(a_ref, RowPark::Why::kCap);
+				ParkRow(a_ref, RowPark::Why::kCap, a_fired);
 				gMakeFailed.store(true, std::memory_order_relaxed);
 				return;
 			}
@@ -614,7 +674,7 @@ namespace StreamRows
 			std::lock_guard l{ gLiveLock };
 			gRowLights += made.size();
 			gShort = gShort || made.size() < wanted;
-			gLive.emplace(a_root, Live{ RE::NiPointer<RE::NiAVObject>(a_root), a_base, std::move(made), RE::NiPointer<RE::TESObjectREFR>(a_ref), wanted });
+			gLive.emplace(a_root, Live{ RE::NiPointer<RE::NiAVObject>(a_root), a_base, std::move(made), RE::NiPointer<RE::TESObjectREFR>(a_ref), wanted, a_fired });
 			MoveRows();  // laid out at once, not a frame late
 		}
 
@@ -792,6 +852,7 @@ namespace StreamRows
 	void Install(const Host& a_host)
 	{
 		gHost = a_host;
+		StaffFired::Note();
 		Load3D<RE::BeamProjectile>::Install();  // a bolt's row of lights (BeamRow.h)
 		Release3D<RE::BeamProjectile>::Install();
 		Load3D<RE::FlameProjectile>::Install();  // a flame spray's and a cone's row, along their aim
@@ -824,7 +885,7 @@ namespace StreamRows
 		gParked.Wake(Ended);
 		// parked after the lock: parking lets ended projectiles go, and a last reference let go under gLiveLock runs the game's release
 		// (our hooked Release3DRelatedData), which takes the lock again on this thread
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> heldBack;
+		std::vector<Waiting> heldBack;
 		{
 			auto*           scene = LightKit::Scene();
 			std::lock_guard l{ gLiveLock };
@@ -832,13 +893,13 @@ namespace StreamRows
 				const auto rec = gRows.find(a_live.base);
 				const bool off = rec == gRows.end() || !RowOn(rec->second);
 				if (off && rec != gRows.end()) {
-					heldBack.push_back(a_live.beam);
+					heldBack.push_back({ a_live.beam, a_live.fired });
 				}
 				return off;
 			});
 		}
-		for (const auto& ref : heldBack) {
-			ParkRow(ref.get(), RowPark::Why::kHeldBack);
+		for (const auto& w : heldBack) {
+			ParkRow(w.ref.get(), RowPark::Why::kHeldBack, w.fired);
 		}
 		gSwitchesMoved.store(true, std::memory_order_relaxed);
 		gAwake.store(true, std::memory_order_relaxed);
@@ -894,17 +955,18 @@ namespace StreamRows
 				std::lock_guard l{ gLiveLock };
 				room = gRowLights < kMostRowLights;
 			}
-			for (const auto& ref : gParked.TakeRetries()) {
-				auto*      root = ref ? ref->Get3D() : nullptr;
-				auto*      base = ref ? ref->GetBaseObject() : nullptr;
-				const auto rec = base ? gRows.find(base->GetFormID()) : gRows.end();
+			for (const auto& w : gParked.TakeRetries()) {
+				const auto& ref = w.ref;
+				auto*       root = ref ? ref->Get3D() : nullptr;
+				auto*       base = ref ? ref->GetBaseObject() : nullptr;
+				const auto  rec = base ? gRows.find(base->GetFormID()) : gRows.end();
 				if (!root || !root->parent || !root->AsNode() || rec == gRows.end()) {
 					continue;
 				}
 				if (room) {
-					HangRow(ref.get(), root->AsNode(), base->GetFormID(), rec->second);  // parks it again, by its cause, when it still cannot hang
+					HangRow(ref.get(), root->AsNode(), base->GetFormID(), rec->second, w.fired);  // parks it again, by its cause, when it still cannot hang
 				} else {
-					ParkRow(ref.get(), RowPark::Why::kCap);
+					ParkRow(ref.get(), RowPark::Why::kCap, w.fired);
 				}
 			}
 		}
@@ -982,8 +1044,9 @@ namespace StreamRows
 			letGo.push_back(std::move(wait.ref));
 		}
 		gCloudWait.clear();
-		auto parked = gParked.TakeAll();
-		letGo.insert(letGo.end(), std::make_move_iterator(parked.begin()), std::make_move_iterator(parked.end()));
+		for (auto& w : gParked.TakeAll()) {
+			letGo.push_back(std::move(w.ref));
+		}
 		letGo.insert(letGo.end(), std::make_move_iterator(gLetGo.begin()), std::make_move_iterator(gLetGo.end()));
 		gLetGo.clear();
 		gRowLights = 0;

@@ -10,6 +10,8 @@
 #include "CreatureSpells.h"
 #include "Plugin.h"
 
+#include <bit>
+
 namespace Plugin
 {
 	// ------------------------------------------------------------------ pass 4: spray lights
@@ -32,6 +34,62 @@ namespace Plugin
 			RE::TESObjectLIGH* tint{ nullptr };      // the original in the pick's color, worn in its place on the game's art
 		};
 		std::vector<SprayCopy> gCopies;
+
+		// a held spray is one projectile for the whole cast, its light made from the record once at the start: on a refresh the
+		// sprays in flight take the color and fade their record wears now, as a fresh cast would. The game stores the NiPointLight
+		// GenDynamic made there, though CommonLib types the field BSLight (plugin framework section 7). Main thread
+		void RepaintLiveSprays()
+		{
+			auto* manager = RE::Projectile::Manager::GetSingleton();
+			if (!manager) {
+				return;
+			}
+			std::vector<RE::ProjectileHandle> live;
+			{
+				RE::BSSpinLockGuard guard(manager->projectileLock);
+				live.reserve(manager->limited.size() + manager->unlimited.size());
+				live.insert(live.end(), manager->limited.begin(), manager->limited.end());
+				live.insert(live.end(), manager->unlimited.begin(), manager->unlimited.end());
+			}
+			for (const auto& handle : live) {
+				const auto  ref = handle.get();
+				auto*       flying = ref ? ref->As<RE::Projectile>() : nullptr;
+				const auto* base = flying ? flying->GetProjectileBase() : nullptr;
+				const auto* worn = base ? base->data.light : nullptr;
+				if (!worn || std::ranges::find(gCopies, base, &SprayCopy::proj) == gCopies.end()) {
+					continue;
+				}
+				auto* light = netimmerse_cast<RE::NiPointLight*>(reinterpret_cast<RE::NiObject*>(flying->GetProjectileRuntimeData().light.get()));
+				if (!light) {
+					continue;
+				}
+				const auto turn = LightKit::Turn();
+				auto&      data = light->GetLightRuntimeData();
+				data.diffuse = { worn->data.color.red / 255.0f, worn->data.color.green / 255.0f, worn->data.color.blue / 255.0f };
+				data.fade = worn->fade;
+				// Reach moved the worn record's cutoff too when it is one of our inverse-square copies (LightCopies.cpp, the Reach
+				// pass): a held spray takes it as a fresh cast would, the shader's own 1 as it is
+				if (InverseSquare() && LightKit::Isl::On(light) && (worn->data.flags.underlying() & LightKit::kRecordInverseSquare) != 0 &&
+					worn->data.fallofExponent > 0.0f &&
+					LightKit::Isl::Cutoff(light) != worn->data.fallofExponent) {
+					auto words = LightKit::Isl::Read(light);
+					words[1] = std::bit_cast<std::uint32_t>(worn->data.fallofExponent);
+					LightKit::Isl::Write(light, words);
+				}
+				// Reach moved the record's radius; the game set the light's once, at the cast (RecordLights.cpp TakeRadius's way)
+				const auto radius = static_cast<float>(worn->data.radius);
+				if (radius > 0.0f && data.radius.x != radius) {
+					data.radius = RE::NiPoint3{ radius, radius, data.radius.z };
+					if (!InverseSquare()) {
+						// the call writes the two words that are the ambient color off Community Shaders
+						const auto ambient = LightKit::Isl::Read(light);
+						light->SetLightAttenuation(radius);
+						LightKit::Isl::Write(light, ambient);
+					}
+				}
+				RepaintSplit(flying);  // a spray its spells share takes its own spell's pick over the record's color
+			}
+		}
 
 		// 64-bit: a marker's shift may be any int, and a channel plus INT_MAX must not overflow before the clamp (CodeRabbit, #26)
 		std::uint8_t Clamp255(std::int64_t a_value)
@@ -165,7 +223,12 @@ namespace Plugin
 			}
 			gOriginal[proj] = bulb;
 			gCopies.push_back(sprayed);
-			LightCopies().push_back({ .id = "spray " + EditorID(proj), .base = EditorID(bulb), .form = copy, .startFade = copy->fade, .startRadius = copy->data.radius });
+			LightCopies().push_back({ .id = "spray " + EditorID(proj),
+				.base = EditorID(bulb),
+				.strengths = OptionSetOf("IlluminatedSprayLightsStrength"),
+				.form = copy,
+				.startFade = copy->fade,
+				.startRadius = copy->data.radius });
 			++raised;
 			SKSE::log::info("[SPRAY-RAISED] {} | range {} | radius {} | from {} | family {} | color {},{},{}", Label(proj), range,
 				radius, EditorID(bulb), FamilyName(family), copy->data.color.red, copy->data.color.green, copy->data.color.blue);
@@ -191,6 +254,7 @@ namespace Plugin
 			Recolor(s, sc);
 			// a switched-off nature kind is fully dark, as pass 6 leaves its streams: a dark copy of its own light, not its own either
 			if (!LightsOff() && NatureOff(s.proj->GetModel() ? s.proj->GetModel() : "")) {
+				ForgetSplit(s.proj);
 				s.proj->data.light = DarkLightOf(s.original);
 				continue;
 			}
@@ -202,7 +266,10 @@ namespace Plugin
 			} else {
 				s.proj->data.light = s.original;
 			}
+			// Choose Your Own Color: the spell's or staff's pick (or Off) over the color the art pick gives
+			s.proj->data.light = WornWithChoice(s.proj, s.proj->data.light);
 		}
+		RepaintLiveSprays();
 #ifdef FADE_DEBUG_PAGE
 		// a held Frostbite after a Frost Art switch still wore the old pick's color in game while every refresh ran: one line
 		// per family says what its copies hold now, so the log tells "the copy did not change" from "the game did not take

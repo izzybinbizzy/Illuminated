@@ -1,109 +1,50 @@
-// HerShadow.cpp - the optional Bottled Shaders shadow download makes her own hand lights shadow casters, and two lit hands
-// throw two crossed shadows. While both hands are lit their lights sit at one point between her hands, so they throw one
-// shadow and light as much as before; with one hand lit that hand's lights go back where Light Placer put them. With "A shadow
-// from each hand" each hand's lights stay at the hand, pushed out of her torso when an animation holds the hand against it.
+// HerShadow.cpp - her hand and staff lights cast their shadow through lights of our own, on every lighting (the shared
+// HandMerge.h): Dynamic, a shadow from each lit hand that moves with her arms, or Anchored, one steady shadow from between them.
 // A glowing weapon's light sits at the middle of the weapon, not in the fist at its grip: Light Placer 5.2.0 places our rows' lights
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 
 #include "Plugin.h"
+#include "GroundConfig.h"
 #include "HandMerge.h"
 #include "StrayLights.h"
 
 #include <algorithm>
 #include <atomic>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <cstdint>
 #include <mutex>
 #include <string_view>
-#include <system_error>
-#include <utility>
 #include <vector>
-
-#include <nlohmann/json.hpp>
 
 namespace Plugin
 {
 	namespace
 	{
-		struct Moved
-		{
-			RE::NiPointer<RE::NiPointLight> light;
-			const RE::NiNode*               parent{ nullptr };  // the place below is in this node's frame only
-			RE::NiPoint3                    placed{};           // Light Placer's place for it
-		};
+		// the record route's own weapon and staff light (ArtLights.cpp)
+		constexpr std::string_view kArtLightName = "IlluminatedArtLight";
 
-		std::vector<Moved> gMoved;  // main thread only
-
-		// the setting in whichever section holds it; parsed, so a repeated key keeps its last value as Open Shaders reads it
-		[[nodiscard]] bool PromoteIn(const nlohmann::json& a_node)
+		// a light of ours at her hand or staff: Light Placer's lights from our files, the ground twin, the record route's art light
+		[[nodiscard]] bool HerOwnLight(RE::NiPointLight* a_light)
 		{
-			if (a_node.is_object()) {
-				if (const auto it = a_node.find("PromoteNormalToShadow"); it != a_node.end() && it->is_boolean()) {
-					return it->get<bool>();
-				}
+			const char* name = a_light->name.c_str();
+			if (!name) {
+				return false;
 			}
-			if (a_node.is_structured()) {
-				for (const auto& child : a_node) {
-					if (PromoteIn(child)) {
-						return true;
-					}
-				}
+			const std::string_view n{ name };
+			return StrayLights::IsOurs(n) || n == Ground::kLightName || n == kArtLightName;
+		}
+
+		// a spell light for the spell carrier (HandMerge.h): its kind by the reference it hangs under. Ours are Light Placer's lights
+		// from our files and every light the plugin names; one of ours under no reference lies on the ground (a rune's, a wall's)
+		[[nodiscard]] std::uint32_t SpellKindOf(RE::NiPointLight* a_light)
+		{
+			const char*            name = a_light->name.c_str();
+			const std::string_view n{ name ? name : "" };
+			const bool             ours = StrayLights::IsOurs(n) || n.starts_with("Illuminated");
+			auto*                  owner = HandMerge::OwnerByParents(a_light);
+			if (!owner) {
+				return ours ? HandMerge::kGround : 0;
 			}
-			return false;
-		}
-
-		// Open Shaders' "Promote Normal Lights to Shadow Casters" makes every light a caster, hers too; it reads the setting at start
-		[[nodiscard]] bool PromoteOn()
-		{
-			std::ifstream in("Data/SKSE/Plugins/CommunityShaders/SettingsUser.json", std::ios::binary);
-			const auto    json = nlohmann::json::parse(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), nullptr, false);
-			return !json.is_discarded() && PromoteIn(json);
-		}
-
-		// the shadow download's marker file, or Open Shaders promoting every light: without one nothing here moves a light
-		[[nodiscard]] bool ShadowDownload()
-		{
-			static const bool on = [] {
-				std::error_code ec;
-				return std::filesystem::exists("Data/SKSE/Plugins/Illuminated/Bottled Shaders Shadows.ini", ec) || (InverseSquare() && PromoteOn());
-			}();
-			return on;
-		}
-
-		// "A shadow from each hand" (his 646, on by default): two lit hands keep their lights where Light Placer put them, one
-		// shadow each, as two lights would; off = every hand light at one point between them (his 430)
-		[[nodiscard]] bool HandsApart() { return ShadowFromEachHand(); }
-
-		void OurLightsUnder(RE::NiAVObject* a_magic, std::vector<RE::NiPointLight*>& a_out)
-		{
-			if (!a_magic) {
-				return;
-			}
-			// a light faded to nothing (the off choice) leaves its hand unlit, so the other hand casts from its own place
-			RE::BSVisit::TraverseScenegraphLights(a_magic, [&a_out](RE::NiPointLight* a_light) {
-				const char* name = a_light->name.c_str();
-				if (a_light->parent && name && StrayLights::IsOurs(name) && a_light->GetLightRuntimeData().fade > 0.0f) {
-					a_out.push_back(a_light);
-				}
-				return RE::BSVisit::BSVisitControl::kContinue;
-			});
-		}
-
-		[[nodiscard]] bool WasMoved(const RE::NiPointLight* a_light)
-		{
-			return std::ranges::any_of(gMoved, [a_light](const Moved& a_m) { return a_m.light.get() == a_light; });
-		}
-
-		// where Light Placer put a light, in the world: a light already moved by us answers with its kept place
-		[[nodiscard]] RE::NiPoint3 OwnPlace(const RE::NiPointLight* a_light)
-		{
-			for (const auto& m : gMoved) {
-				if (m.light.get() == a_light && a_light->parent == m.parent) {
-					return a_light->parent->world * m.placed;
-				}
-			}
-			return a_light->parent->world * a_light->local.translate;
+			return HandMerge::KindByOwner(a_light, owner, ours);
 		}
 
 		// Light Placer may attach a weapon glow's light some frames after the draw or equip that started its shader
@@ -200,7 +141,7 @@ namespace Plugin
 			RE::BSVisit::TraverseScenegraphLights(a_hand, [&centre, &placed](RE::NiPointLight* a_light) {
 				// the record route's own weapon light (ArtLights.cpp, hung at the part's origin)
 				const char* name = a_light->name.c_str();
-				if (!a_light->parent || !name || std::string_view(name) != "IlluminatedArtLight") {
+				if (!a_light->parent || !name || std::string_view(name) != kArtLightName) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
 				a_light->local.translate = a_light->parent->world.Invert() * centre;
@@ -279,92 +220,16 @@ namespace Plugin
 			const std::lock_guard lock(gGlowLock);
 			gGlowQueue.clear();
 		}
-		if (!ShadowDownload() || RecordRoute() || REL::Module::IsVR()) {
-			return;
-		}
-		auto*       player = RE::PlayerCharacter::GetSingleton();
-		const auto* strings = RE::FixedStrings::GetSingleton();
-		if (!player || !strings) {
-			return;
-		}
-		// her hands down and nothing of hers moved: nothing to do (a draw's first frames already light her hands)
-		const auto* state = player->AsActorState();
-		if (gMoved.empty() && (!state || state->GetWeaponState() == RE::WEAPON_STATE::kSheathed)) {
-			return;
-		}
-		const LightKit::Cost::Pass pass{ 13, "her shadow" };
-		// kept between frames so the player update allocates nothing once they have grown
-		static std::vector<std::pair<RE::NiPointLight*, RE::NiPoint3>> between;  // this frame: a light and the world point it goes to
-		static std::vector<RE::NiPointLight*>                          lights;
-		static std::vector<RE::NiPointLight*>                          merged[2];  // each view's lights drawn at its one point
-		between.clear();
-		merged[0].clear();
-		merged[1].clear();
-		const bool apart = HandsApart();
-		auto*      body = player->Get3D(false);
-		for (const bool first : { false, true }) {
-			auto* root = player->Get3D(first);
-			auto* left = root ? root->GetObjectByName(strings->npcLMagicNode) : nullptr;
-			auto* right = root ? root->GetObjectByName(strings->npcRMagicNode) : nullptr;
-			if (apart) {
-				// the first-person arms are not where her third-person torso is: only that view's lights are kept out of it
-				if (first) {
-					continue;
-				}
-				// each hand's lights stay at their hand, out of her torso; a light moved before and clear of it now goes back below
-				lights.clear();
-				OurLightsUnder(left, lights);
-				OurLightsUnder(right, lights);
-				for (auto* light : lights) {
-					const auto own = OwnPlace(light);
-					const auto out = LightKit::OutOfBody(body, own);
-					if (out.GetDistance(own) > 0.01f) {
-						between.emplace_back(light, out);
-					}
-				}
-				continue;
-			}
-			lights.clear();
-			OurLightsUnder(left, lights);
-			const std::size_t leftCount = lights.size();
-			OurLightsUnder(right, lights);
-			if (leftCount == 0 || leftCount == lights.size()) {
-				continue;
-			}
-			const auto point = (left->world * LightKit::kHandPoint + right->world * LightKit::kHandPoint) * 0.5f;
-			for (auto* light : lights) {
-				between.emplace_back(light, point);
-				// a light Light Placer holds hidden (a Dynamic Lighting twin) draws nothing and stays out of the merge
-				if (!light->GetAppCulled()) {
-					merged[first ? 1 : 0].push_back(light);
-				}
-			}
-		}
-		// a light no longer between her hands goes back to its own place
-		std::erase_if(gMoved, [](const Moved& a_m) {
-			const bool still = std::ranges::any_of(between, [&a_m](const auto& a_b) { return a_b.first == a_m.light.get(); });
-			if (!still && a_m.light->parent && a_m.light->parent == a_m.parent) {
-				a_m.light->local.translate = a_m.placed;
-				a_m.light->world.translate = a_m.light->parent->world * a_m.placed;
-			}
-			return !still;
-		});
-		for (auto& [light, point] : between) {
-			if (!WasMoved(light)) {
-				gMoved.push_back({ RE::NiPointer<RE::NiPointLight>(light), light->parent, light->local.translate });
-			}
-			light->local.translate = light->parent->world.Invert() * point;
-			light->world.translate = point;
-		}
-		// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h);
-		// this pass runs after every other writer of the hand lights' fades (the fading module's included)
-		HandMerge::Merge(0, merged[0]);
-		HandMerge::Merge(1, merged[1]);
+		// after the weapon glows are placed, so a staff's light is carried from its place this frame
+		static constexpr HandMerge::Mod mod{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf };
+		const bool                      off = LightsOff();
+		HandMerge::gAnchored.store(HandShadowsAnchored(), std::memory_order_relaxed);
+		HandMerge::gInverseSquare.store(InverseSquare(), std::memory_order_relaxed);
+		HandMerge::Carry(mod, HandAndStaffShadows() && !off, off ? 0 : SpellShadowKinds());
 	}
 
 	void DropHerShadow()
 	{
-		gMoved.clear();
 		HandMerge::Drop();
 	}
 }

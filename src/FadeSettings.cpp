@@ -21,7 +21,8 @@ namespace Fade
 		std::mutex        gLock;
 		Settings          gSettings;
 		std::atomic<bool> gDebugLog{ false };
-		std::atomic<bool> gUnread{ false };  // the file is there and was not read whole: never written over this session
+		std::atomic<bool> gUnread{ false };   // the file is there and was not read whole: never written over this session
+		std::atomic<bool> gDamaged{ false };  // held unread only for a few letters that are not UTF-8: its values are used
 
 		void Mirror(const Settings& a_s) noexcept
 		{
@@ -65,15 +66,20 @@ namespace Fade
 		Settings                 s;
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
-		// a file that is there and could not be read whole keeps the defaults for this session and is never written over (an old-name
-		// file is never written at all, so the new one may still be made)
+		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
+		// never written over. An old-name file is never written at all, so one that cannot be read leaves the new file free to be
+		// made - but not a damaged one: its values are used, and a new file saved from them would keep its damaged values' defaults
+		// and be read in its place once the old one is repaired
 		const auto file = SettingsFile::Whole(from);
 		if (file.Unreadable()) {
-			gUnread = from == Mod::kSettingsPath;
-			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
-		} else if (file.state == SettingsFile::State::kRead) {
+			gUnread = from == Mod::kSettingsPath || file.Damaged();
+			gDamaged = file.Damaged();
+			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
+				file.Damaged() ? "its values are used" : "the defaults are used");
+		}
+		if (file.state == SettingsFile::State::kRead || file.Damaged()) {
 			std::istringstream in(file.text);
-			read = SettingsText::Read(in, s);
+			read = SettingsText::Read(in, s, file.Damaged());
 		}
 		for (const auto& p : read.problems) {
 			SKSE::log::warn("settings: {}", p);
@@ -96,6 +102,8 @@ namespace Fade
 
 	bool FadingUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
 
+	bool FadingDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
+
 	void SaveSettings()
 	{
 		if (gUnread) {
@@ -112,15 +120,9 @@ namespace Fade
 		std::error_code   ec;
 		// the folder the installer ships; made here too, so a missing one never loses a setting
 		std::filesystem::create_directories(std::filesystem::path(Mod::kSettingsPath).parent_path(), ec);
-		std::ofstream out(tmp, std::ios::trunc);  // text mode: Windows line ends, as Notepad writes
-		if (!out) {
-			SKSE::log::warn("settings: {} could not be written", Mod::kSettingsPath);
-			return;
-		}
-		out << text.str();
-		out.close();
-		if (!out) {
-			SKSE::log::warn("settings: {} could not be written", Mod::kSettingsPath);
+		// text mode: Windows line ends, as Notepad writes; a failed step's cause goes into the log
+		if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+			SKSE::log::warn("settings: {} could not be written ({})", Mod::kSettingsPath, SettingsFile::Cause(cause));
 		} else if (std::filesystem::rename(tmp, Mod::kSettingsPath, ec); ec) {
 			SKSE::log::warn("settings: {} could not be replaced ({})", Mod::kSettingsPath, ec.message());
 		}

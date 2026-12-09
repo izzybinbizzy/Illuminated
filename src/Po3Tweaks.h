@@ -106,14 +106,16 @@ namespace Po3Tweaks
 		SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
 	}
 
-	// a form's editor ID: Tweaks' while it keeps them, else Native EditorID Fix's, else the form's own (the kinds the game keeps), else ""
+	// a form's editor ID: Tweaks' whenever its export is there, else Native EditorID Fix's, else the form's own (the kinds the game keeps),
+	// else ""
 	[[nodiscard]] inline std::string EditorID(const RE::TESForm* a_form)
 	{
 		if (!a_form) {
 			return {};
 		}
-		if (StateNow() == Po3TweaksText::State::kKeepsThem) {
-			if (const char* id = Detail::Export()(a_form->GetFormID()); id && *id) {
+		// asked whenever Tweaks has the export: a proof call that failed must not drop every name it keeps (the state is for the log)
+		if (const auto fn = Detail::Export()) {
+			if (const char* id = fn(a_form->GetFormID()); id && *id) {
 				return id;
 			}
 		}

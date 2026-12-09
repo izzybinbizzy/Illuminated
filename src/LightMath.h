@@ -71,6 +71,10 @@ namespace LightKit
 		inline constexpr std::uint32_t kFlag = 1u << 10;
 		inline constexpr std::uint32_t kInitialised = 1u << 8;  // Light Limit Fix marks every light it makes so (LightFlags::Initialised)
 		inline constexpr float         kLowestCutoff = 0.01f, kHighestCutoff = 0.99f;
+		// a light the game made (a spell's spray light) carries cutoff exactly 1, which Light Limit Fix reads as "none of its own"
+		// and draws at its default of 0.05, the value Open Shaders and Bottled Shaders document for a light that casts no shadow
+		inline constexpr float        kUnsetCutoff = 1.0f, kUnsetCutoffDrawn = 0.05f;
+		[[nodiscard]] constexpr float DrawnCutoff(float a_cutoff) noexcept { return a_cutoff == kUnsetCutoff ? kUnsetCutoffDrawn : a_cutoff; }
 	}
 
 	// cutoff = K * fade / (reach² + size²), kept where Community Shaders reads a cutoff
@@ -92,6 +96,15 @@ namespace LightKit
 	// What the shader takes off a light's fade over cutoff, per size²: reach² = K x fade / cutoff - kReachOffset x size². IslReach
 	// above keeps the plain size² its shipped cutoffs were worked out with.
 	inline constexpr float kReachOffset = kK / 2.0f;
+	// How far Light Limit Fix draws an inverse-square light, with the shader's own size term: a carrier solved with the same term
+	// reaches as its farthest member does whatever size each carries
+	[[nodiscard]] inline float DrawnReach(float a_fade, float a_cutoff, float a_size) noexcept
+	{
+		if (a_cutoff <= 0.0f || a_fade <= 0.0f) {
+			return 0.0f;
+		}
+		return std::sqrt((std::max)(kK * a_fade / a_cutoff - kReachOffset * a_size * a_size, 0.0f));
+	}
 
 	// The factor a light's cutoff takes while its fade takes a_brightness, so its reach (a_fade over a_cutoff, size a_size) shrinks
 	// by a_reach and no more; the offset does not shrink with the fade, so brightness / reach² alone over-shrinks a small light.

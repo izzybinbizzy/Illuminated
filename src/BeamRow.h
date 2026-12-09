@@ -6,6 +6,8 @@
 // game, ENB and Community Shaders draw single points only), so the row: lights no farther apart than ~70 units (3 at least),
 // each reaching 2.2x the spacing but never under 140 or over 160 units, the two end ones halved for soft ends once there are 5
 // or more, every strength scaled so the ground under the middle of the beam glows as one light of the target strength would.
+// One exception: a row held to fewer lights than its length asks (its most per row, 5 off Community Shaders) stands farther
+// apart, and each light reaches across its gap instead, up to 800 units (kGapReach, kMostGapReach).
 // The game tests set those numbers: at ~125 apart reaching 260-440 the light lit the steps and walls beside her as well as the
 // beam; the scratch model for these: spots under 3 % along a long beam (under 7 % on a short one), nothing 200 units to the side.
 // Worked out with the game's smooth falloff (1 - d / R)^2 and the ground's cosine (h / d), the research's `ripple vanilla.py`:

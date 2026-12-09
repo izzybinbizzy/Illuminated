@@ -32,6 +32,7 @@ namespace StreamRows
 		bool                     spray{ false };        // the host's own kind (Illuminated: a spray its Spray Lights setting owns)
 		const RE::TESObjectLIGH* colorFrom{ nullptr };  // a light record recolored on every refresh: the row wears its color
 		bool                     cloud{ false };        // one light on the path, held where the cloud is after the cone ends
+		std::uint32_t            strengthKey{ 0 };      // the host's own strength for this row (Host::strength), 0 for none
 	};
 
 	// what the carrying plugin answers - plain function pointers, read on the main thread
@@ -50,6 +51,7 @@ namespace StreamRows
 		bool (*inverseSquare)(){ nullptr };                               // the lights are drawn inverse square
 		bool (*lightLimitFix)(){ nullptr };                               // Light Limit Fix reads every light's words
 		bool (*oldCarrier)(const char* a_module, RE::FormID){ nullptr };  // an older plugin with no export still draws this beam
+		float (*strength)(std::uint32_t){ nullptr };                      // a row's own strength by its recipe's strengthKey, 1 = as made
 	};
 
 	void                           Install(const Host& a_host);                           // data load, once, before Claim: the Load3D / Release3D hooks on bolts, flames and cones

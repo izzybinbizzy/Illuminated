@@ -19,6 +19,10 @@
 
 #include "Plugin.h"
 
+#ifdef FADE_DEBUG_PAGE
+#	include "Fade.h"
+#endif
+
 namespace Plugin
 {
 	namespace
@@ -255,6 +259,9 @@ namespace Plugin
 
 	void FleshLightPlacer(RE::ShaderReferenceEffect* a_effect)
 	{
+#ifdef FADE_DEBUG_PAGE
+		Fade::NoteHookThread(Fade::HookSite::kFleshPlacer);
+#endif
 		const bool  live = a_effect && !a_effect->finished;
 		const auto* hue = live ? LightKit::FleshFx::HueOf(a_effect->effectData) : nullptr;
 		const auto* fade = live ? TrackedFade(a_effect) : nullptr;
