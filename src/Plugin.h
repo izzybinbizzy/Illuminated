@@ -260,8 +260,14 @@ namespace Plugin
 	void                                     NoteProjectileItems();
 	[[nodiscard]] std::optional<RE::NiColor> ProjectileChoice(const RE::BGSProjectile* a_projectile);
 	[[nodiscard]] RE::TESObjectLIGH*         ChosenLightOf(const RE::BGSProjectile* a_proj, RE::TESObjectLIGH* a_light, const RE::NiColor& a_color);
-	void                                     WearChoices();
-	void                                     UnparkHandBudget();  // the save did not load: the old world's put-out list back
+	// main thread: the light a projectile's record wears for the picks of what fires it, its plain light when they differ (each
+	// light made then takes its own firer's pick); ForgetSplit when it wears none of them; RepaintSplit on a live one after a refresh
+	[[nodiscard]] RE::TESObjectLIGH* WornWithChoice(RE::BGSProjectile* a_proj, RE::TESObjectLIGH* a_plain);
+	void                             ForgetSplit(const RE::BGSProjectile* a_proj);
+	void                             RepaintSplit(RE::Projectile* a_flying);
+	void                             InstallMadeLight();  // data load, once
+	void                             WearChoices();
+	void                             UnparkHandBudget();  // the save did not load: the old world's put-out list back
 
 	// ------------------------------------------------------------------ RecordLights.cpp: the game's own light records (no Light Placer)
 	void                             DecideRecordRoute();      // before ReadCoverage, after ReadLighting: Vanilla / ENB, or no Light Placer
@@ -349,6 +355,8 @@ namespace Plugin
 	[[nodiscard]] RE::TESObjectLIGH* AutoLight(RE::Color a_color, const std::vector<const RE::TESObjectLIGH*>& a_tuned);
 	[[nodiscard]] std::size_t        AutoLightCount();
 	[[nodiscard]] std::size_t        AutoCastingCount();  // CastingLights.cpp: the spells given an automatic light
+	// CastingLights.cpp: the casting light an effect shows now - its own in place of the follow light that lights nothing (main thread)
+	[[nodiscard]] const RE::TESObjectLIGH* CastingLightNow(const RE::EffectSetting* a_effect);
 	// stepping aside for other light mods (RecordLights.cpp)
 	[[nodiscard]] bool        ENBLightLoaded();   // ENB Light.esp is in the load order
 	[[nodiscard]] bool        YieldToENBLight();  // its switch on, ENB Light.esp loaded, the lighting ENB or Community Shaders

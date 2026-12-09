@@ -367,11 +367,22 @@ namespace HandMerge
 			a_hand.base = {};
 		}
 
-		// one light of hers: lit this frame and not already counted
+		// one light of hers: lit this frame, reaching past its own place, and not already counted
 		inline void Add(Hand& a_hand, RE::NiPointLight* a_light)
 		{
 			const auto& rt = a_light->GetLightRuntimeData();
 			if (rt.fade <= 0.0f || a_light->GetAppCulled() || std::ranges::find(a_hand.lights, a_light) != a_hand.lights.end()) {
+				return;
+			}
+			// a plain light reaches its radius, an inverse-square one as far as its fade and cutoff carry it: the carrier keeps the
+			// farthest of either, as Light Limit Fix draws an inverse-square light only to the reach its fade and cutoff give,
+			// whatever its radius says (the game's spray light, radius 746, would otherwise light no farther than our rows); its cutoff
+			// word of exactly 1 is drawn at Light Limit Fix's default (LightMath.h DrawnCutoff), not at 1
+			const bool  isl = LightKit::Isl::On(a_light);
+			const float reach = isl ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
+			// a light that reaches no farther than one unit lights nothing: no member, so it neither places a carrier nor counts as
+			// a hand's own light (Illuminated's follow light, radius 1, stands in for a casting light Light Placer's rows replace)
+			if (reach <= 1.0f) {
 				return;
 			}
 			a_hand.lights.push_back(a_light);
@@ -379,12 +390,6 @@ namespace HandMerge
 			a_hand.mixed.red += rt.diffuse.red * rt.fade;
 			a_hand.mixed.green += rt.diffuse.green * rt.fade;
 			a_hand.mixed.blue += rt.diffuse.blue * rt.fade;
-			// a plain light reaches its radius, an inverse-square one as far as its fade and cutoff carry it: the carrier keeps the
-			// farthest of either, as Light Limit Fix draws an inverse-square light only to the reach its fade and cutoff give,
-			// whatever its radius says (the game's spray light, radius 746, would otherwise light no farther than our rows); its cutoff
-			// word of exactly 1 is drawn at Light Limit Fix's default (LightMath.h DrawnCutoff), not at 1
-			const bool  isl = LightKit::Isl::On(a_light);
-			const float reach = isl ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
 			a_hand.farthest = std::max(a_hand.farthest, reach);
 			// an inverse-square light's radius is the renderer's, written from the fade it saw last frame (the dark radius after a fade
 			// of 0): never below what its fade reaches now, so a light just lit gives the carrier no radius of 1

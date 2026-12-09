@@ -65,6 +65,18 @@ namespace Plugin
 				auto&      data = light->GetLightRuntimeData();
 				data.diffuse = { worn->data.color.red / 255.0f, worn->data.color.green / 255.0f, worn->data.color.blue / 255.0f };
 				data.fade = worn->fade;
+				// Reach moved the record's radius; the game set the light's once, at the cast (RecordLights.cpp TakeRadius's way)
+				const auto radius = static_cast<float>(worn->data.radius);
+				if (radius > 0.0f && data.radius.x != radius) {
+					data.radius = RE::NiPoint3{ radius, radius, data.radius.z };
+					if (!InverseSquare()) {
+						// the call writes the two words that are the ambient color off Community Shaders
+						const auto ambient = LightKit::Isl::Read(light);
+						light->SetLightAttenuation(radius);
+						LightKit::Isl::Write(light, ambient);
+					}
+				}
+				RepaintSplit(flying);  // a spray its spells share takes its own spell's pick over the record's color
 			}
 		}
 
@@ -231,6 +243,7 @@ namespace Plugin
 			Recolor(s, sc);
 			// a switched-off nature kind is fully dark, as pass 6 leaves its streams: a dark copy of its own light, not its own either
 			if (!LightsOff() && NatureOff(s.proj->GetModel() ? s.proj->GetModel() : "")) {
+				ForgetSplit(s.proj);
 				s.proj->data.light = DarkLightOf(s.original);
 				continue;
 			}
@@ -243,9 +256,7 @@ namespace Plugin
 				s.proj->data.light = s.original;
 			}
 			// Choose Your Own Color: the spell's or staff's pick (or Off) over the color the art pick gives
-			if (const auto choice = !LightsOff() ? ProjectileChoice(s.proj) : std::nullopt) {
-				s.proj->data.light = ChosenLightOf(s.proj, s.proj->data.light, *choice);
-			}
+			s.proj->data.light = WornWithChoice(s.proj, s.proj->data.light);
 		}
 		RepaintLiveSprays();
 #ifdef FADE_DEBUG_PAGE

@@ -27,7 +27,9 @@
 #include "StrangeRunes.h"
 #include "StreamRows.h"
 
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -144,6 +146,172 @@ namespace Plugin
 			copy->data.flags = a_light->data.flags;  // its flicker bits as the light it copies holds them now (HoldFlicker)
 		}
 		return it->second ? it->second : a_light;
+	}
+
+	namespace
+	{
+		// projectiles whose spells and staves hold different picks: the shared record wears its plain light, and each light the
+		// game makes for one in flight takes its own spell's or staff's pick (MadeLight). The picks are copied here on the main
+		// thread, as the game's light call also runs on loader threads, where nothing of the fading module is read
+		struct PickSplit
+		{
+			RE::NiColor                                 plain{};
+			std::unordered_map<RE::FormID, RE::NiColor> picks;  // a firing item's pick (black for Off); none on Auto
+		};
+		std::mutex                                              gSplitLock;
+		std::unordered_map<const RE::BGSProjectile*, PickSplit> gSplit;
+		std::atomic<bool>                                       gAnySplit{ false };  // the light call's idle test
+
+		[[nodiscard]] bool SameChoice(const std::optional<RE::NiColor>& a_one, const std::optional<RE::NiColor>& a_two)
+		{
+			if (!a_one || !a_two) {
+				return !a_one && !a_two;
+			}
+			return a_one->red == a_two->red && a_one->green == a_two->green && a_one->blue == a_two->blue;
+		}
+
+		// the pick for what fired this one: its spell's, else its staff's (a staff fires its enchantment); none when neither
+		// is known yet. Under gSplitLock
+		[[nodiscard]] std::optional<RE::NiColor> FiredPick(const PickSplit& a_split, const RE::Projectile* a_flying, bool& a_known)
+		{
+			const auto& rt = a_flying->GetProjectileRuntimeData();
+			const auto  pickOf = [&a_split](const RE::TESForm* a_item) -> std::optional<RE::NiColor> {
+				const auto it = a_item ? a_split.picks.find(a_item->GetFormID()) : a_split.picks.end();
+				return it != a_split.picks.end() ? std::optional(it->second) : std::nullopt;
+			};
+			const auto* staff = rt.weaponSource && rt.weaponSource->IsStaff() ? rt.weaponSource : nullptr;
+			a_known = rt.spell || staff;
+			if (auto own = pickOf(rt.spell)) {
+				return own;
+			}
+			return pickOf(staff);
+		}
+
+		// a light the game made for one projectile, its own fields only. -> false while its spell or staff is not set yet
+		bool DressFired(RE::Projectile* a_flying, RE::NiPointLight* a_light)
+		{
+			const auto* base = a_flying->GetProjectileBase();
+			RE::NiColor want{};
+			{
+				std::lock_guard l{ gSplitLock };
+				const auto      split = base ? gSplit.find(base) : gSplit.end();
+				if (split == gSplit.end()) {
+					return true;
+				}
+				bool known = false;
+				want = FiredPick(split->second, a_flying, known).value_or(split->second.plain);
+				if (!known) {
+					return false;
+				}
+			}
+			auto& data = a_light->GetLightRuntimeData();
+			if (data.diffuse.red != want.red || data.diffuse.green != want.green || data.diffuse.blue != want.blue) {
+				const auto turn = LightKit::Turn();
+				data.diffuse = want;
+			}
+			return true;
+		}
+
+		// the game stores the NiPointLight GenDynamic made there, though CommonLib types the field BSLight (plugin framework section 7)
+		[[nodiscard]] RE::NiPointLight* LightOf(RE::Projectile* a_flying)
+		{
+			return netimmerse_cast<RE::NiPointLight*>(reinterpret_cast<RE::NiObject*>(a_flying->GetProjectileRuntimeData().light.get()));
+		}
+
+		// a projectile's light made by the game's own call (44222 +0x36D, 1.5.97 42965 +0x58; Signatures rows 44222, 17610), the
+		// projectile passed: on loader threads too, so one armed word first, and a pick not known yet waits for the main thread
+		struct MadeLight
+		{
+			static RE::NiLight* thunk(RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node, bool a_forceDynamic,
+				bool a_useLightRadius, bool a_affectRequesterOnly)
+			{
+				auto* made = func(a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+				if (!made || !gAnySplit.load(std::memory_order_relaxed)) {
+					return made;
+				}
+				LightKit::Guarded("projectile light", [&]() {
+					auto* flying = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
+					auto* light = netimmerse_cast<RE::NiPointLight*>(made);
+					if (!flying || !light || DressFired(flying, light)) {
+						return;
+					}
+					if (auto* tasks = SKSE::GetTaskInterface()) {
+						tasks->AddTask([id = flying->GetFormID()]() {
+							LightKit::Guarded("projectile light later", [id]() {
+								auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+								auto* later = ref ? ref->As<RE::Projectile>() : nullptr;
+								if (auto* own = later ? LightOf(later) : nullptr) {
+									DressFired(later, own);
+								}
+							});
+						});
+					}
+				});
+				return made;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
+	RE::TESObjectLIGH* WornWithChoice(RE::BGSProjectile* a_proj, RE::TESObjectLIGH* a_plain)
+	{
+		const auto drop = [a_proj]() { ForgetSplit(a_proj); };
+		const auto fired = a_plain && !LightsOff() ? gFiredBy.find(a_proj) : gFiredBy.end();
+		if (fired == gFiredBy.end() || fired->second.size() < 2) {
+			drop();
+			const auto choice = a_plain && !LightsOff() ? ProjectileChoice(a_proj) : std::nullopt;
+			return choice ? ChosenLightOf(a_proj, a_plain, *choice) : a_plain;
+		}
+		PickSplit  split{ .plain = { a_plain->data.color.red / 255.0f, a_plain->data.color.green / 255.0f, a_plain->data.color.blue / 255.0f }, .picks = {} };
+		const auto first = Fade::Items::ChoiceColor(fired->second.front());
+		bool       differ = false;
+		for (const auto item : fired->second) {
+			const auto pick = Fade::Items::ChoiceColor(item);
+			differ = differ || !SameChoice(pick, first);
+			if (pick) {
+				split.picks.emplace(item, *pick);
+			}
+		}
+		if (!differ) {
+			drop();
+			return first ? ChosenLightOf(a_proj, a_plain, *first) : a_plain;
+		}
+		// the record keeps its plain light: each light made from it takes its own firer's pick at the game's light call
+		std::lock_guard l{ gSplitLock };
+		gSplit.insert_or_assign(a_proj, std::move(split));
+		gAnySplit.store(true, std::memory_order_relaxed);
+		return a_plain;
+	}
+
+	void ForgetSplit(const RE::BGSProjectile* a_proj)
+	{
+		std::lock_guard l{ gSplitLock };
+		gSplit.erase(a_proj);
+		gAnySplit.store(!gSplit.empty(), std::memory_order_relaxed);
+	}
+
+	void RepaintSplit(RE::Projectile* a_flying)
+	{
+		if (auto* light = gAnySplit.load(std::memory_order_relaxed) && a_flying ? LightOf(a_flying) : nullptr) {
+			DressFired(a_flying, light);
+		}
+	}
+
+	void InstallMadeLight()
+	{
+		// SE and AE only: the site was read on both (Signatures 44222); a VR build leaves it, so a split pick wears the plain light there
+		if (REL::Module::IsVR()) {
+			SKSE::log::info("Choose Your Own Color: on VR a projectile shared by spells with different picks wears its own light");
+			return;
+		}
+		const REL::Relocation<std::uintptr_t> site{ RELOCATION_ID(42965, 44222), REL::Relocate(0x58, 0x36D) };
+		if (!LightKit::IsCallAt(site.address())) {
+			SKSE::log::warn(
+				"Choose Your Own Color: the projectile light call is not there (another plugin rewrote it?); a projectile "
+				"shared by spells with different picks wears its own light");
+			return;
+		}
+		MadeLight::func = SKSE::GetTrampoline().write_call<5>(site.address(), MadeLight::thunk);
 	}
 
 	void WearChoices()
@@ -810,6 +978,7 @@ namespace Plugin
 		ApplyLightStrength(false);  // every copy at the sliders' values from the start, pass 4's and these
 		WardLights();
 		Load3D<RE::BarrierProjectile>::Install();  // a ward dome's light (Dynamic Wards absent)
+		InstallMadeLight();                        // a shared projectile's light in its own firer's pick
 		Release3D<RE::BarrierProjectile>::Install();
 		// the rows along bolts, flame sprays and cones: the shared module, with Illuminated's switches, sliders and colors
 		StreamRows::Host host{};
@@ -973,9 +1142,10 @@ namespace Plugin
 				wanted = BorrowedLight(formID);
 			}
 			if (natureOff) {
+				ForgetSplit(proj);
 				wanted = DarkLightOf(own);  // unlit, as the switch says
-			} else if (const auto choice = !LightsOff() ? ProjectileChoice(proj) : std::nullopt; choice && wanted) {
-				wanted = ChosenLightOf(proj, wanted, *choice);  // Choose Your Own Color: the spell's or staff's pick, or Off
+			} else {
+				wanted = WornWithChoice(proj, wanted);  // Choose Your Own Color: the spell's or staff's pick, or Off
 			}
 			if (proj->data.light != wanted) {
 				proj->data.light = wanted;

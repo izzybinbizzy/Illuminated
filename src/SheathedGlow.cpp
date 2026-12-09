@@ -57,9 +57,10 @@ namespace Plugin
 			if (!spell || spell->GetFormID() != kFlameThrall) {
 				return nullptr;
 			}
+			// with Light Placer the effect wears a follow light that lights nothing (CastingLights.cpp): its own light is asked for
 			for (const auto* effect : spell->effects) {
-				if (effect && effect->baseEffect && effect->baseEffect->data.light) {
-					return effect->baseEffect->data.light;
+				if (const auto* light = effect ? CastingLightNow(effect->baseEffect) : nullptr) {
+					return light;
 				}
 			}
 			return nullptr;

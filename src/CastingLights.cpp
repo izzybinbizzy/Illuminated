@@ -272,6 +272,22 @@ namespace Plugin
 		return static_cast<std::size_t>(std::ranges::count_if(gCastingTargets, [](const CastingTarget& t) { return t.autoLight != nullptr; }));
 	}
 
+	const RE::TESObjectLIGH* CastingLightNow(const RE::EffectSetting* a_effect)
+	{
+		auto* const light = a_effect ? a_effect->data.light : nullptr;
+		if (!light) {
+			return nullptr;
+		}
+		const auto it = std::ranges::find(gCastingTargets, a_effect, &CastingTarget::effect);
+		if (it == gCastingTargets.end() || light != it->follow) {
+			return light;
+		}
+		// the follow light lights nothing: while a setting lights the art, Light Placer's rows light the hand and the effect's own
+		// light stands for them; a switched-off nature kind wears the follow light so the spell stays unlit
+		const bool lit = HandLightsOn() && gCastingCoverage && gCastingCoverage->ModelLit(it->model);
+		return lit ? it->own : nullptr;
+	}
+
 	void CastingLights(const Coverage& a_cov)
 	{
 		gCastingCoverage = &a_cov;
