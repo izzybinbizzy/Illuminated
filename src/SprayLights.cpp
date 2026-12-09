@@ -10,6 +10,8 @@
 #include "CreatureSpells.h"
 #include "Plugin.h"
 
+#include <bit>
+
 namespace Plugin
 {
 	// ------------------------------------------------------------------ pass 4: spray lights
@@ -65,6 +67,15 @@ namespace Plugin
 				auto&      data = light->GetLightRuntimeData();
 				data.diffuse = { worn->data.color.red / 255.0f, worn->data.color.green / 255.0f, worn->data.color.blue / 255.0f };
 				data.fade = worn->fade;
+				// Reach moved the worn record's cutoff too when it is one of our inverse-square copies (LightCopies.cpp, the Reach
+				// pass): a held spray takes it as a fresh cast would, the shader's own 1 as it is
+				if (InverseSquare() && LightKit::Isl::On(light) && (worn->data.flags.underlying() & LightKit::kRecordInverseSquare) != 0 &&
+					worn->data.fallofExponent > 0.0f &&
+					LightKit::Isl::Cutoff(light) != worn->data.fallofExponent) {
+					auto words = LightKit::Isl::Read(light);
+					words[1] = std::bit_cast<std::uint32_t>(worn->data.fallofExponent);
+					LightKit::Isl::Write(light, words);
+				}
 				// Reach moved the record's radius; the game set the light's once, at the cast (RecordLights.cpp TakeRadius's way)
 				const auto radius = static_cast<float>(worn->data.radius);
 				if (radius > 0.0f && data.radius.x != radius) {

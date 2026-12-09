@@ -501,15 +501,21 @@ namespace Fade
 			std::set<std::string>             open;
 		};
 
-		// the HUD steps aside: a hiding menu is open, or the game is paused (SKSE Menu Framework's own window pauses it)
+		// the HUD steps aside: a hiding menu is open, or the game is paused (SKSE Menu Framework's own window pauses it), or the
+		// game's own HUD is hidden (the tm toggle and the HUD-hiding keys that use it). RE::UI's pause count and HUD flag are the main
+		// thread's: read there, live; a draw on any other thread (a loading screen's, census leg k2) takes the last main-thread reading
 		bool HideHud()
 		{
 			if (MenusHideHud()) {
 				return true;
 			}
-			// the game's own HUD hidden (the tm toggle and the HUD-hiding keys that use it) hides our gems too
-			auto* ui = RE::UI::GetSingleton();
-			return ui && (ui->GameIsPaused() || !ui->IsShowingMenus());
+			static std::atomic<bool> uiHides{ false };
+			const auto*              main = RE::Main::GetSingleton();
+			if (main && REX::W32::GetCurrentThreadId() == main->threadID) {
+				auto* ui = RE::UI::GetSingleton();
+				uiHides.store(ui && (ui->GameIsPaused() || !ui->IsShowingMenus()), std::memory_order_relaxed);
+			}
+			return uiHides.load(std::memory_order_relaxed);
 		}
 
 		// THE 3D SOUL GEM (detailed, yet cheap to draw). Pre-rendered in Blender by the mod's own render and

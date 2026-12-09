@@ -367,6 +367,22 @@ namespace HandMerge
 			a_hand.base = {};
 		}
 
+		// how far a light carries: a plain light its radius, an inverse-square one as far as its fade and cutoff carry it, as Light
+		// Limit Fix draws an inverse-square light only to the reach its fade and cutoff give, whatever its radius says (the game's
+		// spray light, radius 746, would otherwise light no farther than our rows); its cutoff word of exactly 1 is drawn at Light
+		// Limit Fix's default (LightMath.h DrawnCutoff), not at 1
+		[[nodiscard]] inline float ReachOf(RE::NiPointLight* a_light)
+		{
+			const auto& rt = a_light->GetLightRuntimeData();
+			return LightKit::Isl::On(a_light) ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) :
+			                                    rt.radius.x;
+		}
+
+		// a light that reaches no farther than one unit lights nothing: no member, so it neither places a carrier nor counts as a
+		// hand's own light (Illuminated's follow light, radius 1, stands in for a casting light Light Placer's rows replace), and
+		// never the spell pick (PickSpellLight), which would leave the spell group empty while a lit light ranked below it
+		[[nodiscard]] constexpr bool Reaches(float a_reach) noexcept { return a_reach > 1.0f; }
+
 		// one light of hers: lit this frame, reaching past its own place, and not already counted
 		inline void Add(Hand& a_hand, RE::NiPointLight* a_light)
 		{
@@ -374,15 +390,10 @@ namespace HandMerge
 			if (rt.fade <= 0.0f || a_light->GetAppCulled() || std::ranges::find(a_hand.lights, a_light) != a_hand.lights.end()) {
 				return;
 			}
-			// a plain light reaches its radius, an inverse-square one as far as its fade and cutoff carry it: the carrier keeps the
-			// farthest of either, as Light Limit Fix draws an inverse-square light only to the reach its fade and cutoff give,
-			// whatever its radius says (the game's spray light, radius 746, would otherwise light no farther than our rows); its cutoff
-			// word of exactly 1 is drawn at Light Limit Fix's default (LightMath.h DrawnCutoff), not at 1
+			// the carrier keeps the farthest reach of its members (ReachOf)
 			const bool  isl = LightKit::Isl::On(a_light);
-			const float reach = isl ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
-			// a light that reaches no farther than one unit lights nothing: no member, so it neither places a carrier nor counts as
-			// a hand's own light (Illuminated's follow light, radius 1, stands in for a casting light Light Placer's rows replace)
-			if (reach <= 1.0f) {
+			const float reach = ReachOf(a_light);
+			if (!Reaches(reach)) {
 				return;
 			}
 			a_hand.lights.push_back(a_light);
@@ -1084,7 +1095,7 @@ namespace HandMerge
 			for (auto& c : gCandidates) {
 				c.kind = a_mod.spellKind(c.light) & a_kinds;
 				c.asked = true;
-				if (c.kind != 0) {
+				if (c.kind != 0 && Reaches(ReachOf(c.light))) {
 					gLastSpell = c.light;
 					return c.light;
 				}
