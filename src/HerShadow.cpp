@@ -224,6 +224,7 @@ namespace Plugin
 		static constexpr HandMerge::Mod mod{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf };
 		const bool                      off = LightsOff();
 		HandMerge::gAnchored.store(HandShadowsAnchored(), std::memory_order_relaxed);
+		HandMerge::gInverseSquare.store(InverseSquare(), std::memory_order_relaxed);
 		HandMerge::Carry(mod, HandAndStaffShadows() && !off, off ? 0 : SpellShadowKinds());
 	}
 

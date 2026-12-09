@@ -16,6 +16,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <fstream>
+#include <iterator>
+#include <string>
+
 namespace Plugin
 {
 	namespace
@@ -84,9 +88,15 @@ namespace Plugin
 					continue;
 				}
 				try {
-					std::ifstream file(entry.path());
-					const auto    doc = nlohmann::json::parse(file);
-					Pack          pack;
+					std::ifstream     file(entry.path(), std::ios::binary);
+					const std::string text{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+					// nlohmann's lexer ends the input at a NUL byte, so a file holding one would read only up to it; no JSON text holds one
+					if (text.find('\0') != std::string::npos) {
+						SKSE::log::warn("[VFX-PACK] {}: a NUL byte in it, not JSON - left out", entry.path().filename().string());
+						continue;
+					}
+					const auto doc = nlohmann::json::parse(text);
+					Pack       pack;
 					pack.name = doc.at("pack").get<std::string>();
 					pack.choice = doc.at("choice").get<std::string>();
 					const auto pick = PickOf(doc.at("element").get<std::string>());

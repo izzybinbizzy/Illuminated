@@ -102,6 +102,10 @@ namespace HandMerge
 	// reshapes her whole silhouette; the light still hangs at her hands. Off: the Dynamic style, a shadow from each hand's light
 	inline std::atomic<bool> gAnchored{ false };
 
+	// the lighting draws inverse square (each mod's InverseSquare, set before each Carry): only then are a light's first two runtime
+	// words Light Limit Fix's flag and cutoff; on Vanilla and ENB they are its ambient color, whose red can carry the flag's bit
+	inline std::atomic<bool> gInverseSquare{ false };
+
 	// the Anchored style's place in her third-person root's frame: before her chest and out past her hands, so no part of her arms
 	// stands close to it (at 40 out her forearms threw a magnified shadow onto the floor in front of her; at 60 none)
 	inline constexpr RE::NiPoint3 kAnchor{ 0.0f, 60.0f, 95.0f };
@@ -367,6 +371,12 @@ namespace HandMerge
 			a_hand.base = {};
 		}
 
+		// an inverse-square light: its flag word read only where the lighting draws inverse square (gInverseSquare)
+		[[nodiscard]] inline bool IslOn(RE::NiLight* a_light) noexcept
+		{
+			return gInverseSquare.load(std::memory_order_relaxed) && LightKit::Isl::On(a_light);
+		}
+
 		// how far a light carries: a plain light its radius, an inverse-square one as far as its fade and cutoff carry it, as Light
 		// Limit Fix draws an inverse-square light only to the reach its fade and cutoff give, whatever its radius says (the game's
 		// spray light, radius 746, would otherwise light no farther than our rows); its cutoff word of exactly 1 is drawn at Light
@@ -374,8 +384,8 @@ namespace HandMerge
 		[[nodiscard]] inline float ReachOf(RE::NiPointLight* a_light)
 		{
 			const auto& rt = a_light->GetLightRuntimeData();
-			return LightKit::Isl::On(a_light) ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) :
-			                                    rt.radius.x;
+			return IslOn(a_light) ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) :
+			                        rt.radius.x;
 		}
 
 		// a light that reaches no farther than one unit lights nothing: no member, so it neither places a carrier nor counts as a
@@ -391,7 +401,7 @@ namespace HandMerge
 				return;
 			}
 			// the carrier keeps the farthest reach of its members (ReachOf)
-			const bool  isl = LightKit::Isl::On(a_light);
+			const bool  isl = IslOn(a_light);
 			const float reach = ReachOf(a_light);
 			if (!Reaches(reach)) {
 				return;
@@ -493,7 +503,7 @@ namespace HandMerge
 			// the cutoff that gives the summed fade the farthest reach at the largest size, with the shader's own size term that Add measured
 			// each member with; written as it is: Light Limit Fix reads a light's runtime cutoff unclamped and takes exactly 1 for "the
 			// default", so the carry steps off 1 and keeps it above 0
-			if (LightKit::Isl::On(light) && a_hand.farthest > 0.0f) {
+			if (IslOn(light) && a_hand.farthest > 0.0f) {
 				float cutoff = LightKit::kK * a_hand.total / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
 				if (cutoff == 1.0f) {
 					cutoff = std::nextafter(1.0f, 0.0f);
@@ -508,7 +518,7 @@ namespace HandMerge
 				for (auto* member : a_hand.lights) {
 					const auto& mrt = member->GetLightRuntimeData();
 					const auto  words = LightKit::Isl::Read(member);
-					const bool  isl = LightKit::Isl::On(member);
+					const bool  isl = IslOn(member);
 					const float reach = isl ? LightKit::DrawnReach(mrt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(member)), mrt.radius.z) : mrt.radius.x;
 					SKSE::log::info("[HAND-SHADOW] carrier {} member {} | flags {:08X} isl {} | cutoff {:.4f} | fade {:.2f} | radius {:.1f},{:.1f},{:.1f} | reach {:.1f}", slot,
 						member->name.empty() ? "(unnamed)" : member->name.c_str(), words[0], isl, LightKit::Isl::Cutoff(member), mrt.fade, mrt.radius.x, mrt.radius.y,
@@ -516,7 +526,7 @@ namespace HandMerge
 				}
 				const auto words = LightKit::Isl::Read(light);
 				SKSE::log::info("[HAND-SHADOW] carrier {} wrote | flags {:08X} isl {} | total {:.2f} farthest {:.1f} radius z {:.1f} | cutoff read back {:.6f} | {} members", slot,
-					words[0], LightKit::Isl::On(light), a_hand.total, a_hand.farthest, a_hand.radius.z, LightKit::Isl::Cutoff(light), a_hand.lights.size());
+					words[0], IslOn(light), a_hand.total, a_hand.farthest, a_hand.radius.z, LightKit::Isl::Cutoff(light), a_hand.lights.size());
 			}
 #endif
 			light->local = RE::NiTransform{};

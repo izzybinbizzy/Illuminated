@@ -88,8 +88,10 @@ namespace StreamRows
 			RE::NiPointer<RE::NiAVObject>           root;
 			RE::FormID                              base{ 0 };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			RE::NiPointer<RE::TESObjectREFR>        beam;       // its projectile, read every frame for its length
-			std::size_t                             want{ 0 };  // the lights its range asked for: fewer while the cap was full
+			RE::NiPointer<RE::TESObjectREFR>        beam;                // its projectile, read every frame for its length
+			std::size_t                             want{ 0 };           // the lights its range asked for: fewer while the cap was full
+			RE::FormID                              staff{ 0 };          // the staff that fired it, read once: a staff swapped later never recolors it
+			bool                                    staffRead{ false };  // read once its spell or weapon is set, not before
 		};
 		bool gShort = false;  // main thread: a live row has fewer lights than it asked for (TopUpRows)
 		// a row let its lights go since the last awake frame: a short row is topped up, and a cap-parked projectile tried again, only then
@@ -393,7 +395,11 @@ namespace StreamRows
 				RE::NiColor color = rec->second.colorFrom ? ColorOf(rec->second.colorFrom) : rec->second.color;
 				auto*       fired = live.beam ? live.beam->As<RE::Projectile>() : nullptr;
 				auto*       spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, StaffOf(fired))) {
+				if (!live.staffRead && fired && (spell || fired->GetProjectileRuntimeData().weaponSource)) {
+					live.staffRead = true;
+					live.staff = StaffOf(fired);
+				}
+				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, live.staff)) {
 					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				const auto                        kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;

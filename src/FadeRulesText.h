@@ -257,6 +257,11 @@ namespace Fade::RulesText
 	// (not JSON, or no "rules" list); the reason is then one of a_out's problems. Comments are allowed.
 	inline bool ReadFile(std::string_view a_text, std::string_view a_file, const Resolve& a_resolve, Loaded& a_out)
 	{
+		// nlohmann's lexer ends the input at a NUL byte, so a file holding one would read only up to it; no JSON text holds one
+		if (a_text.find('\0') != std::string_view::npos) {
+			a_out.problems.push_back(std::string(a_file) + ": not valid JSON (a NUL byte in it)");
+			return false;
+		}
 		detail::json doc;
 		try {
 			doc = detail::json::parse(a_text.begin(), a_text.end(), nullptr, true, true);

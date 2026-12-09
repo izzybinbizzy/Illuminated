@@ -551,11 +551,12 @@ namespace Fade::Items
 			gKeptLines.clear();
 			const auto from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
 			// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
-			// file is never written at all, so one that cannot be read leaves the new file free to be made
+			// file is never written at all, so one that cannot be read leaves the new file free to be made - but not a damaged one: a new
+			// file saved from it would drop its damaged choices and be read in its place once the old one is repaired
 			const auto file = SettingsFile::Whole(from);
 			if (file.Unreadable()) {
 				// set for the session: a later read of a repaired file is never written over with what this session missed
-				if (from == Mod::kItemsPath) {
+				if (from == Mod::kItemsPath || file.Damaged()) {
 					const bool before = gItemsUnread.exchange(true, std::memory_order_relaxed);
 					gItemsDamaged.store(file.Damaged() && (!before || gItemsDamaged.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 				}

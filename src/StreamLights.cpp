@@ -171,25 +171,70 @@ namespace Plugin
 			return a_one->red == a_two->red && a_one->green == a_two->green && a_one->blue == a_two->blue;
 		}
 
+		bool OnMainThread()
+		{
+			const auto* main = RE::Main::GetSingleton();
+			return main && REX::W32::GetCurrentThreadId() == main->threadID;
+		}
+
+		// the game stores the NiPointLight GenDynamic made there, though CommonLib types the field BSLight (plugin framework section 7)
+		[[nodiscard]] RE::NiPointLight* LightOf(RE::Projectile* a_flying)
+		{
+			return netimmerse_cast<RE::NiPointLight*>(reinterpret_cast<RE::NiObject*>(a_flying->GetProjectileRuntimeData().light.get()));
+		}
+
+		// the staff each split light's projectile was fired by, read at its first dress and kept, so a staff swapped while it flies
+		// never repaints it (RepaintSplit at a settings refresh); keyed by the light, valid while its projectile still holds it.
+		// Main thread, under gSplitLock
+		struct FiredStaff
+		{
+			RE::FormID proj{ 0 };
+			RE::FormID staff{ 0 };
+		};
+		std::unordered_map<const RE::NiLight*, FiredStaff> gFiredStaff;
+		constexpr std::size_t                              kMostFiredStaves = 256;
+
+		[[nodiscard]] RE::FormID StaffKept(RE::Projectile* a_flying, const RE::NiPointLight* a_light)
+		{
+			const auto id = a_flying->GetFormID();
+			if (const auto it = gFiredStaff.find(a_light); it != gFiredStaff.end() && it->second.proj == id) {
+				return it->second.staff;
+			}
+			const auto* staff = StaffFired::Of(a_flying);
+			const auto& rt = a_flying->GetProjectileRuntimeData();
+			if (!rt.spell && !rt.weaponSource) {
+				return 0;  // nothing fired it yet: read again at the next dress
+			}
+			if (gFiredStaff.size() >= kMostFiredStaves) {
+				std::erase_if(gFiredStaff, [](const decltype(gFiredStaff)::value_type& a_kept) {
+					auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_kept.second.proj);
+					auto* flying = ref ? ref->As<RE::Projectile>() : nullptr;
+					return !flying || LightOf(flying) != a_kept.first;
+				});
+			}
+			gFiredStaff.insert_or_assign(a_light, FiredStaff{ id, staff ? staff->GetFormID() : 0 });
+			return staff ? staff->GetFormID() : 0;
+		}
+
 		// the pick for what fired this one: its spell's, else its staff's (a staff fires its enchantment); none when neither
-		// is known yet. Under gSplitLock; a_mainThread false: a staff only the casting hand names waits for the main thread
-		[[nodiscard]] std::optional<RE::NiColor> FiredPick(const PickSplit& a_split, const RE::Projectile* a_flying, bool a_mainThread, bool& a_known)
+		// is known yet. Main thread, under gSplitLock
+		[[nodiscard]] std::optional<RE::NiColor> FiredPick(const PickSplit& a_split, RE::Projectile* a_flying, const RE::NiPointLight* a_light, bool& a_known)
 		{
 			const auto& rt = a_flying->GetProjectileRuntimeData();
-			const auto  pickOf = [&a_split](const RE::TESForm* a_item) -> std::optional<RE::NiColor> {
-				const auto it = a_item ? a_split.picks.find(a_item->GetFormID()) : a_split.picks.end();
+			const auto  pickOf = [&a_split](RE::FormID a_item) -> std::optional<RE::NiColor> {
+				const auto it = a_item ? a_split.picks.find(a_item) : a_split.picks.end();
 				return it != a_split.picks.end() ? std::optional(it->second) : std::nullopt;
 			};
-			const auto* staff = StaffFired::Of(a_flying, a_mainThread);
-			a_known = staff || (rt.spell && (a_mainThread || !StaffFired::FiredByStaff(a_flying)));
-			if (auto own = pickOf(rt.spell)) {
+			const auto staff = StaffKept(a_flying, a_light);
+			a_known = staff != 0 || rt.spell;
+			if (auto own = pickOf(rt.spell ? rt.spell->GetFormID() : 0)) {
 				return own;
 			}
 			return pickOf(staff);
 		}
 
-		// a light the game made for one projectile, its own fields only. -> false while its spell or staff is not set yet
-		bool DressFired(RE::Projectile* a_flying, RE::NiPointLight* a_light, bool a_mainThread)
+		// a light the game made for one projectile, its own fields only. Main thread. -> false while its spell or staff is not set yet
+		bool DressFired(RE::Projectile* a_flying, RE::NiPointLight* a_light)
 		{
 			const auto* base = a_flying->GetProjectileBase();
 			RE::NiColor want{};
@@ -200,7 +245,7 @@ namespace Plugin
 					return true;
 				}
 				bool known = false;
-				want = FiredPick(split->second, a_flying, a_mainThread, known).value_or(split->second.plain);
+				want = FiredPick(split->second, a_flying, a_light, known).value_or(split->second.plain);
 				if (!known) {
 					return false;
 				}
@@ -213,14 +258,10 @@ namespace Plugin
 			return true;
 		}
 
-		// the game stores the NiPointLight GenDynamic made there, though CommonLib types the field BSLight (plugin framework section 7)
-		[[nodiscard]] RE::NiPointLight* LightOf(RE::Projectile* a_flying)
-		{
-			return netimmerse_cast<RE::NiPointLight*>(reinterpret_cast<RE::NiObject*>(a_flying->GetProjectileRuntimeData().light.get()));
-		}
-
 		// a projectile's light made by the game's own call (44222 +0x36D, 1.5.97 42965 +0x58; Signatures rows 44222, 17610), the
-		// projectile passed: on loader threads too, so one armed word first, and a pick not known yet waits for the main thread
+		// projectile passed: on loader threads too, so one armed word first, and nothing is read or written there - the light is
+		// dressed on the main thread, at once when the call runs there, else by one task (the caster's hand and our light words are
+		// the main thread's)
 		struct MadeLight
 		{
 			static RE::NiLight* thunk(RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node, bool a_forceDynamic,
@@ -233,7 +274,7 @@ namespace Plugin
 				LightKit::Guarded("projectile light", [&]() {
 					auto* flying = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
 					auto* light = netimmerse_cast<RE::NiPointLight*>(made);
-					if (!flying || !light || DressFired(flying, light, false)) {
+					if (!flying || !light || (OnMainThread() && DressFired(flying, light))) {
 						return;
 					}
 					if (auto* tasks = SKSE::GetTaskInterface()) {
@@ -242,7 +283,7 @@ namespace Plugin
 								auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 								auto* later = ref ? ref->As<RE::Projectile>() : nullptr;
 								if (auto* own = later ? LightOf(later) : nullptr) {
-									DressFired(later, own, true);
+									DressFired(later, own);
 								}
 							});
 						});
@@ -289,12 +330,15 @@ namespace Plugin
 		std::lock_guard l{ gSplitLock };
 		gSplit.erase(a_proj);
 		gAnySplit.store(!gSplit.empty(), std::memory_order_relaxed);
+		if (gSplit.empty()) {
+			gFiredStaff.clear();
+		}
 	}
 
 	void RepaintSplit(RE::Projectile* a_flying)
 	{
 		if (auto* light = gAnySplit.load(std::memory_order_relaxed) && a_flying ? LightOf(a_flying) : nullptr) {
-			DressFired(a_flying, light, true);
+			DressFired(a_flying, light);
 		}
 	}
 
@@ -553,12 +597,6 @@ namespace Plugin
 		float Percent(std::string_view a_id)
 		{
 			return static_cast<float>(SettingValue(a_id, 100)) / 100.0f;
-		}
-
-		bool OnMainThread()
-		{
-			const auto* main = RE::Main::GetSingleton();
-			return main && REX::W32::GetCurrentThreadId() == main->threadID;
 		}
 
 		RE::NiColor ColorOf(const RE::TESObjectLIGH* a_light)
@@ -1013,6 +1051,11 @@ namespace Plugin
 	void DropStreamLights()
 	{
 		StreamRows::DropAll();
+		{
+			// a load reuses projectile ids and light addresses: no staff kept from before it
+			std::lock_guard l{ gSplitLock };
+			gFiredStaff.clear();
+		}
 		auto*           scene = LightKit::Scene();
 		std::lock_guard l{ gLiveLock };
 		ForgetIf(scene, [](const Live&) { return true; });
