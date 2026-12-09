@@ -30,6 +30,10 @@ namespace Fade::Tuning
 			std::string         was;  // the key's old name, still read (empty: never renamed)
 			std::atomic<float>* value{ nullptr };
 		};
+		// what the menu says of the two files: the names written once at data load, before the flag that publishes them
+		std::string      gUnreadNames;
+		std::atomic_bool gUnread{ false }, gDamaged{ false };
+
 		std::vector<Knob>& Knobs()
 		{
 			static std::vector<Knob> knobs;
@@ -143,6 +147,10 @@ namespace Fade::Tuning
 		Knobs().push_back({ { std::string(a_section), std::string(a_key), std::string(a_note), a_default, a_lo, a_hi, common }, std::string(a_was), &a_value });
 	}
 
+	std::string Unread() { return gUnread.load(std::memory_order_acquire) ? gUnreadNames : std::string{}; }
+
+	bool Damaged() noexcept { return gDamaged.load(std::memory_order_acquire); }
+
 	void Load()
 	{
 		auto&             knobs = Knobs();
@@ -159,6 +167,15 @@ namespace Fade::Tuning
 			SKSE::log::warn("advanced settings: {} is there but was not read whole ({}); {}", Mod::kAdvancedCustomPath, mineWhy,
 				mineDamaged ? "its values are read" : "it is not used");
 		}
+		const auto nameOf = [](const std::string& a_path) { return std::filesystem::path(a_path).filename().string(); };
+		if (mainFailed && !mainDamaged) {
+			gUnreadNames = nameOf(from);
+		}
+		if (mineFailed && !mineDamaged) {
+			gUnreadNames += (gUnreadNames.empty() ? "" : ", ") + nameOf(Mod::kAdvancedCustomPath);
+		}
+		gDamaged.store(mainDamaged || mineDamaged, std::memory_order_release);
+		gUnread.store(!gUnreadNames.empty(), std::memory_order_release);
 		auto                          found = TuningText::Parse(mainText);
 		auto                          mine = TuningText::Parse(mineText);
 		std::vector<float>            fileValues;

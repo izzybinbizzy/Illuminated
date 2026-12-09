@@ -81,6 +81,14 @@ namespace StreamRows
 
 		std::size_t gRowLights = 0;  // row lights in the scene now (under gLiveLock)
 
+		// the staff that fired a projectile, read once its spell or weapon is set (StaffFired.h) and never again: a staff equipped later
+		// never recolors its row, and a row parked by its switch keeps it until it hangs again (KeepFired)
+		struct Fired
+		{
+			RE::FormID staff{ 0 };
+			bool       read{ false };
+		};
+
 		// One lit projectile, keyed by its 3D ROOT, not its reference ID: a projectile's reference is temporary and the game hands its ID
 		// to a new one. The root is held here, so its address is never another 3D's while it is listed.
 		struct Live
@@ -88,10 +96,9 @@ namespace StreamRows
 			RE::NiPointer<RE::NiAVObject>           root;
 			RE::FormID                              base{ 0 };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			RE::NiPointer<RE::TESObjectREFR>        beam;                // its projectile, read every frame for its length
-			std::size_t                             want{ 0 };           // the lights its range asked for: fewer while the cap was full
-			RE::FormID                              staff{ 0 };          // the staff that fired it, read once: a staff swapped later never recolors it
-			bool                                    staffRead{ false };  // read once its spell or weapon is set, not before
+			RE::NiPointer<RE::TESObjectREFR>        beam;       // its projectile, read every frame for its length
+			std::size_t                             want{ 0 };  // the lights its range asked for: fewer while the cap was full
+			Fired                                   fired;      // the staff that fired it (KeepFired)
 		};
 		bool gShort = false;  // main thread: a live row has fewer lights than it asked for (TopUpRows)
 		// a row let its lights go since the last awake frame: a short row is topped up, and a cap-parked projectile tried again, only then
@@ -118,15 +125,26 @@ namespace StreamRows
 		std::uint32_t           gSweepClock = 0;  // frames since the last sweep (main thread)
 		// a projectile that flies while its row cannot hang (RowPark.h): held back by the cap, tried each frame; by its switch, tried
 		// again only when the switches move (Refresh), so a row switched off keeps no pass awake (main thread)
-		RowPark::Parked<RE::NiPointer<RE::TESObjectREFR>> gParked;
-
-		[[nodiscard]] bool Ended(const RE::NiPointer<RE::TESObjectREFR>& a_parked)
+		// a parked projectile, with the staff that fired it
+		struct Waiting
 		{
-			const auto* root = a_parked ? a_parked->Get3D() : nullptr;
+			RE::NiPointer<RE::TESObjectREFR> ref;
+			Fired                            fired;
+
+			explicit operator bool() const noexcept { return static_cast<bool>(ref); }
+		};
+		RowPark::Parked<Waiting> gParked;
+
+		[[nodiscard]] bool Ended(const Waiting& a_parked)
+		{
+			const auto* root = a_parked.ref ? a_parked.ref->Get3D() : nullptr;
 			return !root || !root->parent;
 		}
 
-		void ParkRow(RE::TESObjectREFR* a_ref, RowPark::Why a_why) { gParked.Park(RE::NiPointer<RE::TESObjectREFR>(a_ref), a_why, Ended); }
+		void ParkRow(RE::TESObjectREFR* a_ref, RowPark::Why a_why, Fired a_fired = {})
+		{
+			gParked.Park(Waiting{ RE::NiPointer<RE::TESObjectREFR>(a_ref), a_fired }, a_why, Ended);
+		}
 
 		// a cone's cloud: its art leaves world-space particles along the path, so its one light hangs in the node the cone hangs in -
 		// which stays when the cone's 3D goes - and is moved there every frame (main thread)
@@ -360,6 +378,15 @@ namespace StreamRows
 			return staff ? staff->GetFormID() : 0;
 		}
 
+		// the staff read once its projectile carries its spell or weapon, never again (main thread)
+		[[nodiscard]] Fired KeepFired(const RE::Projectile* a_proj, Fired a_fired)
+		{
+			if (!a_fired.read && a_proj && (a_proj->GetProjectileRuntimeData().spell || a_proj->GetProjectileRuntimeData().weaponSource)) {
+				a_fired = { StaffOf(a_proj), true };
+			}
+			return a_fired;
+		}
+
 		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame. Main thread,
 		// gLiveLock held by the caller.
 		void MoveRows()
@@ -395,11 +422,8 @@ namespace StreamRows
 				RE::NiColor color = rec->second.colorFrom ? ColorOf(rec->second.colorFrom) : rec->second.color;
 				auto*       fired = live.beam ? live.beam->As<RE::Projectile>() : nullptr;
 				auto*       spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (!live.staffRead && fired && (spell || fired->GetProjectileRuntimeData().weaponSource)) {
-					live.staffRead = true;
-					live.staff = StaffOf(fired);
-				}
-				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, live.staff)) {
+				live.fired = KeepFired(fired, live.fired);
+				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, live.fired.staff)) {
 					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				const auto                        kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
@@ -564,13 +588,15 @@ namespace StreamRows
 
 		// a bolt's, flame's or cone's row: as many small lights as its range needs (BeamRow::Lay), hung off its root, within the scene's
 		// budget. Main thread.
-		void HangRow(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, const Recipe& a_rec)
+		// a_fired: the staff that fired it, kept while it was parked (none yet for a fresh one)
+		void HangRow(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, const Recipe& a_rec, Fired a_fired = {})
 		{
 			auto* scene = LightKit::Scene();
 			auto* proj = a_ref->As<RE::Projectile>();
 			if (!scene || !proj || !Mine(a_base)) {
 				return;
 			}
+			a_fired = KeepFired(proj, a_fired);
 			if (a_rec.cloud) {
 				// one light where its cloud is, not a row along the cone; not hangable yet: tried every frame for a while
 				if (!HangCloud(a_ref, a_root, a_base) && gCloudWait.size() < kMostClouds * 4) {
@@ -579,7 +605,7 @@ namespace StreamRows
 				return;
 			}
 			if (!RowOn(a_rec)) {
-				ParkRow(a_ref, RowPark::Why::kHeldBack);
+				ParkRow(a_ref, RowPark::Why::kHeldBack, a_fired);
 				return;
 			}
 			std::size_t n = 0;
@@ -598,7 +624,7 @@ namespace StreamRows
 				wanted = want.size();
 			}
 			if (!n) {
-				ParkRow(a_ref, RowPark::Why::kCap);  // the light cap is full: tried again when a row lets its lights go
+				ParkRow(a_ref, RowPark::Why::kCap, a_fired);  // the light cap is full: tried again when a row lets its lights go
 				if (!wanted) {
 					// no length to light yet, not the cap: no release would ever free room for it
 					gMakeFailed.store(true, std::memory_order_relaxed);
@@ -627,7 +653,7 @@ namespace StreamRows
 					made.size(), proj->GetProjectileRuntimeData().range, a_rec.reach, a_rec.fade);
 			}
 			if (made.empty()) {
-				ParkRow(a_ref, RowPark::Why::kCap);
+				ParkRow(a_ref, RowPark::Why::kCap, a_fired);
 				gMakeFailed.store(true, std::memory_order_relaxed);
 				return;
 			}
@@ -637,7 +663,7 @@ namespace StreamRows
 			std::lock_guard l{ gLiveLock };
 			gRowLights += made.size();
 			gShort = gShort || made.size() < wanted;
-			gLive.emplace(a_root, Live{ RE::NiPointer<RE::NiAVObject>(a_root), a_base, std::move(made), RE::NiPointer<RE::TESObjectREFR>(a_ref), wanted });
+			gLive.emplace(a_root, Live{ RE::NiPointer<RE::NiAVObject>(a_root), a_base, std::move(made), RE::NiPointer<RE::TESObjectREFR>(a_ref), wanted, a_fired });
 			MoveRows();  // laid out at once, not a frame late
 		}
 
@@ -848,7 +874,7 @@ namespace StreamRows
 		gParked.Wake(Ended);
 		// parked after the lock: parking lets ended projectiles go, and a last reference let go under gLiveLock runs the game's release
 		// (our hooked Release3DRelatedData), which takes the lock again on this thread
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> heldBack;
+		std::vector<Waiting> heldBack;
 		{
 			auto*           scene = LightKit::Scene();
 			std::lock_guard l{ gLiveLock };
@@ -856,13 +882,13 @@ namespace StreamRows
 				const auto rec = gRows.find(a_live.base);
 				const bool off = rec == gRows.end() || !RowOn(rec->second);
 				if (off && rec != gRows.end()) {
-					heldBack.push_back(a_live.beam);
+					heldBack.push_back({ a_live.beam, a_live.fired });
 				}
 				return off;
 			});
 		}
-		for (const auto& ref : heldBack) {
-			ParkRow(ref.get(), RowPark::Why::kHeldBack);
+		for (const auto& w : heldBack) {
+			ParkRow(w.ref.get(), RowPark::Why::kHeldBack, w.fired);
 		}
 		gSwitchesMoved.store(true, std::memory_order_relaxed);
 		gAwake.store(true, std::memory_order_relaxed);
@@ -918,17 +944,18 @@ namespace StreamRows
 				std::lock_guard l{ gLiveLock };
 				room = gRowLights < kMostRowLights;
 			}
-			for (const auto& ref : gParked.TakeRetries()) {
-				auto*      root = ref ? ref->Get3D() : nullptr;
-				auto*      base = ref ? ref->GetBaseObject() : nullptr;
-				const auto rec = base ? gRows.find(base->GetFormID()) : gRows.end();
+			for (const auto& w : gParked.TakeRetries()) {
+				const auto& ref = w.ref;
+				auto*       root = ref ? ref->Get3D() : nullptr;
+				auto*       base = ref ? ref->GetBaseObject() : nullptr;
+				const auto  rec = base ? gRows.find(base->GetFormID()) : gRows.end();
 				if (!root || !root->parent || !root->AsNode() || rec == gRows.end()) {
 					continue;
 				}
 				if (room) {
-					HangRow(ref.get(), root->AsNode(), base->GetFormID(), rec->second);  // parks it again, by its cause, when it still cannot hang
+					HangRow(ref.get(), root->AsNode(), base->GetFormID(), rec->second, w.fired);  // parks it again, by its cause, when it still cannot hang
 				} else {
-					ParkRow(ref.get(), RowPark::Why::kCap);
+					ParkRow(ref.get(), RowPark::Why::kCap, w.fired);
 				}
 			}
 		}
@@ -1006,8 +1033,9 @@ namespace StreamRows
 			letGo.push_back(std::move(wait.ref));
 		}
 		gCloudWait.clear();
-		auto parked = gParked.TakeAll();
-		letGo.insert(letGo.end(), std::make_move_iterator(parked.begin()), std::make_move_iterator(parked.end()));
+		for (auto& w : gParked.TakeAll()) {
+			letGo.push_back(std::move(w.ref));
+		}
 		letGo.insert(letGo.end(), std::make_move_iterator(gLetGo.begin()), std::make_move_iterator(gLetGo.end()));
 		gLetGo.clear();
 		gRowLights = 0;

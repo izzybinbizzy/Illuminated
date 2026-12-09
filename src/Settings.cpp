@@ -298,9 +298,13 @@ namespace Plugin
 			const auto            ini = ReadIni();
 			const auto            sec = ini.find(Lower(kSettingsSection));
 			std::set<std::string> detectedBefore;
+			// a list read with a damaged name (U+FFFD, SettingsFile's mark for a byte that was no UTF-8) cannot say which mods are new:
+			// none counts as newly seen that session, so a switch keeps the player's saved value
+			bool detectedDamaged = false;
 			if (const auto d = ini.find(Lower(kDetectedSection)); d != ini.end()) {
 				if (const auto k = d->second.find(Lower(kDetectedKey)); k != d->second.end()) {
 					for (auto& p : Split(k->second, '|')) {
+						detectedDamaged = detectedDamaged || p.find("\xEF\xBF\xBD") != std::string::npos;
 						detectedBefore.insert(Lower(p));
 					}
 				}
@@ -323,7 +327,7 @@ namespace Plugin
 					for (auto& p : s.autoPlugins) {
 						if (Loaded(p)) {
 							++have;
-							newlySeen |= !detectedBefore.contains(Lower(p));
+							newlySeen |= !detectedDamaged && !detectedBefore.contains(Lower(p));
 						}
 					}
 					const bool met = s.autoAll ? have == s.autoPlugins.size() : have > 0;

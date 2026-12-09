@@ -216,9 +216,11 @@ namespace Fade
 	// the new name (the rule for any renamed setting: write the new, read both).
 	namespace Tuning
 	{
-		void Register(std::string_view a_section, std::string_view a_key, float a_default, float a_lo, float a_hi, std::string_view a_note,
+		void                      Register(std::string_view a_section, std::string_view a_key, float a_default, float a_lo, float a_hi, std::string_view a_note,
 			std::atomic<float>& a_value, std::string_view a_was = {});
-		void Load();
+		void                      Load();
+		[[nodiscard]] std::string Unread();            // any thread, after Load: the files there but not read whole, by name, or empty - their values not used
+		[[nodiscard]] bool        Damaged() noexcept;  // any thread, after Load: a file read with a few letters that are not UTF-8 - its readable values used
 		// the fading module's own: [Fading] (Glow::Tuning's values the menu does not show) and [HUD] (where the HUD sits)
 		inline std::atomic<float>  gMinReach{ 0.35f }, gPulseSeconds{ 0.30f }, gFlareSeconds{ 0.70f }, gFallSeconds{ 0.15f }, gRiseSeconds{ 0.35f };
 		inline std::atomic<float>  gGemDistance{ 215.0f }, gGemHeight{ 62.0f };
