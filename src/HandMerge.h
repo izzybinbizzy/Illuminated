@@ -63,8 +63,13 @@ namespace HandMerge
 	{
 		RE::NiPointer<RE::NiPointLight> light;
 		float                           ownFade{ 0.0f };
+		float                           ownRadius{ 0.0f };
 		bool                            ownCulled{ false };
 	};
+
+	// the radius Light Limit Fix writes over an inverse-square light it draws at fade 0 (its CalculateRadius floor, in every
+	// Community Shaders version): a darkened light comes back with this radius unless TakeBack puts its own back
+	inline constexpr float kDarkRadius = 1.0f;
 
 	// main thread only; her lights darkened this frame (held until the next player update's TakeBack)
 	inline std::vector<Written> gWritten;
@@ -194,6 +199,10 @@ namespace HandMerge
 			auto& rt = it->light->GetLightRuntimeData();
 			if (rt.fade == 0.0f) {
 				rt.fade = it->ownFade;
+			}
+			// the renderer drew it dark and wrote it the dark radius from that fade 0 of ours; a radius anyone else wrote stays theirs
+			if (rt.radius.x == kDarkRadius && it->ownRadius != kDarkRadius) {
+				rt.radius.x = it->ownRadius;
 			}
 			// shown again whatever wrote it since: nothing hides a darkened light before this call (Light Placer culls only in the
 			// caster update, inside the player update after it; a pass of ours that runs between takes the carry back first)
@@ -370,14 +379,18 @@ namespace HandMerge
 			a_hand.mixed.red += rt.diffuse.red * rt.fade;
 			a_hand.mixed.green += rt.diffuse.green * rt.fade;
 			a_hand.mixed.blue += rt.diffuse.blue * rt.fade;
-			a_hand.radius = { std::max(a_hand.radius.x, rt.radius.x), std::max(a_hand.radius.y, rt.radius.y), std::max(a_hand.radius.z, rt.radius.z) };
-			a_hand.middle += a_light->world.translate * rt.fade;
 			// a plain light reaches its radius, an inverse-square one as far as its fade and cutoff carry it: the carrier keeps the
 			// farthest of either, as Light Limit Fix draws an inverse-square light only to the reach its fade and cutoff give,
 			// whatever its radius says (the game's spray light, radius 746, would otherwise light no farther than our rows); its cutoff
 			// word of exactly 1 is drawn at Light Limit Fix's default (LightMath.h DrawnCutoff), not at 1
-			const float reach = LightKit::Isl::On(a_light) ? LightKit::IslReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
+			const bool  isl = LightKit::Isl::On(a_light);
+			const float reach = isl ? LightKit::IslReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
 			a_hand.farthest = std::max(a_hand.farthest, reach);
+			// an inverse-square light's radius is the renderer's, written from the fade it saw last frame (the dark radius after a fade
+			// of 0): never below what its fade reaches now, so a light just lit gives the carrier no radius of 1
+			const float radius = isl ? std::max(rt.radius.x, reach) : rt.radius.x;
+			a_hand.radius = { std::max(a_hand.radius.x, radius), std::max(a_hand.radius.y, rt.radius.y), std::max(a_hand.radius.z, rt.radius.z) };
+			a_hand.middle += a_light->world.translate * rt.fade;
 			if (!a_hand.strongest || rt.fade > a_hand.base.fade) {
 				a_hand.strongest = a_light;
 				a_hand.base = rt;
@@ -523,7 +536,7 @@ namespace HandMerge
 		{
 			for (auto* light : a_hand.lights) {
 				auto& rt = light->GetLightRuntimeData();
-				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownCulled = light->GetAppCulled() });
+				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled() });
 				rt.fade = 0.0f;
 				light->SetAppCulled(true);
 			}
