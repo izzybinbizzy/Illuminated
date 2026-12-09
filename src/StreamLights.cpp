@@ -172,16 +172,16 @@ namespace Plugin
 		}
 
 		// the pick for what fired this one: its spell's, else its staff's (a staff fires its enchantment); none when neither
-		// is known yet. Under gSplitLock
-		[[nodiscard]] std::optional<RE::NiColor> FiredPick(const PickSplit& a_split, const RE::Projectile* a_flying, bool& a_known)
+		// is known yet. Under gSplitLock; a_mainThread false: a staff only the casting hand names waits for the main thread
+		[[nodiscard]] std::optional<RE::NiColor> FiredPick(const PickSplit& a_split, const RE::Projectile* a_flying, bool a_mainThread, bool& a_known)
 		{
 			const auto& rt = a_flying->GetProjectileRuntimeData();
 			const auto  pickOf = [&a_split](const RE::TESForm* a_item) -> std::optional<RE::NiColor> {
 				const auto it = a_item ? a_split.picks.find(a_item->GetFormID()) : a_split.picks.end();
 				return it != a_split.picks.end() ? std::optional(it->second) : std::nullopt;
 			};
-			const auto* staff = StaffFired::Of(a_flying);
-			a_known = rt.spell || staff;
+			const auto* staff = StaffFired::Of(a_flying, a_mainThread);
+			a_known = staff || (rt.spell && (a_mainThread || !StaffFired::FiredByStaff(a_flying)));
 			if (auto own = pickOf(rt.spell)) {
 				return own;
 			}
@@ -189,7 +189,7 @@ namespace Plugin
 		}
 
 		// a light the game made for one projectile, its own fields only. -> false while its spell or staff is not set yet
-		bool DressFired(RE::Projectile* a_flying, RE::NiPointLight* a_light)
+		bool DressFired(RE::Projectile* a_flying, RE::NiPointLight* a_light, bool a_mainThread)
 		{
 			const auto* base = a_flying->GetProjectileBase();
 			RE::NiColor want{};
@@ -200,7 +200,7 @@ namespace Plugin
 					return true;
 				}
 				bool known = false;
-				want = FiredPick(split->second, a_flying, known).value_or(split->second.plain);
+				want = FiredPick(split->second, a_flying, a_mainThread, known).value_or(split->second.plain);
 				if (!known) {
 					return false;
 				}
@@ -233,7 +233,7 @@ namespace Plugin
 				LightKit::Guarded("projectile light", [&]() {
 					auto* flying = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
 					auto* light = netimmerse_cast<RE::NiPointLight*>(made);
-					if (!flying || !light || DressFired(flying, light)) {
+					if (!flying || !light || DressFired(flying, light, false)) {
 						return;
 					}
 					if (auto* tasks = SKSE::GetTaskInterface()) {
@@ -242,7 +242,7 @@ namespace Plugin
 								auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 								auto* later = ref ? ref->As<RE::Projectile>() : nullptr;
 								if (auto* own = later ? LightOf(later) : nullptr) {
-									DressFired(later, own);
+									DressFired(later, own, true);
 								}
 							});
 						});
@@ -294,7 +294,7 @@ namespace Plugin
 	void RepaintSplit(RE::Projectile* a_flying)
 	{
 		if (auto* light = gAnySplit.load(std::memory_order_relaxed) && a_flying ? LightOf(a_flying) : nullptr) {
-			DressFired(a_flying, light);
+			DressFired(a_flying, light, true);
 		}
 	}
 

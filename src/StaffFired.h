@@ -52,8 +52,17 @@ namespace StaffFired
 		}
 	}
 
-	// the staff behind a projectile, or none: the weapon the game set where it set one, else by the enchantment it fires
-	[[nodiscard]] inline const RE::TESObjectWEAP* Of(const RE::Projectile* a_proj)
+	// fired by a staff's enchantment: a staff stands behind it, found or not
+	[[nodiscard]] inline bool FiredByStaff(const RE::Projectile* a_proj)
+	{
+		const auto* spell = a_proj ? a_proj->GetProjectileRuntimeData().spell : nullptr;
+		return spell && spell->GetSpellType() == RE::MagicSystem::SpellType::kStaffEnchantment;
+	}
+
+	// the staff behind a projectile, or none: the weapon the game set where it set one, else by the enchantment it fires.
+	// a_readHand false off the main thread: the caster's equipped hand is the main thread's, so a staff that only the hand can
+	// name is not found there (FiredByStaff tells the caller to ask again on the main thread)
+	[[nodiscard]] inline const RE::TESObjectWEAP* Of(const RE::Projectile* a_proj, bool a_readHand = true)
 	{
 		if (!a_proj) {
 			return nullptr;
@@ -71,6 +80,6 @@ namespace StaffFired
 		if (found != staves.end() && found->second.size() == 1) {
 			return found->second.front();
 		}
-		return Detail::InCastingHand(rt, ench);
+		return a_readHand ? Detail::InCastingHand(rt, ench) : nullptr;
 	}
 }
