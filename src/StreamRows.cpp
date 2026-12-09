@@ -160,6 +160,7 @@ namespace StreamRows
 			RE::NiPoint3                     launch;
 			RE::NiPoint3                     spot;
 			float                            sinceEnd{ -1.0f };  // seconds since the cone ended; below 0 while it flies
+			bool                             read{ false };      // spell and staff read: once the cone carries its spell or weapon
 		};
 		std::vector<Cloud>    gClouds;
 		constexpr std::size_t kMostClouds = 8;
@@ -496,8 +497,10 @@ namespace StreamRows
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
+			const bool  carried = proj && (spell || proj->GetProjectileRuntimeData().weaponSource);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(a_root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, StaffOf(proj), a_ref->GetPosition(), a_ref->GetPosition() });
+				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, carried ? StaffOf(proj) : 0, a_ref->GetPosition(), a_ref->GetPosition(),
+				-1.0f, carried });
 			if (static std::size_t told = 0; told < 6) {
 				++told;
 				SKSE::log::info("[STREAM-CLOUD] {} | one light where its cloud is, held {:.1f} s after the cone ends", Label(a_ref->GetBaseObject()),
@@ -512,6 +515,14 @@ namespace StreamRows
 		{
 			if (a_c.root && a_c.root->parent && a_c.ref && a_c.ref->Get3D() == a_c.root.get()) {
 				a_c.spot = a_c.launch + (a_c.ref->GetPosition() - a_c.launch) * BeamRow::kCloudAlong;
+				if (const auto* proj = a_c.read ? nullptr : a_c.ref->As<RE::Projectile>()) {
+					const auto& rt = proj->GetProjectileRuntimeData();
+					if (rt.spell || rt.weaponSource) {  // hung before its launch data was set: read once it is
+						a_c.spell = rt.spell ? rt.spell->GetFormID() : 0;
+						a_c.staff = StaffOf(proj);
+						a_c.read = true;
+					}
+				}
 			} else if (a_c.sinceEnd < 0.0f) {
 				a_c.sinceEnd = 0.0f;
 				a_c.root.reset();  // the cone is let go: only where its cloud is stays
