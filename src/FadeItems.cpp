@@ -128,7 +128,8 @@ namespace Fade::Items
 		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
 		// at data load only
 		std::vector<std::string> gKeptLines;
-		std::atomic<bool>        gItemsUnread{ false };  // the file is there and was not read whole: never written over this session
+		std::atomic<bool>        gItemsUnread{ false };   // the file is there and was not read whole: never written over this session
+		std::atomic<bool>        gItemsDamaged{ false };  // every such read held only a few letters that are not UTF-8: its choices are used
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
 		// Illuminated #6 / RELight #8: a color drag changes the choice every frame)
 		std::atomic<bool>         gDirty{ false };
@@ -539,6 +540,8 @@ namespace Fade::Items
 
 	bool Unread() noexcept { return gItemsUnread.load(std::memory_order_relaxed); }
 
+	bool Damaged() noexcept { return gItemsDamaged.load(std::memory_order_relaxed); }
+
 	namespace
 	{
 		// the file read into the choices; the caller holds gLock
@@ -553,7 +556,8 @@ namespace Fade::Items
 			if (file.Unreadable()) {
 				// set for the session: a later read of a repaired file is never written over with what this session missed
 				if (from == Mod::kItemsPath) {
-					gItemsUnread.store(true, std::memory_order_relaxed);
+					const bool before = gItemsUnread.exchange(true, std::memory_order_relaxed);
+					gItemsDamaged.store(file.Damaged() && (!before || gItemsDamaged.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 				}
 				SKSE::log::warn("lights by item: {} is there but {}: {}", from, file.why,
 					file.Damaged() ? "its choices are read, and it is not written over this session" : "no choice is read from it this session");

@@ -24,6 +24,7 @@
 #include "CreatureSpells.h"
 #include "Fade.h"
 #include "Plugin.h"
+#include "StaffFired.h"
 #include "StrangeRunes.h"
 #include "StreamRows.h"
 
@@ -179,7 +180,7 @@ namespace Plugin
 				const auto it = a_item ? a_split.picks.find(a_item->GetFormID()) : a_split.picks.end();
 				return it != a_split.picks.end() ? std::optional(it->second) : std::nullopt;
 			};
-			const auto* staff = rt.weaponSource && rt.weaponSource->IsStaff() ? rt.weaponSource : nullptr;
+			const auto* staff = StaffFired::Of(a_flying);
 			a_known = rt.spell || staff;
 			if (auto own = pickOf(rt.spell)) {
 				return own;

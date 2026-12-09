@@ -47,6 +47,7 @@ namespace Fade
 	void                   SaveSettings();
 	[[nodiscard]] bool     FilesUnread() noexcept;                                   // any thread: Fading.ini or Lights by Item could not be read whole - nothing of it saved this session
 	[[nodiscard]] bool     FadingUnread() noexcept;                                  // any thread: Fading.ini alone (the Fading and HUD pages' file)
+	[[nodiscard]] bool     FadingDamaged() noexcept;                                 // any thread: Fading.ini held only for a few letters that are not UTF-8 - its values used
 	void                   BeforeShaderDetach(RE::ShaderReferenceEffect* a_effect);  // any thread, the plugin's Detach (0x27) hook before the original: the glow put back, its entry dropped
 	void                   ShaderDetachHooked() noexcept;                            // the plugin, once its Detach hook is installed: only then is a glow dimmed
 
@@ -241,6 +242,7 @@ namespace Fade
 		void                                     Release();                                                          // every light back as its owner left it (a load)
 		void                                     Render();                                                           // the Choose Your Own Color list
 		[[nodiscard]] bool                       Unread() noexcept;                                                  // any thread: the file is there and was not read whole
+		[[nodiscard]] bool                       Damaged() noexcept;                                                 // any thread: held only for a few letters that are not UTF-8 - its choices used
 	}
 
 	// ------------------------------------------------------------------ FadeMenu.cpp

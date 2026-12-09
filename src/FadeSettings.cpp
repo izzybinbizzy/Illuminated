@@ -21,7 +21,8 @@ namespace Fade
 		std::mutex        gLock;
 		Settings          gSettings;
 		std::atomic<bool> gDebugLog{ false };
-		std::atomic<bool> gUnread{ false };  // the file is there and was not read whole: never written over this session
+		std::atomic<bool> gUnread{ false };   // the file is there and was not read whole: never written over this session
+		std::atomic<bool> gDamaged{ false };  // held unread only for a few letters that are not UTF-8: its values are used
 
 		void Mirror(const Settings& a_s) noexcept
 		{
@@ -70,6 +71,7 @@ namespace Fade
 		const auto file = SettingsFile::Whole(from);
 		if (file.Unreadable()) {
 			gUnread = from == Mod::kSettingsPath;
+			gDamaged = from == Mod::kSettingsPath && file.Damaged();
 			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
 				file.Damaged() ? "its values are used" : "the defaults are used");
 		}
@@ -97,6 +99,8 @@ namespace Fade
 	bool FilesUnread() noexcept { return gUnread.load(std::memory_order_relaxed) || Items::Unread(); }
 
 	bool FadingUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
+	bool FadingDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	void SaveSettings()
 	{

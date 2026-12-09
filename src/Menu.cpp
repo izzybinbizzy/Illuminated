@@ -256,15 +256,21 @@ namespace Plugin
 
 		// the file is there and was not read whole: a save of this session's presets would write over the player's others
 		std::atomic_bool gPresetsUnread{ false };
+		// every such read held only a few letters that are not UTF-8: its presets are read
+		std::atomic_bool gPresetsDamaged{ false };
 
 		// every preset in the file, by section "<lighting>|<name>", in file order
 		std::vector<std::pair<std::string, UserPreset>> ReadPresets()
 		{
 			std::vector<std::pair<std::string, UserPreset>> out;
 			const auto                                      file = SettingsFile::Whole(PresetsPath());
-			if (file.Unreadable() && !gPresetsUnread.exchange(true)) {
-				SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is",
-					Fade::PathText(PresetsPath()), file.why, file.Damaged() ? "its presets are read, but " : "");
+			if (file.Unreadable()) {
+				const bool before = gPresetsUnread.exchange(true);
+				gPresetsDamaged = file.Damaged() && (!before || gPresetsDamaged);
+				if (!before) {
+					SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is",
+						Fade::PathText(PresetsPath()), file.why, file.Damaged() ? "its presets are read, but " : "");
+				}
 			}
 			std::istringstream in(file.text);
 			std::string        line;
@@ -485,16 +491,24 @@ namespace Plugin
 			const MenuStyle::Page style;
 			const auto&           page = gPages[a_page];
 			// a settings file held unread, one line each: only what is saved to that file stays unsaved this session, the rest saves
-			if (IniUnread()) {
+			if (IniDamaged()) {
+				MenuStyle::Warning(T("The settings file has a few letters that are not UTF-8 text (the log names it). Its values are used, but changes to the menu's settings work only for this session and are not saved, and the file is left as it was. Saving the file again as UTF-8 clears this."));
+			} else if (IniUnread()) {
 				MenuStyle::Warning(T("The settings file could not be read (the log names it). Changes to the menu's settings work this session but are not saved, and the file is left as it was."));
 			}
-			if (gPresetsUnread) {
+			if (gPresetsDamaged) {
+				MenuStyle::Warning(T("The presets file has a few letters that are not UTF-8 text. Its presets are used, but presets saved or deleted here work only for this session and are not saved, and the file is left as it was."));
+			} else if (gPresetsUnread) {
 				MenuStyle::Warning(T("The presets file could not be read. Presets saved or deleted here work this session but are not saved, and the file is left as it was."));
 			}
-			if (Fade::FadingUnread()) {
+			if (Fade::FadingDamaged()) {
+				MenuStyle::Warning(T("The Fading file has a few letters that are not UTF-8 text. Its values are used, but changes on the Fading and HUD pages work only for this session and are not saved, and the file is left as it was."));
+			} else if (Fade::FadingUnread()) {
 				MenuStyle::Warning(T("The Fading file could not be read. Changes on the Fading and HUD pages work this session but are not saved, and the file is left as it was."));
 			}
-			if (Fade::Items::Unread()) {
+			if (Fade::Items::Damaged()) {
+				MenuStyle::Warning(T("The Choose Your Own Color file has a few letters that are not UTF-8 text. Its colors are used, but colors picked there work only for this session and are not saved, and the file is left as it was."));
+			} else if (Fade::Items::Unread()) {
 				MenuStyle::Warning(T("The Choose Your Own Color file could not be read. Colors picked there work this session but are not saved, and the file is left as it was."));
 			}
 			// no status lines here (the Version heading shows the lighting found; devbench and the log still say it); CS Light

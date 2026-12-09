@@ -162,7 +162,8 @@ namespace Plugin
 	void                                          ApplyGlobals();
 	[[nodiscard]] bool                            SetLightPlacerRoute(bool a_lightPlacerDraws);  // the route global every Light Placer row waits on; false = it could not be made
 	void                                          SaveSettings();
-	[[nodiscard]] bool                            IniUnread() noexcept;  // the settings file is there and was not read whole: nothing saved this session
+	[[nodiscard]] bool                            IniUnread() noexcept;   // the settings file is there and was not read whole: nothing saved this session
+	[[nodiscard]] bool                            IniDamaged() noexcept;  // held only for a few letters that are not UTF-8: its values are used
 	void                                          SetSetting(std::size_t a_index, int a_value, bool a_save = true);
 	[[nodiscard]] std::vector<Setting>&           Settings();
 	[[nodiscard]] const std::vector<MenuNote>&    Notes();

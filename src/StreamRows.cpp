@@ -10,6 +10,7 @@
 #include "BeamRow.h"
 #include "LightKit.h"
 #include "RowPark.h"
+#include "StaffFired.h"
 
 #include <chrono>
 #include <format>
@@ -353,8 +354,8 @@ namespace StreamRows
 
 		[[nodiscard]] RE::FormID StaffOf(const RE::Projectile* a_proj)
 		{
-			const auto* weapon = a_proj ? a_proj->GetProjectileRuntimeData().weaponSource : nullptr;
-			return weapon && weapon->IsStaff() ? weapon->GetFormID() : 0;
+			const auto* staff = StaffFired::Of(a_proj);
+			return staff ? staff->GetFormID() : 0;
 		}
 
 		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame. Main thread,
@@ -808,6 +809,7 @@ namespace StreamRows
 	void Install(const Host& a_host)
 	{
 		gHost = a_host;
+		StaffFired::Note();
 		Load3D<RE::BeamProjectile>::Install();  // a bolt's row of lights (BeamRow.h)
 		Release3D<RE::BeamProjectile>::Install();
 		Load3D<RE::FlameProjectile>::Install();  // a flame spray's and a cone's row, along their aim

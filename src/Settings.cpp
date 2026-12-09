@@ -253,14 +253,20 @@ namespace Plugin
 
 		// the file is there and was not read whole (locked, cut short, no text, damaged): never written over this session
 		std::atomic_bool gIniUnread{ false };
+		// every such read held only a few letters that are not UTF-8: its values are used
+		std::atomic_bool gIniDamaged{ false };
 
 		std::map<std::string, std::map<std::string, std::string>> ReadIni()
 		{
 			std::map<std::string, std::map<std::string, std::string>> out;
 			const auto                                                file = SettingsFile::Whole(IniPath());
-			if (file.Unreadable() && !gIniUnread.exchange(true)) {
-				SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", Fade::PathText(IniPath()), file.why,
-					file.Damaged() ? "its values are used" : "the defaults are used");
+			if (file.Unreadable()) {
+				const bool before = gIniUnread.exchange(true);
+				gIniDamaged = file.Damaged() && (!before || gIniDamaged);
+				if (!before) {
+					SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", Fade::PathText(IniPath()), file.why,
+						file.Damaged() ? "its values are used" : "the defaults are used");
+				}
 			}
 			std::istringstream in(file.text);
 			std::string        line, section;
@@ -567,6 +573,8 @@ namespace Plugin
 	}
 
 	bool IniUnread() noexcept { return gIniUnread.load(std::memory_order_relaxed); }
+
+	bool IniDamaged() noexcept { return gIniDamaged.load(std::memory_order_relaxed); }
 
 	void SaveSettings()
 	{
