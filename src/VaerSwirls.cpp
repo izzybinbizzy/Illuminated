@@ -256,7 +256,7 @@ namespace Plugin
 		// Art Extender dresses the weapon, and this pass was putting VAER's swirl back over it.
 		// A generated patch that won only carries an earlier plugin's change forward, so the judge is the newest plugin before it
 		// that is not one (RELight 2.2's code review: VAER_EAE.esp's change carried by Synthesis.esp is still VAER's own patch's).
-		// One that kept the shader and art of the plugin before it changed something else, and leaves the look to this pass; a
+		// One that kept the shader and art of the plugin before it changed something else: the look is that plugin's, judged the same way; a
 		// record that cannot be read counts as set on purpose.
 		[[nodiscard]] const RE::TESFile* VaerAwareChange(RE::EffectSetting* a_effect)
 		{
@@ -282,7 +282,7 @@ namespace Plugin
 					if (mine && mine == VisualsIn(before, a_effect)) {
 						SKSE::log::info("[VAER] {:08X}: {} keeps the enchant art and shader {} gave it", a_effect->GetFormID(),
 							last->fileName, before->fileName);
-						return nullptr;
+						continue;
 					}
 				}
 				return last;
