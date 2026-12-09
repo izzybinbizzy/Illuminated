@@ -1268,6 +1268,8 @@ namespace Plugin
 			scaled = scaled || option != 1.0f;
 			const auto lit = gLit.find(c.id);
 			if (lit != gLit.end()) {
+				// the caster and effect hooks read it in Scale under gFlickerLock, on their own threads
+				std::lock_guard l{ gFlickerLock };
 				lit->second.optionNow = option;
 			}
 			const float reachHere = ground ? GroundElement::ReachOf(c.element) : 1.0f;
@@ -1277,6 +1279,7 @@ namespace Plugin
 				const float cutoff = std::clamp(c.startCutoff * LightKit::ReachCutoffFactor(kindScale, stretch * reachHere, c.startFade, c.startCutoff, LightKit::LightPlacerSize(c.form->data.fov)), kLowestCutoff, kHighestCutoff);
 				c.form->data.fallofExponent = cutoff;
 				if (lit != gLit.end()) {
+					std::lock_guard l{ gFlickerLock };
 					lit->second.cutoff = cutoff;
 				}
 			}

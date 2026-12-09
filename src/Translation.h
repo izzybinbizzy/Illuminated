@@ -301,16 +301,19 @@ namespace Translation
 
 		// on the main thread, once: from here the translator is read only on this thread, then the WhenReady work runs in its order.
 		// Work given while it runs joins the queue, and WhenReady runs work at once only after the queue is found empty, so no later
-		// registration can overtake or run beside an earlier one
-		inline void BecomeReady() noexcept
+		// registration can overtake or run beside an earlier one. a_translator false (Load's task never comes): the queue runs on the
+		// calling thread with the translator never read, so every name stays English
+		inline void BecomeReady(bool a_translator = true) noexcept
 		{
 			std::size_t ran = 0, given = 0;
 			try {
 				auto& s = Get();
 				{
 					std::lock_guard g{ s.lock };
-					s.main = std::this_thread::get_id();
-					s.read = true;
+					if (a_translator) {
+						s.main = std::this_thread::get_id();
+						s.read = true;
+					}
 					s.asked.clear();
 					s.queued = false;
 				}
@@ -369,7 +372,7 @@ namespace Translation
 		}
 		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks) {
-			Detail::BecomeReady();
+			Detail::BecomeReady(false);
 			return std::format("translation: no task interface - {}'s menu stays English", a_name);
 		}
 		// a task that could not be added (its memory) runs nothing: the queue is drained here and the names stay English, or every
@@ -380,7 +383,7 @@ namespace Translation
 				Detail::BecomeReady();
 			});
 		} catch (...) {
-			Detail::BecomeReady();
+			Detail::BecomeReady(false);
 			return std::format("translation: the main-thread task could not be queued - {}'s menu stays English", a_name);
 		}
 		return std::format("translation: {}'s file of the game's language is looked for and read on the main thread (its own line follows there)", a_name);

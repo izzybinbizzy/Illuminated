@@ -28,7 +28,9 @@
 #include "StreamRows.h"
 
 #include <map>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 // One stretched light cannot be drawn inside our mods, so a bolt, a flame spray and a cone wear a ROW of small lights spread over their real length
 // every frame (BeamRow.h: no two farther apart than BeamRow::kSpacing, spots under 5 %, the light staying near the beam), beside
@@ -458,6 +460,35 @@ namespace Plugin
 			return !LightsOff() && c != gStreamColor.end() && StreamRowFor(c->second.model);
 		}
 
+		// a ward's light in its recipe at the sliders as they are now: when it is made, and again on a settings refresh while it
+		// lights its ward. ENB and Vanilla (Lighting.cpp): the reach asked for, drawn by the game's own lighting; Brightness and the
+		// Wards strength as every light copy takes them (LightCopies.cpp)
+		void DressWard(RE::NiPointLight* a_light, const Recipe& a_r)
+		{
+			// the slider's place is looked up once: a ward made in a fight does no text search
+			static const OptionSet wardStrength = OptionSetOf(kWardStrength);
+			const bool             isl = InverseSquare();
+			const auto             plain = LightKit::PlainAt(a_r.fade, 0.0f, a_r.radius);
+			const float            radius = (isl ? a_r.radius : plain.radius) * Percent("IlluminatedReach");
+			const float            fade = (isl ? a_r.fade : plain.fade) * BrightnessNow() * OptionScale(wardStrength);
+			auto&                  data = a_light->GetLightRuntimeData();
+			data.diffuse = a_r.color;
+			data.fade = fade;
+			// x and y are the reach; z carries the light's SIZE, not a third radius (ReLight and Light Placer both do this)
+			data.radius = { radius, radius, kLightSize };
+			// no ambient color with inverse square lighting: Community Shaders reuses those fields. Without it a new light's
+			// ambient is white, so it takes RE::Light's rule (Truman): a tenth of the diffuse (Dynamic Wards does the same)
+			// without this a light has no attenuation of its own and never brightens anything (Light Placer does it too)
+			a_light->SetLightAttenuation(radius);
+			if (!isl) {  // after SetLightAttenuation, which writes the same two words
+				data.ambient = LightKit::Tenth(a_r.color);
+			} else {
+				// inverse square flag and cutoff, after SetLightAttenuation, which writes the same words - Community Shaders only
+				LightKit::Isl::SetOwn(a_light);  // a light of our own: Community Shaders' words written whole (LightKit.h)
+				LightKit::Isl::SetCutoff(a_light, LightKit::CutoffFor(fade, radius, kLightSize));
+			}
+		}
+
 		void HangLights(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_object)
 		{
 			++gCalls;
@@ -504,34 +535,10 @@ namespace Plugin
 			// a ward's light hangs off the barrier's root, where the dome sits
 			RE::NiNode* parent = root;
 			Told("making its light", a_ref);
-			const bool isl = InverseSquare();
-			// ENB and Vanilla (Lighting.cpp): the reach asked for, drawn by the game's own lighting. Brightness,
-			// as every light copy takes it (LightCopies.cpp)
-			// the slider's place is looked up once: a ward made in a fight does no text search
-			static const OptionSet                  wardStrength = OptionSetOf(kWardStrength);
-			const auto                              plain = LightKit::PlainAt(r.fade, 0.0f, r.radius);
-			const float                             radius = (isl ? r.radius : plain.radius) * Percent("IlluminatedReach");
-			const float                             fade = (isl ? r.fade : plain.fade) * BrightnessNow() * OptionScale(wardStrength);
 			std::vector<RE::NiPointer<RE::BSLight>> made;
 			if (auto* light = LightKit::CloneLight()) {  // ReLight's master-and-clone (LightKit.h)
 				light->name = kLightName;
-				auto& data = light->GetLightRuntimeData();
-				data.diffuse = r.color;
-				data.fade = fade;
-				// x and y are the reach; z carries the light's SIZE, not a third radius (ReLight and Light Placer both do this)
-				data.radius = { radius, radius, kLightSize };
-				// no ambient color with inverse square lighting: Community Shaders reuses those fields. Without it a new light's
-				// ambient is white, so it takes RE::Light's rule (Truman): a tenth of the diffuse (Dynamic Wards does the same)
-				// without this a light has no attenuation of its own and never brightens anything (Light Placer does it too)
-				light->SetLightAttenuation(radius);
-				if (!isl) {  // after SetLightAttenuation, which writes the same two words
-					data.ambient = LightKit::Tenth(r.color);
-				}
-				// inverse square flag and cutoff, after SetLightAttenuation - Community Shaders only
-				if (isl) {
-					LightKit::Isl::SetOwn(light);  // a light of our own: Community Shaders' words written whole (LightKit.h)
-					LightKit::Isl::SetCutoff(light, LightKit::CutoffFor(fade, radius, kLightSize));
-				}
+				DressWard(light, r);
 				light->local.translate = {};
 				light->local.scale = 1.0f;
 				if (auto* bs = LightKit::Hang(parent, light, scene, r.falloff)) {
@@ -542,7 +549,8 @@ namespace Plugin
 			static std::size_t told = 0;
 			if (told < 12 && !made.empty()) {
 				++told;
-				SKSE::log::info("[WARD-LIT] {} | radius {:.0f} | fade {:.2f} | node {}", Label(a_ref->GetBaseObject()), radius, fade,
+				const auto& d = made.front()->light->GetLightRuntimeData();
+				SKSE::log::info("[WARD-LIT] {} | radius {:.0f} | fade {:.2f} | node {}", Label(a_ref->GetBaseObject()), d.radius.x, d.fade,
 					parent->name.empty() ? "(unnamed)" : parent->name.c_str());
 			}
 			if (made.empty()) {
@@ -989,6 +997,26 @@ namespace Plugin
 			auto*           scene = LightKit::Scene();
 			std::lock_guard l{ gLiveLock };
 			ForgetIf(scene, [](const Live&) { return true; });  // every live entry here is a ward's
+		} else {
+			// a ward still up takes the sliders now, the Wards strength among them, not only the next ward raised
+			std::vector<std::pair<RE::NiPointer<RE::NiPointLight>, Recipe>> lit;
+			{
+				std::lock_guard l{ gLiveLock };
+				for (const auto& live : gLive | std::views::values) {
+					const auto r = gRecipes.find(live.base);
+					for (const auto& bs : live.lights) {
+						auto* point = r != gRecipes.end() && bs && bs->light ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr;
+						if (point) {
+							lit.emplace_back(RE::NiPointer<RE::NiPointLight>(point), r->second);
+						}
+					}
+				}
+			}
+			// in a turn: the fading module's hooks write lights from other threads (LightKit.h)
+			const auto turn = LightKit::Turn();
+			for (const auto& [light, recipe] : lit) {
+				DressWard(light.get(), recipe);
+			}
 		}
 	}
 }

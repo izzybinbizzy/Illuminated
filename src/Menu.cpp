@@ -570,7 +570,8 @@ namespace Plugin
 						std::size_t next = at + 1;
 						for (; next < order.size(); ++next) {
 							const auto& n = settings[order[next]];
-							if (!n.isSlider || (n.follows != drawn && !std::ranges::contains(hidden, std::string_view(n.follows)))) {
+							// a slider under another heading leaves the popup, so the normal loop draws that heading above it
+							if (!n.isSlider || n.group != s.group || n.sub != s.sub || (n.follows != drawn && !std::ranges::contains(hidden, std::string_view(n.follows)))) {
 								break;
 							}
 							hidden.push_back(n.id);

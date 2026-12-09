@@ -316,7 +316,7 @@ namespace HandMerge
 		{
 			std::vector<RE::NiPointLight*>  lights;
 			float                           total{ 0.0f };
-			float                           farthest{ 0.0f };  // the farthest reach of its lights (an inverse-square one's: LightMath.h IslReach)
+			float                           farthest{ 0.0f };  // the farthest reach of its lights (an inverse-square one's: LightMath.h DrawnReach)
 			RE::NiColor                     mixed{};
 			RE::NiPoint3                    radius{};
 			RE::NiPoint3                    middle{};  // fade-weighted, in the world
@@ -384,7 +384,7 @@ namespace HandMerge
 			// whatever its radius says (the game's spray light, radius 746, would otherwise light no farther than our rows); its cutoff
 			// word of exactly 1 is drawn at Light Limit Fix's default (LightMath.h DrawnCutoff), not at 1
 			const bool  isl = LightKit::Isl::On(a_light);
-			const float reach = isl ? LightKit::IslReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
+			const float reach = isl ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) : rt.radius.x;
 			a_hand.farthest = std::max(a_hand.farthest, reach);
 			// an inverse-square light's radius is the renderer's, written from the fade it saw last frame (the dark radius after a fade
 			// of 0): never below what its fade reaches now, so a light just lit gives the carrier no radius of 1
@@ -474,10 +474,11 @@ namespace HandMerge
 			rt.fade = a_hand.total;
 			rt.diffuse = RE::NiColor{ a_hand.mixed.red / a_hand.total, a_hand.mixed.green / a_hand.total, a_hand.mixed.blue / a_hand.total };
 			rt.radius = a_hand.radius;
-			// the cutoff that gives the summed fade the farthest reach at the largest size, written as it is: Light Limit Fix reads a
-			// light's runtime cutoff unclamped and takes exactly 1 for "the default", so the carry steps off 1 and keeps it above 0
+			// the cutoff that gives the summed fade the farthest reach at the largest size, with the shader's own size term that Add measured
+			// each member with; written as it is: Light Limit Fix reads a light's runtime cutoff unclamped and takes exactly 1 for "the
+			// default", so the carry steps off 1 and keeps it above 0
 			if (LightKit::Isl::On(light) && a_hand.farthest > 0.0f) {
-				float cutoff = LightKit::kK * a_hand.total / (a_hand.farthest * a_hand.farthest + a_hand.radius.z * a_hand.radius.z);
+				float cutoff = LightKit::kK * a_hand.total / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
 				if (cutoff == 1.0f) {
 					cutoff = std::nextafter(1.0f, 0.0f);
 				}
@@ -492,7 +493,7 @@ namespace HandMerge
 					const auto& mrt = member->GetLightRuntimeData();
 					const auto  words = LightKit::Isl::Read(member);
 					const bool  isl = LightKit::Isl::On(member);
-					const float reach = isl ? LightKit::IslReach(mrt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(member)), mrt.radius.z) : mrt.radius.x;
+					const float reach = isl ? LightKit::DrawnReach(mrt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(member)), mrt.radius.z) : mrt.radius.x;
 					SKSE::log::info("[HAND-SHADOW] carrier {} member {} | flags {:08X} isl {} | cutoff {:.4f} | fade {:.2f} | radius {:.1f},{:.1f},{:.1f} | reach {:.1f}", slot,
 						member->name.empty() ? "(unnamed)" : member->name.c_str(), words[0], isl, LightKit::Isl::Cutoff(member), mrt.fade, mrt.radius.x, mrt.radius.y,
 						mrt.radius.z, reach);
@@ -946,8 +947,12 @@ namespace HandMerge
 					}
 				}
 			}
-			// an empty list would send the walk back to the whole scene, her hands with it
+			// an empty list would send the walk back to the whole scene, her hands with it; the saved roots are let go here, as
+			// PutBack lets them go after a swap, so no scene part is held past this walk
 			if (!any || gRoots.empty()) {
+				gSavedRoots.clear();
+				gRoots.clear();
+				gChain.clear();
 				return;
 			}
 			a_swapped = true;
@@ -1031,6 +1036,8 @@ namespace HandMerge
 		{
 			RE::NiPointLight* light{ nullptr };
 			float             score{ 0.0f };
+			std::uint32_t     kind{ 0 };       // its kinds among the ticked ones, once asked
+			bool              asked{ false };  // the kind is asked only down the ranking, so a scene of lights asks few
 		};
 
 		inline std::vector<Candidate>  gCandidates;            // main thread only; kept so the pick allocates nothing once grown
@@ -1038,11 +1045,12 @@ namespace HandMerge
 		inline constexpr float         kSpellReach = 2000.0f;  // a light farther from her than this lights nothing she sees shadowed
 		inline constexpr float         kNearest = 64.0f;       // nearer than this counts as this near
 		inline constexpr float         kStickier = 1.5f;       // last frame's pick keeps the carrier until another lights her clearly more
-		inline constexpr std::size_t   kLooks = 16;            // the strongest this many are asked their kind, no more
 		inline constexpr float         kJoin = 256.0f;         // a light of the pick's kind this near it joins the pick: both hands' sprays
 
 		// the spell light of the mod's kinds a_kinds that lights her most at a_her: fade times its size squared over its distance
-		// squared. The scene's non-shadow lights only (a shadow light already casts its own); her hand lights stay the hand carriers'
+		// squared. The scene's non-shadow lights only (a shadow light already casts its own); her hand lights stay the hand carriers'.
+		// The ranking is asked its kinds from the top down to the first of a ticked kind, so a brighter light of an unticked kind never
+		// hides the pick and lights below the pick are never asked
 		[[nodiscard]] inline RE::NiPointLight* PickSpellLight(RE::ShadowSceneNode* a_scene, const Mod& a_mod, std::uint32_t a_kinds, const RE::NiPoint3& a_her, const std::array<Hand, 2>& a_hands)
 		{
 			gCandidates.clear();
@@ -1065,14 +1073,15 @@ namespace HandMerge
 				if (light == gLastSpell) {
 					score *= kStickier;
 				}
-				gCandidates.push_back({ .light = light, .score = score });
+				gCandidates.push_back({ .light = light, .score = score, .kind = 0, .asked = false });
 			}
 			std::ranges::sort(gCandidates, std::ranges::greater{}, &Candidate::score);
-			const std::size_t looks = std::min(gCandidates.size(), kLooks);
-			for (std::size_t i = 0; i < looks; ++i) {
-				if ((a_mod.spellKind(gCandidates[i].light) & a_kinds) != 0) {
-					gLastSpell = gCandidates[i].light;
-					return gCandidates[i].light;
+			for (auto& c : gCandidates) {
+				c.kind = a_mod.spellKind(c.light) & a_kinds;
+				c.asked = true;
+				if (c.kind != 0) {
+					gLastSpell = c.light;
+					return c.light;
 				}
 			}
 			gLastSpell = nullptr;
@@ -1196,6 +1205,8 @@ namespace HandMerge
 		const auto                     lit = [](const Hand& a_hand) { return a_hand.total > 0.0f && a_hand.strongest; };
 		const auto                     place = [&](const RE::NiPoint3& a_point) { return first ? a_point : LightKit::OutOfBody(body, a_point); };
 		std::array<bool, kCarriers>    used{};
+		// a hand whose only lit lights are its staff's: its carrier stands at the staff's glow, not at her palm
+		std::array<bool, 2> staffOnly{};
 		{
 			const auto turn = LightKit::Turn();
 			for (std::size_t h = 0; h < 2; ++h) {
@@ -1211,7 +1222,8 @@ namespace HandMerge
 				if (first && bones[h] && bones[h] != viewMagic[h]->parent) {
 					Walk(bones[h], a_mod, casting, true, hand);
 				}
-				const bool staff = HoldsStaff(player, h == 0);
+				const std::size_t own = hand.lights.size();
+				const bool        staff = HoldsStaff(player, h == 0);
 				if (view && staff) {
 					Walk(view->GetObjectByName(h == 0 ? shieldName : weaponName), a_mod, casting, false, hand);
 				}
@@ -1221,8 +1233,12 @@ namespace HandMerge
 				if (hand.total > 0.0f) {
 					hand.middle = hand.middle * (1.0f / hand.total);
 				}
+				staffOnly[h] = own == 0 && !hand.lights.empty();
 			}
 		}
+		const auto handPoint = [&](std::size_t a_h) { return staffOnly[a_h] ? hands[a_h].middle : PalmPoint(viewMagic[a_h]); };
+		// the shadow step re-aims a palm's carrier at the palm, a staff-only one at its lights where they hang then
+		const std::array<RE::NiAVObject*, 2> palms{ staffOnly[0] ? nullptr : viewMagic[0], staffOnly[1] ? nullptr : viewMagic[1] };
 		// her hand lights are walked for the spell pick too, which leaves them to the hand carriers. The Dynamic style is a real
 		// light in each hand, so a shadow from each; the Anchored style draws both hands' shadow from one place, so one carrier
 		const bool together = a_on && gAnchored.load(std::memory_order_relaxed) && lit(hands[0]) && lit(hands[1]);
@@ -1231,10 +1247,10 @@ namespace HandMerge
 			Clear(both);
 			Join(both, hands[1]);
 			Join(both, hands[0]);
-			used[1] = bones[1] && Carry(gCarriers[1], bones[1], both, place((PalmPoint(viewMagic[0]) + PalmPoint(viewMagic[1])) * 0.5f), a_mod, scene);
+			used[1] = bones[1] && Carry(gCarriers[1], bones[1], both, place((handPoint(0) + handPoint(1)) * 0.5f), a_mod, scene);
 		} else {
 			for (std::size_t h = 0; h < 2; ++h) {
-				used[h] = a_on && lit(hands[h]) && bones[h] && Carry(gCarriers[h], bones[h], hands[h], place(PalmPoint(viewMagic[h])), a_mod, scene);
+				used[h] = a_on && lit(hands[h]) && bones[h] && Carry(gCarriers[h], bones[h], hands[h], place(handPoint(h)), a_mod, scene);
 			}
 		}
 		if (used[0] || used[1]) {
@@ -1242,12 +1258,12 @@ namespace HandMerge
 			const auto turn = LightKit::Turn();
 			auto*      pushedFrom = first ? nullptr : body;
 			if (together) {
-				Keep(1, gCarriers[1], &hands[0], &hands[1], pushedFrom, body, viewMagic, parts);
+				Keep(1, gCarriers[1], &hands[0], &hands[1], pushedFrom, body, palms, parts);
 				Darken(both);
 			} else {
 				for (std::size_t h = 0; h < 2; ++h) {
 					if (used[h]) {
-						Keep(h, gCarriers[h], h == 0 ? &hands[0] : nullptr, h == 1 ? &hands[1] : nullptr, pushedFrom, body, viewMagic, parts);
+						Keep(h, gCarriers[h], h == 0 ? &hands[0] : nullptr, h == 1 ? &hands[1] : nullptr, pushedFrom, body, palms, parts);
 						Darken(hands[h]);
 					}
 				}
@@ -1270,14 +1286,18 @@ namespace HandMerge
 				Add(spell, pick);
 				// the lights of the pick's kind beside it join it, one shadow from between them as her two hands give: with both hands
 				// casting a spray, the spray light left out would light her shadow in
-				const std::uint32_t kind = a_mod.spellKind(pick) & a_spellKinds;
+				const std::uint32_t kind = std::ranges::find(gCandidates, pick, &Candidate::light)->kind;
 				glowCut[0] = GlowBody(pick, kind);
-				const std::size_t looks = std::min(gCandidates.size(), kLooks);
-				for (std::size_t i = 0; i < looks; ++i) {
-					auto* other = gCandidates[i].light;
-					if (other != pick && other->world.translate.GetSquaredDistance(pick->world.translate) <= kJoin * kJoin &&
-						(a_mod.spellKind(other) & kind) != 0) {
-						Add(spell, other);
+				for (auto& other : gCandidates) {
+					if (other.light == pick || other.light->world.translate.GetSquaredDistance(pick->world.translate) > kJoin * kJoin) {
+						continue;
+					}
+					if (!other.asked) {
+						other.kind = a_mod.spellKind(other.light) & a_spellKinds;
+						other.asked = true;
+					}
+					if ((other.kind & kind) != 0) {
+						Add(spell, other.light);
 					}
 				}
 			}

@@ -32,9 +32,13 @@ namespace Plugin
 			RE::NiPointer<RE::NiPointLight> light;
 			RE::NiPointer<RE::BSLight>      bs;
 			const RE::TESObjectLIGH*        record{ nullptr };
+			int                             rest{ 0 };  // frames before the next try after the scene refused its light
 		};
-		std::array<Held, 2> gHeld{};  // the right hand, the left; main thread only
-		std::atomic<int>    gLooks{ kSettleLooks };
+		std::array<Held, 2> gHeld{};                 // the right hand, the left; main thread only
+		int                 gLooks{ kSettleLooks };  // the looks left; main thread only
+		std::atomic<bool>   gNoted{ true };          // a note the pass has not taken yet; any thread
+		// a light the scene refused is asked for again this many frames later, while the looks last
+		constexpr int kRetryFrames = 30;
 
 		void Drop(Held& a_held, RE::ShadowSceneNode* a_scene)
 		{
@@ -85,9 +89,17 @@ namespace Plugin
 		class Sinks final :
 			public RE::BSTEventSink<RE::TESEquipEvent>,
 			public RE::BSTEventSink<SKSE::ActionEvent>,
-			public RE::BSTEventSink<SKSE::CameraEvent>
+			public RE::BSTEventSink<SKSE::CameraEvent>,
+			public RE::BSTEventSink<RE::TESDeathEvent>
 		{
 		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent* a_event, RE::BSTEventSource<RE::TESDeathEvent>*) override
+			{
+				if (a_event && a_event->actorDying && a_event->actorDying->IsPlayerRef()) {
+					NoteSheathedGlow();  // her death puts the glow out: the pass wakes to drop it
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* a_event, RE::BSTEventSource<RE::TESEquipEvent>*) override
 			{
 				if (a_event && a_event->actor && a_event->actor->IsPlayerRef()) {
@@ -127,13 +139,14 @@ namespace Plugin
 		};
 	}
 
-	void NoteSheathedGlow() noexcept { gLooks.store(kSettleLooks, std::memory_order_relaxed); }
+	void NoteSheathedGlow() noexcept { gNoted.store(true, std::memory_order_release); }
 
 	void WatchHerHands()
 	{
 		static Sinks sinks;
 		if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESEquipEvent>(&sinks);
+			events->AddEventSink<RE::TESDeathEvent>(&sinks);
 		}
 		if (auto* actions = SKSE::GetActionEventSource()) {
 			actions->AddEventSink(&sinks);
@@ -148,9 +161,12 @@ namespace Plugin
 
 	void TickSheathedGlow()
 	{
-		int looks = gLooks.load(std::memory_order_relaxed);
-		if (looks <= 0) {
+		if (gLooks <= 0 && !gNoted.load(std::memory_order_relaxed)) {
 			return;
+		}
+		// a note is taken before her hands are read: one that comes while they are read stays for the next frame
+		if (gNoted.exchange(false, std::memory_order_acquire)) {
+			gLooks = kSettleLooks;
 		}
 		const LightKit::Cost::Pass pass{ 18, "Flame Thrall put away" };
 		auto*                      her = RE::PlayerCharacter::GetSingleton();
@@ -164,6 +180,7 @@ namespace Plugin
 		const bool                 firstPerson = camera && camera->IsInFirstPerson();
 		// in first person both hands share the body node: one light there, not two at twice the strength
 		const bool oneInFirst = on && firstPerson && ThrallLight(her, false) != nullptr;
+		bool       waiting = false;  // a hand whose light the scene refused: the looks go on
 		for (const bool left : { false, true }) {
 			auto&       held = gHeld[left ? 1 : 0];
 			const auto* record = on && !(left && oneInFirst) ? ThrallLight(her, left) : nullptr;
@@ -172,14 +189,22 @@ namespace Plugin
 				Drop(held, scene);
 			}
 			if (!node) {
+				held.rest = 0;  // a hand with nothing to hang tries at once when it has again
 				continue;
 			}
 			if (held.light) {
 				Dress(held);  // a slider moved: the same light in the record's new numbers
 				continue;
 			}
+			if (held.rest > 0) {
+				--held.rest;
+				waiting = true;
+				continue;
+			}
 			auto* light = LightKit::CloneLight();
 			if (!light) {
+				held.rest = kRetryFrames;
+				waiting = true;
 				continue;
 			}
 			light->name = kName;
@@ -191,13 +216,15 @@ namespace Plugin
 			auto* bs = LightKit::Hang(node, light, scene, 1.0f, false);
 			if (!bs) {
 				held = {};
+				held.rest = kRetryFrames;
+				waiting = true;
 				continue;
 			}
 			held.node.reset(node);
 			held.bs.reset(bs);
 		}
-		// a note in between keeps its count; settled hands rest the pass until the next note
-		gLooks.compare_exchange_strong(looks, settled ? 0 : looks - 1, std::memory_order_relaxed);
+		// settled hands with every light hung rest the pass until the next note
+		gLooks = settled && !waiting ? 0 : gLooks - 1;
 	}
 
 	void DropSheathedGlow()
