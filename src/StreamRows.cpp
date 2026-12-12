@@ -762,9 +762,15 @@ namespace StreamRows
 					// her shadow light has hung, so a refused hang never costs it its shadow
 					Live* from = nullptr;
 					if (gRowShadows >= kMostRowShadows) {
+						if (rank != 0) {
+							break;
+						}
+						int fromRank = 0;
 						for (auto& [other, seated] : gLive) {
-							if (rank == 0 && seated.shadow != kNoShadow && SeatRank(seated) != 0 && (!from || (seated.resting && !from->resting))) {
+							const int r = seated.shadow != kNoShadow ? SeatRank(seated) : 0;
+							if (r != 0 && (!from || (seated.resting && !from->resting) || (seated.resting == from->resting && r > fromRank))) {
 								from = &seated;
+								fromRank = r;
 							}
 						}
 						if (!from) {
