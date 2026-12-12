@@ -29,7 +29,8 @@ namespace Glow
 	//   - the probe finds the loop: the base is frozen at its value before the drift, and the dither goes on, checking
 	//     every frame; the moment the read-back stops following our writes (the loop ended, or it was never one), the
 	//     freeze ends and the value read is the base again;
-	//   - the probe finds the owner's own animation: nothing is frozen, and no probe runs again for 3 seconds.
+	//   - the probe finds the owner's own animation: nothing is frozen, and no probe runs again for kCooldownFrames reads the owner
+	//     changed (3 seconds at 60 fps of a light rewritten every frame; a light left unchanged waits longer).
 	// Values may be negative (a darkness light's fade).
 	struct Scaled
 	{
@@ -90,6 +91,12 @@ namespace Glow
 		// someone else wrote the value since our last write (usually once a frame; twice if its owner writes it in two passes, which only makes the probe decide sooner)
 		void NewRead(float a_current) noexcept
 		{
+			// a loop multiplies our write: it never turns it off or flips its sign, so a zero or a flipped value read back is the
+			// owner's own, and a held base is let go at once (the log vote below cannot weigh it)
+			if (watch != Watch::kFollow && (a_current == 0.0f || (a_current > 0.0f) != (written > 0.0f))) {
+				Leave(a_current);
+				return;
+			}
 			if (watch != Watch::kFollow) {
 				Vote(a_current);
 				prevSign = sign;
