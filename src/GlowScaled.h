@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -52,7 +53,8 @@ namespace Glow
 		static constexpr int   kCooldownFrames = 180;
 		static constexpr float kDither = 0.005f;     // half a percent, at frame rate: far below what the eye sees
 		static constexpr float kMoving = 0.0005f;    // a read moved by more than this counts toward a drift
-		static constexpr float kCreep = 0.01f;       // a run of smaller steady steps that lost (or gained) this much in all is a drift too
+		static constexpr float kBandSlack = 0.003f;  // a loop sample may sit this far outside the band its loop has shown so far
+		static constexpr float kCreep = 0.01f;      // a run of smaller steady steps that lost (or gained) this much in all is a drift too
 		static constexpr int   kCollapseFrames = 3;  // a drift this long that already lost all but kCollapse of the value is held
 		static constexpr float kCollapse = 1e-6f;
 		static constexpr int   kQuietReads = 8;  // held, this many reads of only our own write: the loop is over
@@ -118,13 +120,18 @@ namespace Glow
 				prevSign = sign;
 				sign = NextSign();
 			}
-			if (watch == Watch::kFrozen) {
-				// a loop sample comes back as our write times the other scaler's factor, the same ratio read after read; an owner's
-				// write keeps no ratio to ours
+			if (watch != Watch::kFollow) {
+				// a loop sample comes back as our write times the other scaler's factor, inside the band of ratios the loop has shown
+				// (its own dither moves it a little); an owner's write keeps no ratio to ours. The band is learnt while probing and
+				// while held, from in-band reads only, so one owner write that happens to sit near it does not widen it
 				const float r = a_current / written;
-				lastFeedback = haveLoopRatio && std::abs(r - loopRatio) <= 0.02f * std::abs(loopRatio);
-				loopRatio = r;
-				haveLoopRatio = true;
+				const bool  inBand = haveLoopRatio && r >= loopLo * (1.0f - kBandSlack) && r <= loopHi * (1.0f + kBandSlack);
+				if (watch == Watch::kProbe || inBand || !haveLoopRatio) {
+					loopLo = haveLoopRatio ? (std::min)(loopLo, r) : r;
+					loopHi = haveLoopRatio ? (std::max)(loopHi, r) : r;
+					haveLoopRatio = true;
+				}
+				lastFeedback = watch == Watch::kFrozen && inBand;
 			}
 			follow = a_current;  // what came back this time, for the next frozen vote
 			switch (watch) {
@@ -153,6 +160,8 @@ namespace Glow
 						Enter(Watch::kFrozen);
 						restoreTo = driftFrom;
 						restorePending = true;
+						loopLo = loopHi = written != 0.0f ? a_current / written : 1.0f;  // the band starts at the read that showed the collapse
+						haveLoopRatio = written != 0.0f;
 					} else if (drift >= kDriftFrames && cooldown == 0 && (moving || std::abs(left - 1.0f) > kCreep)) {
 						Enter(Watch::kProbe);
 					}
@@ -228,9 +237,12 @@ namespace Glow
 					rng = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(this) * 2654435761u) | 1u;  // each its own signs
 				}
 			}
-			if (a_watch == Watch::kFrozen) {
+			if (a_watch == Watch::kProbe) {
 				haveLoopRatio = false;
-				lastFeedback = false;
+			}
+			if (a_watch == Watch::kFrozen) {
+				// a hold starts on a loop's verdict: the value read last was a loop sample, so a quiet end keeps the held base
+				lastFeedback = true;
 			}
 			watch = a_watch;
 			frozen = a_watch == Watch::kFrozen;
@@ -267,7 +279,7 @@ namespace Glow
 		int           quiet{ 0 };             // held: reads in a row that gave only our own write back
 		float         restoreTo{ 0.0f };      // a collapse hold's base from before the drift, given back once the votes show a loop
 		bool          restorePending{ false };
-		float         loopRatio{ 0.0f };      // held: the last read's ratio to our write (a loop's stays the same)
+		float         loopLo{ 0.0f }, loopHi{ 0.0f };  // the band of ratios to our write the loop's samples have shown
 		bool          haveLoopRatio{ false };
 		bool          lastFeedback{ false };  // held: the last read kept the loop's ratio, so it was a loop sample, not the owner's
 		bool          haveX{ false };
