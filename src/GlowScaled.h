@@ -52,6 +52,7 @@ namespace Glow
 		static constexpr int   kCooldownFrames = 180;
 		static constexpr float kDither = 0.005f;     // half a percent, at frame rate: far below what the eye sees
 		static constexpr float kMoving = 0.0005f;    // a read moved by more than this counts toward a drift
+		static constexpr float kCreep = 0.01f;       // a run of smaller steady steps that lost (or gained) this much in all is a drift too
 		static constexpr int   kCollapseFrames = 3;  // a drift this long that already lost all but kCollapse of the value is held
 		static constexpr float kCollapse = 1e-6f;
 		static constexpr int   kQuietReads = 8;  // held, this many reads of only our own write: the loop is over
@@ -63,10 +64,15 @@ namespace Glow
 			} else if (a_current != written) {
 				quiet = 0;
 				NewRead(a_current);
-			} else if (watch == Watch::kFrozen && ++quiet >= kQuietReads) {
-				// a loop writes every frame: reads that only give our own write back mean it ended, and the value read last is the
-				// owner's (one steady write is all an owner may give)
-				Leave(follow);
+			} else if (watch != Watch::kFollow && ++quiet >= kQuietReads) {
+				// a loop writes every frame: reads that only give our own write back mean it ended. A probe keeps the base it followed;
+				// a hold takes the last value read only when it was the owner's one steady write, never a last loop sample (its ratio
+				// to our write was the loop's own)
+				if (watch == Watch::kProbe) {
+					Leave(base);
+				} else {
+					Leave(lastFeedback ? (restorePending ? restoreTo : base) : follow);
+				}
 			}
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
 			const float v = base * a_factor * dither;
@@ -112,6 +118,14 @@ namespace Glow
 				prevSign = sign;
 				sign = NextSign();
 			}
+			if (watch == Watch::kFrozen) {
+				// a loop sample comes back as our write times the other scaler's factor, the same ratio read after read; an owner's
+				// write keeps no ratio to ours
+				const float r = a_current / written;
+				lastFeedback = haveLoopRatio && std::abs(r - loopRatio) <= 0.02f * std::abs(loopRatio);
+				loopRatio = r;
+				haveLoopRatio = true;
+			}
 			follow = a_current;  // what came back this time, for the next frozen vote
 			switch (watch) {
 			case Watch::kFollow:
@@ -120,22 +134,26 @@ namespace Glow
 					const float ratio = base != 0.0f ? a_current / base : 1.0f;
 					// a weak loop moves the value by well under a percent a read (two scalers at 0.999: 0.2 %) and still drains it
 					const bool moving = std::abs(ratio - 1.0f) > kMoving;
-					// a loop's ratio is the same to the last digit frame after frame; a smooth animation's creeps
-					const bool steady = moving && std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio);
+					// a loop's ratio is the same to the last digit frame after frame; a smooth animation's creeps. A step too small to
+					// count as moving (two scalers at 0.9998) still runs, and its run is judged by what it lost in all
+					const bool changed = ratio != 1.0f;
+					const bool steady = changed && std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio);
 					if (!steady || drift == 0) {
 						driftFrom = base;
 					}
-					drift = steady ? drift + 1 : (moving ? 1 : 0);
+					drift = steady ? drift + 1 : (changed ? 1 : 0);
 					lastRatio = ratio;
 					base = a_current;
-					// a loop so strong it would wear the value down to nothing before the probe could vote (six decades lost in a few
-					// reads) is held at once at its base from before the drift; the owner turning the light off still lets it go
 					const float left = driftFrom != 0.0f ? std::abs(a_current / driftFrom) : 1.0f;
-					if (drift >= kCollapseFrames && cooldown == 0 && (left < kCollapse || left > 1.0f / kCollapse)) {
+					// a loop so strong it would wear the value down to nothing before the probe could vote (six decades lost in a few
+					// reads) is held at once where it stands, cooldown or not, and given its base from before the drift only once the
+					// votes show a loop: an owner's own fade that deep goes on as soon as its write is seen
+					if (drift >= kCollapseFrames && (left < kCollapse || left > 1.0f / kCollapse)) {
 						Enter(Watch::kProbe);
 						Enter(Watch::kFrozen);
-						base = driftFrom;
-					} else if (drift >= kDriftFrames && cooldown == 0) {
+						restoreTo = driftFrom;
+						restorePending = true;
+					} else if (drift >= kDriftFrames && cooldown == 0 && (moving || std::abs(left - 1.0f) > kCreep)) {
 						Enter(Watch::kProbe);
 					}
 					break;
@@ -158,6 +176,9 @@ namespace Glow
 			case Watch::kFrozen:
 				if (OwnerSeen()) {
 					Leave(a_current);  // the read-back stopped following our writes: the value read is the owner's
+				} else if (restorePending && votes >= kProbeFrames && std::popcount(ownerVotes & 0xFFFFFFu) <= 1) {
+					base = restoreTo;  // a collapse hold the votes show is a loop: the base from before it comes back
+					restorePending = false;
 				}
 				break;
 			}
@@ -207,6 +228,10 @@ namespace Glow
 					rng = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(this) * 2654435761u) | 1u;  // each its own signs
 				}
 			}
+			if (a_watch == Watch::kFrozen) {
+				haveLoopRatio = false;
+				lastFeedback = false;
+			}
 			watch = a_watch;
 			frozen = a_watch == Watch::kFrozen;
 		}
@@ -216,6 +241,7 @@ namespace Glow
 			watch = Watch::kFollow;
 			frozen = false;
 			base = a_current;
+			restorePending = false;
 			drift = 0;
 			lastRatio = 1.0f;
 			cooldown = kCooldownFrames;
@@ -239,6 +265,11 @@ namespace Glow
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)
 		float         writtenFactor{ 1.0f };  // the factor our last write carried (the vote takes it back out)
 		int           quiet{ 0 };             // held: reads in a row that gave only our own write back
+		float         restoreTo{ 0.0f };      // a collapse hold's base from before the drift, given back once the votes show a loop
+		bool          restorePending{ false };
+		float         loopRatio{ 0.0f };      // held: the last read's ratio to our write (a loop's stays the same)
+		bool          haveLoopRatio{ false };
+		bool          lastFeedback{ false };  // held: the last read kept the loop's ratio, so it was a loop sample, not the owner's
 		bool          haveX{ false };
 		std::uint32_t rng{ 1u };
 		bool          seeded{ false };
