@@ -214,7 +214,7 @@ namespace Plugin
 					SetSetting(a_index, v);
 				}
 				// the choice's own tip when the settings file gives one, else the setting's
-				const auto choice = static_cast<std::size_t>((std::max)(a_s.value.load(), 0));
+				const auto choice = static_cast<std::size_t>((std::max)(csStyle ? 0 : a_s.value.load(), 0));
 				SettingTip(a_s, choice < a_s.tips.size() && !a_s.tips[choice].empty() ? choice : 0);
 			} else {
 				bool on = a_s.value != 0;
@@ -232,7 +232,7 @@ namespace Plugin
 		{
 			auto& settings = Settings();
 			for (std::size_t i = 0; i < settings.size(); ++i) {
-				if (settings[i].id == a_id && SettingAvailable(settings[i])) {
+				if (LightKit::SameText(settings[i].id, a_id) && SettingAvailable(settings[i])) {
 					if (const int v = AllowedValue(settings[i], a_value); v != settings[i].value) {
 						SetSetting(i, v);
 					}

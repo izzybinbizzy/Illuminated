@@ -758,20 +758,27 @@ namespace StreamRows
 				}
 				std::ranges::stable_sort(wanting, {}, &std::pair<int, Live*>::first);
 				for (auto& [rank, want] : wanting) {
+					// full: one of hers takes the seat of another caster's row, a resting one first; that row gives it back only once
+					// her shadow light has hung, so a refused hang never costs it its shadow
+					Live* from = nullptr;
 					if (gRowShadows >= kMostRowShadows) {
-						const auto held = rank != 0 ? gLive.end() : std::ranges::find_if(gLive, [](auto& a_e) {
-							return a_e.second.shadow != kNoShadow && SeatRank(a_e.second) != 0;
-						});
-						if (held == gLive.end()) {
+						for (auto& [other, seated] : gLive) {
+							if (rank == 0 && seated.shadow != kNoShadow && SeatRank(seated) != 0 && (!from || (seated.resting && !from->resting))) {
+								from = &seated;
+							}
+						}
+						if (!from) {
 							break;
 						}
-						Unseat(held->second, scene, isl);
 					}
 					auto&      live = *want;
 					auto*      node = live.root->AsNode();
 					const auto rec = gRows.find(live.base);
 					const auto at = live.lights.size() / 2;
 					if (auto* bs = HangRowLight(node, scene, rec->second.color, isl, true)) {
+						if (from) {
+							Unseat(*from, scene, isl);
+						}
 						TakeRowLight(scene, live.lights[at]);
 						live.lights[at].reset(bs);
 						live.shadow = at;
