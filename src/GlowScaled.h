@@ -54,13 +54,19 @@ namespace Glow
 		static constexpr float kMoving = 0.0005f;    // a read moved by more than this counts toward a drift
 		static constexpr int   kCollapseFrames = 3;  // a drift this long that already lost all but kCollapse of the value is held
 		static constexpr float kCollapse = 1e-6f;
+		static constexpr int   kQuietReads = 8;  // held, this many reads of only our own write: the loop is over
 
 		[[nodiscard]] float Apply(float a_current, float a_factor) noexcept
 		{
 			if (!touched) {
 				base = a_current;
 			} else if (a_current != written) {
+				quiet = 0;
 				NewRead(a_current);
+			} else if (watch == Watch::kFrozen && ++quiet >= kQuietReads) {
+				// a loop writes every frame: reads that only give our own write back mean it ended, and the value read last is the
+				// owner's (one steady write is all an owner may give)
+				Leave(follow);
 			}
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
 			const float v = base * a_factor * dither;
@@ -97,7 +103,7 @@ namespace Glow
 		{
 			// a loop multiplies our write: it never turns it off or flips its sign, so a zero or a flipped value read back is the
 			// owner's own, and a held base is let go at once (the log vote below cannot weigh it)
-			if (watch != Watch::kFollow && (a_current == 0.0f || (a_current > 0.0f) != (written > 0.0f))) {
+			if (watch != Watch::kFollow && (a_current == 0.0f || written == 0.0f || (a_current > 0.0f) != (written > 0.0f))) {
 				Leave(a_current);
 				return;
 			}
@@ -232,6 +238,7 @@ namespace Glow
 		float         lastX{ 0.0f };
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)
 		float         writtenFactor{ 1.0f };  // the factor our last write carried (the vote takes it back out)
+		int           quiet{ 0 };             // held: reads in a row that gave only our own write back
 		bool          haveX{ false };
 		std::uint32_t rng{ 1u };
 		bool          seeded{ false };
