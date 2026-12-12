@@ -234,8 +234,8 @@ namespace LightKit
 		if (top <= 0.0f) {
 			return a_hue;
 		}
-		const float k = want / top;
-		return { a_hue[0] * k, a_hue[1] * k, a_hue[2] * k };
+		// each channel's share of the top first: a hue near zero (1e-40) would overflow want / top
+		return { a_hue[0] / top * want, a_hue[1] / top * want, a_hue[2] / top * want };
 	}
 
 	// an art's color off its effect shaders' emissive colors (0..1 each), for an automatic hand light (LightKit.h ArtColor): each

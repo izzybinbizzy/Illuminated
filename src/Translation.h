@@ -223,15 +223,12 @@ namespace Translation
 			if (a_found.bytes == 0) {
 				return std::format("translation: no {} - the menu stays English", a_found.path);
 			}
-			if (!a_found.language) {
-				return std::format("translation: the game names no language - {} is not read, the menu stays English", a_found.path);
-			}
 			if (!a_found.marked) {
 				return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English",
 					a_found.path);
 			}
-			return std::format("translation: {} ({} bytes) is read into the mod's own table on the main thread{}{}; a missing line stays English",
-				a_found.path, a_found.bytes,
+			return std::format("translation: {} ({} bytes{}) is read into the mod's own table on the main thread{}{}; a missing line stays English",
+				a_found.path, a_found.bytes, a_found.language ? "" : ", the game names no language: the English file, as SKSE reads it",
 				a_found.cut ? std::format(" - {} line(s) of more than 511 characters are cut there", a_found.cut) : std::string{},
 				a_found.stop ? std::format(" - the game's reader stops at line {} (an empty line, or one of a whole number of 511 characters), so the lines after it stay English",
 								   a_found.stop) :
@@ -252,7 +249,8 @@ namespace Translation
 				const auto found = FindFile(name);
 				{
 					std::lock_guard g{ s.lock };
-					s.readable = found.bytes > 0 && found.language && found.marked;
+					// with no sLanguage the English file is the one looked for, and read, as SKSE's own reader reads it
+					s.readable = found.bytes > 0 && found.marked;
 					s.path = found.path;
 				}
 				SKSE::log::info("{}", Described(found));

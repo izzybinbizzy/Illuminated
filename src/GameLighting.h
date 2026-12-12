@@ -23,6 +23,7 @@
 #include <Psapi.h>
 
 #include <cstddef>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -103,7 +104,16 @@ namespace GameLighting
 					code.push_back(a_text[i]);
 				}
 			}
-			return code.find(a_word) != std::string::npos;
+			// the name as a whole identifier: "NotInverseSquare" or "InverseSquareOff" holds the letters and is another name
+			const auto ident = [](char a_c) { return std::isalnum(static_cast<unsigned char>(a_c)) != 0 || a_c == '_'; };
+			for (auto at = code.find(a_word); at != std::string::npos; at = code.find(a_word, at + 1)) {
+				const bool before = at > 0 && ident(code[at - 1]);
+				const bool after = at + a_word.size() < code.size() && ident(code[at + a_word.size()]);
+				if (!before && !after) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		// false when the file is not there; nullopt when it is there but could not be read
@@ -124,7 +134,8 @@ namespace GameLighting
 			}
 			std::string text(static_cast<std::size_t>(size), '\0');
 			in.read(text.data(), static_cast<std::streamsize>(text.size()));
-			if (static_cast<std::uintmax_t>(in.gcount()) != size) {
+			// read whole only when the size read is all there is: a file that grew since its size was taken is not read whole
+			if (static_cast<std::uintmax_t>(in.gcount()) != size || in.peek() != std::char_traits<char>::eof()) {
 				return std::nullopt;
 			}
 			return CodeHolds(text, a_word);
@@ -185,7 +196,15 @@ namespace GameLighting
 		bool enbUnread = shaderUnread;
 		if (!rootError) {
 			// a file that could not be read counts as not there (no inverse square from it) and is logged as unread
-			out.shaderAddOn = Detail::There(root / "Data/Shaders/InverseSquareLighting/InverseSquareLighting.hlsli", shaderUnread);
+			// the add-on counts only when its contents can be read (a file the shader compiler cannot open draws nothing): a file
+			// that is there and unreadable is logged as unread, never taken as inverse square
+			const auto addOn = root / "Data/Shaders/InverseSquareLighting/InverseSquareLighting.hlsli";
+			if (Detail::There(addOn, shaderUnread)) {
+				// read whole or not is what counts here: the word itself is not asked of the add-on
+				const auto readable = Detail::FileNames(addOn, "InverseSquare");
+				out.shaderAddOn = readable.has_value();
+				shaderUnread = shaderUnread || !readable.has_value();
+			}
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
 			out.shaderInLightLimitFix = inLlf.value_or(false);
 			shaderUnread = shaderUnread || !inLlf.has_value();

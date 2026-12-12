@@ -77,11 +77,11 @@ namespace TranslationText
 		                    (a_shown == Shown::kGuess && (a_english.find("%%") != std::string_view::npos ||
 															 std::ranges::any_of(lenient, [](const std::string& a_p) { return a_p.starts_with('%'); })));
 		if (!format) {
-			// a plain line is shown as text, never printed through printf: only its {} fields must match. A translation that brings
-			// a conversion of its own (%s, %d) is refused all the same: its English may be a printf line this scan reads as plain
-			// ("% d", a space flag), and a conversion with no argument behind it reads garbage
+			// a plain line is shown as text, never printed through printf: only its {} fields must match. Unsure how the caller shows it
+			// (kGuess), a translation that brings a conversion of its own (%s, %d) is refused: its English may be a printf line this scan
+			// reads as plain ("% d", a space flag), and a conversion with no argument behind it reads garbage. Shown as text, a % is text
 			const auto translated = Placeholders(a_translated);
-			if (std::ranges::any_of(translated, [](const std::string& a_p) { return a_p.starts_with('%'); })) {
+			if (a_shown == Shown::kGuess && std::ranges::any_of(translated, [](const std::string& a_p) { return a_p.starts_with('%'); })) {
 				return false;
 			}
 			const auto fields = [](std::vector<std::string> a_all) {
