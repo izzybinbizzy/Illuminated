@@ -453,7 +453,7 @@ namespace StreamRows
 				}
 				const float own = OwnStrength(rec->second);
 				// a row the player switched off (black, or no strength) gives no light, so it holds no shadow seat either
-				const bool  dark = own <= 0.0f || (color.red <= 0.0f && color.green <= 0.0f && color.blue <= 0.0f);
+				const bool dark = own <= 0.0f || (color.red <= 0.0f && color.green <= 0.0f && color.blue <= 0.0f);
 				// nothing drawn, no one casting it, no spot at all (a row with no reach) or switched off: the row rests dark
 				const bool rests = stopped || row.empty() || dark;
 				// a lit row asks for a seat at once (a bolt may live less than the settle); one dark kSeatSettle seconds gives it back, so a
@@ -489,9 +489,9 @@ namespace StreamRows
 					}
 					continue;
 				}
-				const auto  kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
-				const auto  seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
-				const auto  toLocal = live.root->world.Invert();
+				const auto kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
+				const auto seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
+				const auto toLocal = live.root->world.Invert();
 				// the shadow light takes the row's middle spot (whatever its place in the list - a row topped up later grows past it) and
 				// the light that would stand there takes its spot
 				const std::size_t mid = row.size() / 2;

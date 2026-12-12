@@ -54,10 +54,14 @@ namespace Glow
 		static constexpr float kDither = 0.005f;     // half a percent, at frame rate: far below what the eye sees
 		static constexpr float kMoving = 0.0005f;    // a read moved by more than this counts toward a drift
 		static constexpr float kBandSlack = 0.003f;  // a loop sample may sit this far outside the band its loop has shown so far
-		static constexpr float kCreep = 0.01f;      // a run of smaller steady steps that lost (or gained) this much in all is a drift too
+		static constexpr float kCreep = 0.01f;       // a run of smaller steady steps that lost (or gained) this much in all is a drift too
 		static constexpr int   kCollapseFrames = 3;  // a drift this long that already lost all but kCollapse of the value is held
 		static constexpr float kCollapse = 1e-6f;
-		static constexpr int   kQuietReads = 8;  // held, this many reads of only our own write: the loop is over
+		static constexpr int   kQuietReads = 8;    // held, this many reads of only our own write: the loop is over
+		static constexpr int   kFarVotes = 4;      // of the last 24 votes, this many far ones show an owner (a loop strays on 0.6 %)
+		static constexpr int   kMostVotes = 96;    // a probe still undecided after this many votes lets go
+		static constexpr int   kLoopVotes = 24;    // of the probe's last 24 votes, this many show a loop's read-back: all of them
+		static constexpr float kLoopExact = 0.5f;  // how near a loop vote's step sits to 0 or -1 times our own (a share of it)
 
 		[[nodiscard]] float Apply(float a_current, float a_factor) noexcept
 		{
@@ -69,11 +73,11 @@ namespace Glow
 			} else if (watch != Watch::kFollow && ++quiet >= kQuietReads) {
 				// a loop writes every frame: reads that only give our own write back mean it ended. A probe keeps the base it followed;
 				// a hold takes the last value read only when it was the owner's one steady write, never a last loop sample (its ratio
-				// to our write was the loop's own)
+				// to our write was the loop's own); a collapse hold the votes never confirmed keeps the value it held
 				if (watch == Watch::kProbe) {
 					Leave(base);
 				} else {
-					Leave(lastFeedback ? (restorePending ? restoreTo : base) : follow);
+					Leave(lastFeedback ? base : follow);
 				}
 			}
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
@@ -174,18 +178,18 @@ namespace Glow
 				} else if (votes >= kProbeFrames) {
 					// a loop never echoes our dither (measured: 0 echoes in 60,000 freezes); an owner's own fast fade echoes a few
 					// times even when it is too quick to show it on most frames - it is let go, never pinned
-					if (std::popcount(ownerVotes & 0xFFFFFFu) <= 1) {
+					if (LoopShown()) {
 						Enter(Watch::kFrozen);
 						base = driftFrom;  // another scaler feeds our output back to us: keep the base from before the loop
-					} else {
+					} else if (OwnerShown() || votes >= kMostVotes) {
 						Leave(a_current);
 					}
 				}
 				break;
 			case Watch::kFrozen:
-				if (OwnerSeen()) {
+				if (OwnerSeen() || OwnerShown()) {
 					Leave(a_current);  // the read-back stopped following our writes: the value read is the owner's
-				} else if (restorePending && votes >= kProbeFrames && std::popcount(ownerVotes & 0xFFFFFFu) <= 1) {
+				} else if (restorePending && votes >= kProbeFrames && LoopShown()) {
 					base = restoreTo;  // a collapse hold the votes show is a loop: the base from before it comes back
 					restorePending = false;
 				}
@@ -216,7 +220,12 @@ namespace Glow
 				const float want = -kDither * (sign - prevSign);  // what the owner's value would show: +-2 dither
 				const float d = x - lastX;
 				const bool  echo = std::abs(d - want) < 0.5f * std::abs(want);
+				// a loop gives our write back times its factor: what came back kept its place against our write, or moved by exactly our
+				// own step the other way (measured: 0 or -1 times want; a foreign factor that moves shifts both a little); our step echoed is the owner
+				const bool still = std::abs(d) < kLoopExact * std::abs(want) || std::abs(d + want) < kLoopExact * std::abs(want);
 				ownerVotes = (ownerVotes << 1) | (echo ? 1u : 0u);
+				loopVotes = (loopVotes << 1) | (still ? 1u : 0u);
+				farVotes = (farVotes << 1) | (!still && !echo ? 1u : 0u);
 				++votes;
 			}
 			lastX = x;
@@ -226,11 +235,26 @@ namespace Glow
 		// most of the last 8 votes saw our dither come back inverted: the value is the owner's, not a loop's
 		[[nodiscard]] bool OwnerSeen() const noexcept { return votes >= 4 && std::popcount(ownerVotes & 0xFFu) >= (votes >= 8 ? 6 : 4); }
 
+		// the last 24 votes show a loop: at most one echo of our dither AND most saw the value come back unmoved against our write
+		// (no echo alone is no proof: an owner's uneven steps echo nothing either)
+		// the last 24 votes show an owner: more than one echo, or votes that landed neither on our echo nor on a loop's place
+		[[nodiscard]] bool OwnerShown() const noexcept
+		{
+			return std::popcount(ownerVotes & 0xFFFFFFu) > 1 || std::popcount(farVotes & 0xFFFFFFu) >= kFarVotes;
+		}
+
+		[[nodiscard]] bool LoopShown() const noexcept
+		{
+			return std::popcount(ownerVotes & 0xFFFFFFu) <= 1 && std::popcount(loopVotes & 0xFFFFFFu) >= kLoopVotes;
+		}
+
 		void Enter(Watch a_watch) noexcept
 		{
 			if (a_watch == Watch::kProbe) {
 				votes = 0;
 				ownerVotes = 0;
+				loopVotes = 0;
+				farVotes = 0;
 				haveX = false;
 				if (!seeded) {
 					seeded = true;
@@ -272,6 +296,8 @@ namespace Glow
 		int           drift{ 0 };  // consecutive frames the base moved by about the same ratio
 		int           cooldown{ 0 }, votes{ 0 };
 		std::uint32_t ownerVotes{ 0 };                 // the latest votes, a bit each, newest lowest: 1 = the owner's value
+		std::uint32_t farVotes{ 0 };                   // the same votes: 1 = neither an echo nor a loop's place
+		std::uint32_t loopVotes{ 0 };                  // the same votes: 1 = the value came back unmoved against our write
 		float         sign{ 1.0f }, prevSign{ 1.0f };  // this frame's dither sign, and last frame's
 		float         lastX{ 0.0f };
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)
