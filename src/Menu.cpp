@@ -178,7 +178,9 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			const bool greyed = (a_s.id == kYieldENBId && !YieldUsable()) || (a_s.id == kHandShadowsId && !HandAndStaffShadows());
+			// on Community Shaders with Light Placer its own shadows cast from each hand: Dynamic only, the style cannot change it
+			const bool csShadows = LightingFound() == Lighting::kShaders && !RecordRoute();
+			const bool greyed = (a_s.id == kYieldENBId && !YieldUsable()) || (a_s.id == kHandShadowsId && (!HandAndStaffShadows() || csShadows));
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
 				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however

@@ -515,7 +515,7 @@ namespace StreamRows
 					const float want = rec->second.fade * s.strength * bright * own * (isl ? 1.0f : kRowPlain);
 					// a dimmer Brightness lowers the cap too, so the sliders still reach a capped row
 					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright * own, 1.0f) : 0.0f);
-					Dress(light, color, steady * (flickers ? BeamRow::Pulsing(kind, seconds, i, seed) : 1.0f), reach, isl);
+					Dress(light, color, steady * (flickers ? BeamRow::Pulsing(kind, seconds, at, seed) : 1.0f), reach, isl);
 					light->local.translate = toLocal * (axis.start + axis.dir * (s.along * length));  // on the path, in the root's units
 					light->Update(update);
 				}

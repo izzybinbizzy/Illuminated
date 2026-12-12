@@ -221,8 +221,9 @@ namespace Plugin
 			const std::lock_guard lock(gGlowLock);
 			gGlowQueue.clear();
 		}
-		// on Community Shaders its own shadow system casts the shadows of the lights marked Shadow in our Light Placer files
-		if (LightingFound() == Lighting::kShaders) {
+		// on Community Shaders its own shadow system casts the shadows of the lights marked Shadow in our Light Placer files; the
+		// record route there has no such rows, so the carrier stays
+		if (LightingFound() == Lighting::kShaders && !RecordRoute()) {
 			return;
 		}
 		// after the weapon glows are placed, so a staff's light is carried from its place this frame

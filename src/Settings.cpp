@@ -513,7 +513,7 @@ namespace Plugin
 		for (auto& s : gSettings) {
 			if (s.global) {
 				// Performance reads the hit glows as switched off; the player's own pick comes back with Quality
-				const bool out = lean && s.id == kHitGlows;
+				const bool out = lean && LightKit::SameText(s.id, kHitGlows);
 				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());
 			}
 		}
