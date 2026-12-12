@@ -50,7 +50,10 @@ namespace Glow
 		static constexpr int   kDriftFrames = 30;
 		static constexpr int   kProbeFrames = 24;
 		static constexpr int   kCooldownFrames = 180;
-		static constexpr float kDither = 0.005f;  // half a percent, at frame rate: far below what the eye sees
+		static constexpr float kDither = 0.005f;     // half a percent, at frame rate: far below what the eye sees
+		static constexpr float kMoving = 0.0005f;    // a read moved by more than this counts toward a drift
+		static constexpr int   kCollapseFrames = 3;  // a drift this long that already lost all but kCollapse of the value is held
+		static constexpr float kCollapse = 1e-6f;
 
 		[[nodiscard]] float Apply(float a_current, float a_factor) noexcept
 		{
@@ -62,6 +65,7 @@ namespace Glow
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
 			const float v = base * a_factor * dither;
 			written = v;
+			writtenFactor = a_factor;
 			touched = true;
 			return v;
 		}
@@ -108,7 +112,8 @@ namespace Glow
 				{
 					cooldown = cooldown > 0 ? cooldown - 1 : 0;
 					const float ratio = base != 0.0f ? a_current / base : 1.0f;
-					const bool  moving = std::abs(ratio - 1.0f) > 0.005f;
+					// a weak loop moves the value by well under a percent a read (two scalers at 0.999: 0.2 %) and still drains it
+					const bool moving = std::abs(ratio - 1.0f) > kMoving;
 					// a loop's ratio is the same to the last digit frame after frame; a smooth animation's creeps
 					const bool steady = moving && std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio);
 					if (!steady || drift == 0) {
@@ -117,7 +122,14 @@ namespace Glow
 					drift = steady ? drift + 1 : (moving ? 1 : 0);
 					lastRatio = ratio;
 					base = a_current;
-					if (drift >= kDriftFrames && cooldown == 0) {
+					// a loop so strong it would wear the value down to nothing before the probe could vote (six decades lost in a few
+					// reads) is held at once at its base from before the drift; the owner turning the light off still lets it go
+					const float left = driftFrom != 0.0f ? std::abs(a_current / driftFrom) : 1.0f;
+					if (drift >= kCollapseFrames && cooldown == 0 && (left < kCollapse || left > 1.0f / kCollapse)) {
+						Enter(Watch::kProbe);
+						Enter(Watch::kFrozen);
+						base = driftFrom;
+					} else if (drift >= kDriftFrames && cooldown == 0) {
 						Enter(Watch::kProbe);
 					}
 					break;
@@ -160,7 +172,10 @@ namespace Glow
 			const float ref = watch == Watch::kFrozen && base != 0.0f && follow != 0.0f && (follow > 0.0f) == (base > 0.0f) ?
 			                      written * (follow / base) :
 			                      written;
-			const float x = std::log(a_current / ref);
+			// our own factor taken back out: one that moves every frame (the fading module's) would otherwise read as the owner's
+			// value not following our dither, and an owner's own fade could be held
+			const bool  factorOk = writtenFactor > 0.0f && std::isfinite(writtenFactor);
+			const float x = std::log(a_current / ref) + (factorOk ? std::log(writtenFactor) : 0.0f);
 			if (haveX && sign != prevSign) {
 				const float want = -kDither * (sign - prevSign);  // what the owner's value would show: +-2 dither
 				const float d = x - lastX;
@@ -215,7 +230,8 @@ namespace Glow
 		std::uint32_t ownerVotes{ 0 };                 // the latest votes, a bit each, newest lowest: 1 = the owner's value
 		float         sign{ 1.0f }, prevSign{ 1.0f };  // this frame's dither sign, and last frame's
 		float         lastX{ 0.0f };
-		float         follow{ 0.0f };  // the value read last time (a frozen vote measures against it)
+		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)
+		float         writtenFactor{ 1.0f };  // the factor our last write carried (the vote takes it back out)
 		bool          haveX{ false };
 		std::uint32_t rng{ 1u };
 		bool          seeded{ false };
