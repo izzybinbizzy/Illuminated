@@ -32,7 +32,11 @@ namespace RowPark
 			if (!a_item || Size() >= Most) {
 				return;
 			}
-			(a_why == Why::kCap ? _cap : _held).push_back(std::move(a_item));
+			// no room can be made (low memory): the row waits nowhere, as at the cap - it is never thrown into the game
+			try {
+				(a_why == Why::kCap ? _cap : _held).push_back(std::move(a_item));
+			} catch (...) {
+			}
 		}
 
 		// this frame's retries: only the rows the cap held back (a row that still cannot hang is parked again by its caller)
@@ -43,6 +47,12 @@ namespace RowPark
 		void Wake(Gone a_gone)
 		{
 			Prune(a_gone);
+			// room first: one that cannot be made (low memory) leaves the held rows held for the next wake, nothing moved
+			try {
+				_cap.reserve(_cap.size() + _held.size());
+			} catch (...) {
+				return;
+			}
 			_cap.insert(_cap.end(), std::make_move_iterator(_held.begin()), std::make_move_iterator(_held.end()));
 			_held.clear();
 		}
@@ -55,11 +65,17 @@ namespace RowPark
 		}
 
 		// at a game load: everything, for the caller to let go
-		[[nodiscard]] std::vector<T> TakeAll()
+		[[nodiscard]] std::vector<T> TakeAll() noexcept
 		{
-			// room for both first: an allocation that fails throws before anything has left either list
+			// room for both first; one that cannot be made (low memory) lets every row go here, the way the caller would
 			std::vector<T> all;
-			all.reserve(_cap.size() + _held.size());
+			try {
+				all.reserve(_cap.size() + _held.size());
+			} catch (...) {
+				_cap.clear();
+				_held.clear();
+				return all;
+			}
 			all.insert(all.end(), std::make_move_iterator(_cap.begin()), std::make_move_iterator(_cap.end()));
 			all.insert(all.end(), std::make_move_iterator(_held.begin()), std::make_move_iterator(_held.end()));
 			_cap.clear();

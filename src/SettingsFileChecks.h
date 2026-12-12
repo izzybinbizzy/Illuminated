@@ -5,6 +5,7 @@
 
 #include "SettingsFile.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -104,11 +105,16 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(bigRead.state == State::kRead && bigRead.text == big);
 		// past the cap: unreadable before anything is allocated, so it is never written over
 		{
-			std::ofstream out(folder / "huge.ini", std::ios::binary);
-			out.seekp(static_cast<std::streamoff>(SettingsFile::kMostBytes));
-			out.put('a');
+			// plain text one byte past the cap (no zero bytes, which would be refused as no text anyway): only the size can refuse it
+			std::ofstream     out(folder / "huge.ini", std::ios::binary);
+			const std::string block(std::size_t{ 1 } << 20, 'a');
+			for (std::size_t written = 0; written <= SettingsFile::kMostBytes; written += block.size()) {
+				out.write(block.data(), static_cast<std::streamsize>((std::min)(block.size(), SettingsFile::kMostBytes + 1 - written)));
+			}
 		}
-		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "huge.ini").Unreadable());
+		const auto huge = SettingsFile::Whole(folder / "huge.ini");
+		SETTINGSFILE_CHECK(std::filesystem::file_size(folder / "huge.ini") == SettingsFile::kMostBytes + 1 && huge.Unreadable() &&
+						   huge.why.find("NUL") == std::string_view::npos && huge.why.find("not text") == std::string_view::npos);
 		// a text written whole: the bytes as they are, or each line end as two bytes in text mode; a folder that is not there gives the
 		// failed step's cause, never 0
 		const auto bytesOf = [](const std::filesystem::path& a_path) {

@@ -48,7 +48,9 @@ namespace Po3Tweaks
 					return true;
 				}
 				std::ifstream in(path);
-				return Po3TweaksText::LoadsEditorIDs(in);
+				const bool    on = Po3TweaksText::LoadsEditorIDs(in);
+				// a read that broke off before the end is an unreadable ini: the key's own default, never a value read so far
+				return in.bad() || (in.fail() && !in.eof()) ? true : on;
 			} catch (...) {
 				return true;
 			}

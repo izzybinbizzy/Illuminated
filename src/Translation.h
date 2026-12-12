@@ -405,31 +405,37 @@ namespace Translation
 	// the line in the reader's language, or the English itself. Each line is looked up in the mod's own table once, on the main
 	// thread: asked first from another thread (the menu draws on the render thread) it shows its English until one task has read it.
 	// a_shown: how the caller shows it (a printf format, plain text), else guessed from the line
-	inline const char* T(const char* a_english, Shown a_shown = Shown::kGuess)
+	inline const char* T(const char* a_english, Shown a_shown = Shown::kGuess) noexcept
 	{
-		auto&           state = Detail::Get();
-		std::lock_guard l{ state.lock };
-		if (state.name.empty() || !state.read) {
+		// a draw or a callback asks for its line: a lookup or a task that cannot be made (low memory) shows the English, and the
+		// line stays asked for the next draw to queue
+		try {
+			auto&           state = Detail::Get();
+			std::lock_guard l{ state.lock };
+			if (state.name.empty() || !state.read) {
+				return a_english;
+			}
+			// a guessed line is looked up by its own text, so a draw makes no string
+			const std::string      marked = a_shown == Shown::kGuess ? std::string{} : Detail::CacheKey(a_english, a_shown);
+			const std::string_view key = a_shown == Shown::kGuess ? std::string_view(a_english) : std::string_view(marked);
+			if (const auto it = state.lines.find(key); it != state.lines.end()) {
+				return it->second.c_str();
+			}
+			if (std::this_thread::get_id() == state.main) {
+				return Detail::Resolve(state, key);
+			}
+			state.asked.emplace(key);
+			if (!state.queued) {
+				if (auto* tasks = SKSE::GetTaskInterface()) {
+					// marked only once the task is in: a task that could not be added leaves the lines asked for the next draw to queue
+					tasks->AddTask([]() { Detail::ResolveAsked(); });
+					state.queued = true;
+				}
+			}
+			return a_english;
+		} catch (...) {
 			return a_english;
 		}
-		// a guessed line is looked up by its own text, so a draw makes no string
-		const std::string      marked = a_shown == Shown::kGuess ? std::string{} : Detail::CacheKey(a_english, a_shown);
-		const std::string_view key = a_shown == Shown::kGuess ? std::string_view(a_english) : std::string_view(marked);
-		if (const auto it = state.lines.find(key); it != state.lines.end()) {
-			return it->second.c_str();
-		}
-		if (std::this_thread::get_id() == state.main) {
-			return Detail::Resolve(state, key);
-		}
-		state.asked.emplace(key);
-		if (!state.queued) {
-			if (auto* tasks = SKSE::GetTaskInterface()) {
-				// marked only once the task is in: a task that could not be added leaves the lines asked for the next draw to queue
-				tasks->AddTask([]() { Detail::ResolveAsked(); });
-				state.queued = true;
-			}
-		}
-		return a_english;
 	}
 
 	// a page or section name for SKSE Menu Framework: the line in the reader's language with a slash it brings marked

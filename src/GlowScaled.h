@@ -63,21 +63,27 @@ namespace Glow
 		static constexpr int   kLoopVotes = 24;    // of the probe's last 24 votes, this many show a loop's read-back: all of them
 		static constexpr float kLoopExact = 0.5f;  // how near a loop vote's step sits to 0 or -1 times our own (a share of it)
 
-		[[nodiscard]] float Apply(float a_current, float a_factor) noexcept
+		// a_frame: the caller's frame number, when one scaler may be called several times a frame (one per material, met once per
+		// mesh); 0 = none known, every read counts
+		[[nodiscard]] float Apply(float a_current, float a_factor, std::uint32_t a_frame = 0) noexcept
 		{
 			if (!touched) {
 				base = a_current;
 			} else if (a_current != written) {
 				quiet = 0;
+				quietFrame = a_frame;  // the repeats of this frame read our new write: they are not quiet frames
 				NewRead(a_current);
-			} else if (watch != Watch::kFollow && ++quiet >= kQuietReads) {
-				// a loop writes every frame: reads that only give our own write back mean it ended. A probe keeps the base it followed;
+			} else if (watch != Watch::kFollow && (a_frame == 0 || a_frame != quietFrame)) {
+				// a loop writes every frame: frames that only give our own write back mean it ended. A probe keeps the base it followed;
 				// a hold takes the last value read only when it was the owner's one steady write, never a last loop sample (its ratio
 				// to our write was the loop's own); a collapse hold the votes never confirmed keeps the value it held
-				if (watch == Watch::kProbe) {
-					Leave(base);
-				} else {
-					Leave(lastFeedback ? base : follow);
+				quietFrame = a_frame;
+				if (++quiet >= kQuietReads) {
+					if (watch == Watch::kProbe) {
+						Leave(base);
+					} else {
+						Leave(lastFeedback ? base : follow);
+					}
 				}
 			}
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
@@ -242,11 +248,14 @@ namespace Glow
 			if (haveX && sign != prevSign) {
 				const float want = -kDither * (sign - prevSign);  // what the owner's value would show: +-2 dither
 				const float d = x - lastX;
-				const bool  echo = std::abs(d - want) < 0.5f * std::abs(want);
+				const bool  echoed = std::abs(d - want) < 0.5f * std::abs(want);
 				// a loop gives our write back times its factor: what came back kept its place against our write, or moved by exactly our
 				// own step the other way (measured: 0 or -1 times want; a foreign factor that moves shifts both a little); our step echoed is the owner
 				const float dRaw = raw - lastRaw;
 				const bool  still = std::abs(dRaw) < kLoopExact * std::abs(want) || std::abs(dRaw + want) < kLoopExact * std::abs(want);
+				// a read-back that kept the loop's place against our write is the loop's, whatever our own factor's step made the
+				// factor-adjusted look do: only an echo the raw ratio did not keep is the owner's
+				const bool echo = echoed && !still;
 				ownerVotes = (ownerVotes << 1) | (echo ? 1u : 0u);
 				loopVotes = (loopVotes << 1) | (still ? 1u : 0u);
 				farVotes = (farVotes << 1) | (!still && !echo ? 1u : 0u);
@@ -333,7 +342,8 @@ namespace Glow
 		float         lastToWrite{ 1.0f };    // following: the last read's ratio to our write
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)
 		float         writtenFactor{ 1.0f };  // the factor our last write carried (the vote takes it back out)
-		int           quiet{ 0 };             // held: reads in a row that gave only our own write back
+		int           quiet{ 0 };             // held: frames in a row that gave only our own write back
+		std::uint32_t quietFrame{ 0 };        // the frame the last read was counted in (0 = none known)
 		float         restoreTo{ 0.0f };      // a collapse hold's base from before the drift, given back once the votes show a loop
 		bool          restorePending{ false };
 		float         loopLo{ 0.0f }, loopHi{ 0.0f };  // the band of ratios to our write the loop's samples have shown

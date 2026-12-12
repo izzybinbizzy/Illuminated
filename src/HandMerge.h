@@ -237,6 +237,7 @@ namespace HandMerge
 		bool (*ours)(RE::NiPointLight*){ nullptr };
 		void (*mark)(RE::NiPointLight*){ nullptr };                // a carrier just made, marked as the mod marks a light of its own; may be null
 		std::uint32_t (*spellKind)(RE::NiPointLight*){ nullptr };  // a light's kind bits above, 0 when it is no spell light of the mod
+		bool (*castsOwn)(RE::NiPointLight*){ nullptr };            // the light casts its own shadow (a shadow light of the scene): never carried
 	};
 
 	// the reference a_object belongs to: the first of it and its parents that carries one
@@ -445,7 +446,8 @@ namespace HandMerge
 			}
 			if (auto* light = netimmerse_cast<RE::NiPointLight*>(a_object)) {
 				const bool carrier = std::ranges::any_of(gCarriers, [light](const Carrier& a_c) { return a_c.light.get() == light; });
-				if (!carrier && (light == a_casting[0] || light == a_casting[1] || (a_mod.ours && a_mod.ours(light)))) {
+				if (!carrier && (light == a_casting[0] || light == a_casting[1] || (a_mod.ours && a_mod.ours(light))) &&
+					!(a_mod.castsOwn && a_mod.castsOwn(light))) {
 					Add(a_hand, light);
 				}
 				return;
@@ -1103,7 +1105,7 @@ namespace HandMerge
 			}
 			std::ranges::sort(gCandidates, std::ranges::greater{}, &Candidate::score);
 			for (auto& c : gCandidates) {
-				c.kind = a_mod.spellKind(c.light) & a_kinds;
+				c.kind = a_mod.castsOwn && a_mod.castsOwn(c.light) ? 0 : a_mod.spellKind(c.light) & a_kinds;
 				c.asked = true;
 				if (c.kind != 0 && Reaches(ReachOf(c.light))) {
 					gLastSpell = c.light;
@@ -1319,7 +1321,7 @@ namespace HandMerge
 						continue;
 					}
 					if (!other.asked) {
-						other.kind = a_mod.spellKind(other.light) & a_spellKinds;
+						other.kind = a_mod.castsOwn && a_mod.castsOwn(other.light) ? 0 : a_mod.spellKind(other.light) & a_spellKinds;
 						other.asked = true;
 					}
 					if ((other.kind & kind) != 0) {

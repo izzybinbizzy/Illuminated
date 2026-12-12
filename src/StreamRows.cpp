@@ -453,7 +453,9 @@ namespace StreamRows
 				}
 				const float own = OwnStrength(rec->second);
 				// a row the player switched off (black, or no strength) gives no light, so it holds no shadow seat either
-				const bool dark = own <= 0.0f || (color.red <= 0.0f && color.green <= 0.0f && color.blue <= 0.0f);
+				// a row whose output is zero (its recipe's own fade, or Brightness at 0) is dark the same way
+				const bool dark = own <= 0.0f || !(rec->second.fade * bright > 0.0f) ||
+				                  (color.red <= 0.0f && color.green <= 0.0f && color.blue <= 0.0f);
 				// nothing drawn, no one casting it, no spot at all (a row with no reach) or switched off: the row rests dark
 				const bool rests = stopped || row.empty() || dark;
 				// a lit row asks for a seat at once (a bolt may live less than the settle); one dark kSeatSettle seconds gives it back, so a

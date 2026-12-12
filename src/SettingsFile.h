@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -337,8 +338,10 @@ namespace SettingsFile
 	{
 		// written beside it first and put in its place only once closed whole: a full disk or a failed close leaves the old file as it
 		// was, never emptied
-		auto temp = a_path;
-		temp += L".writing";
+		// a name of this call's own: two saves of one file never write, rename or remove each other's
+		static std::atomic<std::uint32_t> calls{ 0 };
+		auto                              temp = a_path;
+		temp += L".writing." + std::to_wstring(calls.fetch_add(1, std::memory_order_relaxed));
 		std::FILE* file = nullptr;
 		if (const errno_t opened = _wfopen_s(&file, temp.c_str(), a_lineEnds ? L"w" : L"wb"); opened != 0 || !file) {
 			return opened != 0 ? opened : EIO;
@@ -354,7 +357,9 @@ namespace SettingsFile
 		if (cause == 0) {
 			std::filesystem::rename(temp, a_path, ec);
 			if (ec) {
-				cause = EIO;
+				// the replace's own cause where it maps to one (no permission, a file held open), else EIO
+				const auto plain = ec.default_error_condition();
+				cause = plain.category() == std::generic_category() && plain.value() != 0 ? plain.value() : EIO;
 			}
 		}
 		if (cause != 0) {

@@ -308,16 +308,17 @@ namespace Fade
 			if (added) {
 				seen.light.reset(a_light);
 			}
-			// scaled already this frame for this hand (the casting light also hangs under the magic node the pass walked): a second
-			// call would read our own write back, which a held loop counts as a quiet read (Glow::Scaled), ending it early
-			if (a_found && !added && seen.frame == gFrame && seen.hand == a_hand.key) {
+			const auto turn = LightKit::Turn();  // its fields and the handshakes below in one turn (LightKit.h)
+			// scaled already this frame for this hand (the casting light also hangs under the magic node the pass walked) and the light
+			// still holds that write: a second call would only read our own write back. A value another mod wrote since (Light Placer's
+			// animation after the hand pass) is scaled again
+			if (a_found && !added && seen.frame == gFrame && seen.hand == a_hand.key && HoldsOurWrite(seen, a_hand)) {
 				return;
 			}
 			if (a_found) {
 				seen.frame = gFrame;
 			}
-			seen.hand = a_hand.key;               // a spell hand's own key: ReapplyAll must find the hand that scaled it, not the weapon hand
-			const auto  turn = LightKit::Turn();  // its fields and the handshakes below in one turn (LightKit.h)
+			seen.hand = a_hand.key;  // a spell hand's own key: ReapplyAll must find the hand that scaled it, not the weapon hand
 			auto&       data = a_light->GetLightRuntimeData();
 			const auto& t = a_hand.verdict.tuning;
 			const float brightness = a_hand.out.brightness * (a_light == a_hand.shareSkip ? 1.0f : a_hand.share);
@@ -421,7 +422,7 @@ namespace Fade
 						it->second.property.reset(shader);
 					}
 					it->second.frame = gFrame;
-					material->baseColorScale = it->second.scale.Apply(material->baseColorScale, k);
+					material->baseColorScale = it->second.scale.Apply(material->baseColorScale, k, gFrame);
 				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});

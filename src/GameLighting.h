@@ -18,6 +18,8 @@
 // It needs no game and no logging library (Describe hands the carrier its log lines), so an off-game test reads it as it is.
 // Include it from one .cpp only.
 
+#include "ShaderText.h"
+
 #include <Windows.h>
 
 #include <Psapi.h>
@@ -84,54 +86,7 @@ namespace GameLighting
 		// supported" in a linear shader never turns inverse square on. Game-free
 		[[nodiscard]] inline bool CodeHolds(std::string_view a_text, std::string_view a_word)
 		{
-			std::string code;
-			code.reserve(a_text.size());
-			for (std::size_t i = 0; i < a_text.size(); ++i) {
-				if (a_text.substr(i, 2) == "//") {
-					i = a_text.find('\n', i);
-					if (i == std::string_view::npos) {
-						break;
-					}
-					code.push_back('\n');
-				} else if (a_text.substr(i, 2) == "/*") {
-					const auto end = a_text.find("*/", i + 2);
-					if (end == std::string_view::npos) {
-						break;
-					}
-					i = end + 1;
-					code.push_back(' ');
-				} else {
-					code.push_back(a_text[i]);
-				}
-			}
-			// a block the shader compiler leaves out (#if 0 ... its #endif, nested blocks counted) is no code
-			for (auto at = code.find("#if 0"); at != std::string::npos; at = code.find("#if 0", at)) {
-				std::size_t depth = 0;
-				std::size_t end = std::string::npos;
-				for (std::size_t i = at; i < code.size(); ++i) {
-					if (code.compare(i, 3, "#if") == 0) {
-						++depth;
-					} else if (code.compare(i, 6, "#endif") == 0 && --depth == 0) {
-						end = i + 6;
-						break;
-					} else if (depth == 1 && (code.compare(i, 5, "#else") == 0 || code.compare(i, 5, "#elif") == 0)) {
-						// the #if 0's own other branch is code again
-						end = i;
-						break;
-					}
-				}
-				code.replace(at, (end == std::string::npos ? code.size() : end) - at, " ");
-			}
-			// the name as a whole identifier: "NotInverseSquare" or "InverseSquareOff" holds the letters and is another name
-			const auto ident = [](char a_c) { return std::isalnum(static_cast<unsigned char>(a_c)) != 0 || a_c == '_'; };
-			for (auto at = code.find(a_word); at != std::string::npos; at = code.find(a_word, at + 1)) {
-				const bool before = at > 0 && ident(code[at - 1]);
-				const bool after = at + a_word.size() < code.size() && ident(code[at + a_word.size()]);
-				if (!before && !after) {
-					return true;
-				}
-			}
-			return false;
+			return ShaderText::Holds(a_text, a_word);
 		}
 
 		enum class Read

@@ -14,7 +14,7 @@ namespace NoteRingChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 12;
+	inline constexpr int kCount = 14;
 
 #define NOTERING_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -86,6 +86,34 @@ namespace NoteRingChecks
 			NOTERING_CHECK(once);
 			NOTERING_CHECK(lost || got.size() == 800);
 			NOTERING_CHECK(!lost);
+		}
+		// the same with a ring far too small, so slots are reused while the reader drains: still no note twice, and every note
+		// that did not come out is reported as lost
+		{
+			NoteRing<16>             ring;
+			std::vector<std::thread> writers;
+			for (std::uint64_t t = 0; t < 4; ++t) {
+				writers.emplace_back([&ring, t]() {
+					for (std::uint64_t i = 1; i <= 200; ++i) {
+						ring.Note(t * 1000 + i);
+					}
+				});
+			}
+			std::multiset<std::uint64_t> got;
+			bool                         lost = false;
+			for (int pass = 0; pass < 50; ++pass) {
+				lost = ring.Drain([&](std::uint64_t a_note) { got.insert(a_note); }) || lost;
+			}
+			for (auto& w : writers) {
+				w.join();
+			}
+			lost = ring.Drain([&](std::uint64_t a_note) { got.insert(a_note); }) || lost;
+			bool once = true;
+			for (const auto note : got) {
+				once = once && got.count(note) == 1;
+			}
+			NOTERING_CHECK(once && got.size() <= 800);
+			NOTERING_CHECK(got.size() == 800 || lost);
 		}
 	}
 
