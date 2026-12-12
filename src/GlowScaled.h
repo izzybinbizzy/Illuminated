@@ -135,7 +135,23 @@ namespace Glow
 					loopHi = haveLoopRatio ? (std::max)(loopHi, r) : r;
 					haveLoopRatio = true;
 				}
-				lastFeedback = watch == Watch::kFrozen && inBand;
+				// a loop that changed its factor and goes on: once a full run of votes shows the read-back following our writes
+				// again, its new ratio is the loop's - learnt, so a quiet end keeps the held base, never a feedback sample
+				// a new ratio counts only after a full run of votes taken since it first showed, each read keeping it: one owner write
+				// that sits out of the band (then silence) never becomes the loop's
+				if (watch == Watch::kFrozen && !inBand && haveLoopRatio) {
+					if (!haveNewRatio || std::abs(r - newRatio) > kBandSlack * std::abs(newRatio)) {
+						newRatio = r;
+						newRatioVotes = votes;
+						haveNewRatio = true;
+					} else if (votes - newRatioVotes >= kLoopVotes && LoopShown()) {
+						loopLo = loopHi = r;
+						haveNewRatio = false;
+					}
+				} else if (inBand) {
+					haveNewRatio = false;
+				}
+				lastFeedback = watch == Watch::kFrozen && (inBand || (loopLo == r && loopHi == r));
 			}
 			follow = a_current;  // what came back this time, for the next frozen vote
 			switch (watch) {
@@ -148,7 +164,11 @@ namespace Glow
 					// a loop's ratio is the same to the last digit frame after frame; a smooth animation's creeps. A step too small to
 					// count as moving (two scalers at 0.9998) still runs, and its run is judged by what it lost in all
 					const bool changed = ratio != 1.0f;
-					const bool steady = changed && std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio);
+					// a loop's ratio to OUR WRITE is its own factor, steady even while our factor moves (a base ratio then moves with it)
+					const float toWrite = written != 0.0f ? a_current / written : 1.0f;
+					const bool  loopy = toWrite != 1.0f && std::abs(toWrite - lastToWrite) < 0.002f * std::abs(lastToWrite);
+					lastToWrite = toWrite;
+					const bool steady = changed && (std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio) || loopy);
 					if (!steady || drift == 0) {
 						driftFrom = base;
 					}
@@ -214,7 +234,10 @@ namespace Glow
 			                      written;
 			// our own factor taken back out: one that moves every frame (the fading module's) would otherwise read as the owner's
 			// value not following our dither, and an owner's own fade could be held
-			const bool  factorOk = writtenFactor > 0.0f && std::isfinite(writtenFactor);
+			const bool factorOk = writtenFactor > 0.0f && std::isfinite(writtenFactor);
+			// two looks: the raw ratio to our write itself for a loop (another scaler multiplies our write, whatever our factor or
+			// the held base did), and against the owner's moved value with our factor taken out for the owner (whose value never carried it)
+			const float raw = std::log(a_current / written);
 			const float x = std::log(a_current / ref) + (factorOk ? std::log(writtenFactor) : 0.0f);
 			if (haveX && sign != prevSign) {
 				const float want = -kDither * (sign - prevSign);  // what the owner's value would show: +-2 dither
@@ -222,13 +245,15 @@ namespace Glow
 				const bool  echo = std::abs(d - want) < 0.5f * std::abs(want);
 				// a loop gives our write back times its factor: what came back kept its place against our write, or moved by exactly our
 				// own step the other way (measured: 0 or -1 times want; a foreign factor that moves shifts both a little); our step echoed is the owner
-				const bool still = std::abs(d) < kLoopExact * std::abs(want) || std::abs(d + want) < kLoopExact * std::abs(want);
+				const float dRaw = raw - lastRaw;
+				const bool  still = std::abs(dRaw) < kLoopExact * std::abs(want) || std::abs(dRaw + want) < kLoopExact * std::abs(want);
 				ownerVotes = (ownerVotes << 1) | (echo ? 1u : 0u);
 				loopVotes = (loopVotes << 1) | (still ? 1u : 0u);
 				farVotes = (farVotes << 1) | (!still && !echo ? 1u : 0u);
 				++votes;
 			}
 			lastX = x;
+			lastRaw = raw;
 			haveX = true;
 		}
 
@@ -267,6 +292,7 @@ namespace Glow
 			if (a_watch == Watch::kFrozen) {
 				// a hold starts on a loop's verdict: the value read last was a loop sample, so a quiet end keeps the held base
 				lastFeedback = true;
+				haveNewRatio = false;
 			}
 			watch = a_watch;
 			frozen = a_watch == Watch::kFrozen;
@@ -300,6 +326,11 @@ namespace Glow
 		std::uint32_t loopVotes{ 0 };                  // the same votes: 1 = the value came back unmoved against our write
 		float         sign{ 1.0f }, prevSign{ 1.0f };  // this frame's dither sign, and last frame's
 		float         lastX{ 0.0f };
+		float         lastRaw{ 0.0f };     // the raw read-back ratio's log, last vote frame
+		float         newRatio{ 0.0f };    // held: a ratio the reads moved to, out of the loop's band, while the votes judge it
+		int           newRatioVotes{ 0 };  // the vote count when that ratio first showed
+		bool          haveNewRatio{ false };
+		float         lastToWrite{ 1.0f };    // following: the last read's ratio to our write
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)
 		float         writtenFactor{ 1.0f };  // the factor our last write carried (the vote takes it back out)
 		int           quiet{ 0 };             // held: reads in a row that gave only our own write back

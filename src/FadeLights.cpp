@@ -308,6 +308,11 @@ namespace Fade
 			if (added) {
 				seen.light.reset(a_light);
 			}
+			// scaled already this frame for this hand (the casting light also hangs under the magic node the pass walked): a second
+			// call would read our own write back, which a held loop counts as a quiet read (Glow::Scaled), ending it early
+			if (a_found && !added && seen.frame == gFrame && seen.hand == a_hand.key) {
+				return;
+			}
 			if (a_found) {
 				seen.frame = gFrame;
 			}
