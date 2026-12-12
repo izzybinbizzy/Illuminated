@@ -104,6 +104,24 @@ namespace GameLighting
 					code.push_back(a_text[i]);
 				}
 			}
+			// a block the shader compiler leaves out (#if 0 ... its #endif, nested blocks counted) is no code
+			for (auto at = code.find("#if 0"); at != std::string::npos; at = code.find("#if 0", at)) {
+				std::size_t depth = 0;
+				std::size_t end = std::string::npos;
+				for (std::size_t i = at; i < code.size(); ++i) {
+					if (code.compare(i, 3, "#if") == 0) {
+						++depth;
+					} else if (code.compare(i, 6, "#endif") == 0 && --depth == 0) {
+						end = i + 6;
+						break;
+					} else if (depth == 1 && (code.compare(i, 5, "#else") == 0 || code.compare(i, 5, "#elif") == 0)) {
+						// the #if 0's own other branch is code again
+						end = i;
+						break;
+					}
+				}
+				code.replace(at, (end == std::string::npos ? code.size() : end) - at, " ");
+			}
 			// the name as a whole identifier: "NotInverseSquare" or "InverseSquareOff" holds the letters and is another name
 			const auto ident = [](char a_c) { return std::isalnum(static_cast<unsigned char>(a_c)) != 0 || a_c == '_'; };
 			for (auto at = code.find(a_word); at != std::string::npos; at = code.find(a_word, at + 1)) {
@@ -116,29 +134,51 @@ namespace GameLighting
 			return false;
 		}
 
-		// false when the file is not there; nullopt when it is there but could not be read
-		[[nodiscard]] inline std::optional<bool> FileNames(const std::filesystem::path& a_file, std::string_view a_word)
+		enum class Read
+		{
+			kAbsent,  // not there
+			kWhole,   // read whole into the text
+			kUnread   // there, but not read whole
+		};
+
+		[[nodiscard]] inline Read ReadWhole(const std::filesystem::path& a_file, std::string& a_text)
 		{
 			std::error_code ec;
 			if (!std::filesystem::exists(a_file, ec)) {
-				return ec ? std::nullopt : std::optional<bool>{ false };
+				return ec ? Read::kUnread : Read::kAbsent;
 			}
 			const std::uintmax_t size = std::filesystem::file_size(a_file, ec);
 			// a shader file is a few kilobytes: anything past 16 MB is not one and counts as unread, never a huge allocation
 			if (ec || size > 16u * 1024u * 1024u) {
-				return std::nullopt;
+				// a file gone between the look and its size is absent
+				return ec == std::errc::no_such_file_or_directory ? Read::kAbsent : Read::kUnread;
 			}
 			std::ifstream in{ a_file, std::ios::binary };
 			if (!in) {
-				return std::nullopt;
+				return std::filesystem::exists(a_file, ec) || ec ? Read::kUnread : Read::kAbsent;
 			}
-			std::string text(static_cast<std::size_t>(size), '\0');
-			in.read(text.data(), static_cast<std::streamsize>(text.size()));
+			a_text.assign(static_cast<std::size_t>(size), '\0');
+			in.read(a_text.data(), static_cast<std::streamsize>(a_text.size()));
 			// read whole only when the size read is all there is: a file that grew since its size was taken is not read whole
 			if (static_cast<std::uintmax_t>(in.gcount()) != size || in.peek() != std::char_traits<char>::eof()) {
+				return Read::kUnread;
+			}
+			return Read::kWhole;
+		}
+
+		// false when the file is not there; nullopt when it is there but could not be read
+		[[nodiscard]] inline std::optional<bool> FileNames(const std::filesystem::path& a_file, std::string_view a_word)
+		{
+			std::string text;
+			switch (ReadWhole(a_file, text)) {
+			case Read::kAbsent:
+				return false;
+			case Read::kWhole:
+				return CodeHolds(text, a_word);
+			case Read::kUnread:
+			default:
 				return std::nullopt;
 			}
-			return CodeHolds(text, a_word);
 		}
 
 		// whether a file is there - a regular file, never a folder of that name; an error other than "not found" leaves a_unread set
@@ -200,10 +240,12 @@ namespace GameLighting
 			// that is there and unreadable is logged as unread, never taken as inverse square
 			const auto addOn = root / "Data/Shaders/InverseSquareLighting/InverseSquareLighting.hlsli";
 			if (Detail::There(addOn, shaderUnread)) {
-				// read whole or not is what counts here: the word itself is not asked of the add-on
-				const auto readable = Detail::FileNames(addOn, "InverseSquare");
-				out.shaderAddOn = readable.has_value();
-				shaderUnread = shaderUnread || !readable.has_value();
+				// read whole or not is what counts here: the word itself is not asked of the add-on; one gone since the look is absent
+				std::string text;
+				const auto  read = Detail::ReadWhole(addOn, text);
+				// an empty file draws nothing: no add-on
+				out.shaderAddOn = read == Detail::Read::kWhole && !text.empty();
+				shaderUnread = shaderUnread || read == Detail::Read::kUnread;
 			}
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
 			out.shaderInLightLimitFix = inLlf.value_or(false);

@@ -26,8 +26,16 @@ namespace EnbShaderLights
 	[[nodiscard]] inline int ValidActors() noexcept
 	{
 		try {
-			std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini");
-			return EnbShaderLightsText::ValidActors(in);
+			const auto      path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini";
+			std::error_code ec;
+			// its ini is a few lines: one past 1 MiB is not read (its own default, the player)
+			if (const auto size = std::filesystem::file_size(path, ec); !ec && size > (std::uintmax_t{ 1 } << 20)) {
+				return 0;
+			}
+			std::ifstream in(path);
+			const int     mode = EnbShaderLightsText::ValidActors(in);
+			// a read that broke off before the end gives the failure default, never a value from part of the file
+			return in.bad() || (in.fail() && !in.eof()) ? 0 : mode;
 		} catch (...) {
 			return 0;
 		}

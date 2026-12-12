@@ -187,7 +187,8 @@ namespace Po3TweaksText
 		}
 	}
 
-	// the one box at data load when Tweaks does not keep editor IDs: what is missing and where to get it (Nexus mod 51073)
+	// what the error line at data load says when Tweaks does not keep editor IDs: what is missing and where to get it (Nexus mod
+	// 51073); never a box in the player's game
 	[[nodiscard]] inline std::string BoxText(std::string_view a_mod, State a_state)
 	{
 		std::string text(a_mod);

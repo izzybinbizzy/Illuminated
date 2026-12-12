@@ -76,7 +76,7 @@ namespace Fade
 
 	void OnDataLoaded()
 	{
-		Po3Tweaks::Judge(Mod::kName);  // powerofthree's Tweaks is required for every editor ID: the log line, and one box without it
+		Po3Tweaks::Judge(Mod::kName);  // powerofthree's Tweaks is required for every editor ID: logged, an error line without it
 		LoadSettings();
 		// the advanced settings file: the fading module's own values, then the file and the player's Custom file read
 		// (the mod registered its own values before this - its main.cpp)

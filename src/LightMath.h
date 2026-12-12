@@ -24,6 +24,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <functional>
 #include <iterator>
@@ -147,8 +148,14 @@ namespace LightKit
 		if (!std::isfinite(a_ownFade) || a_ownFade <= 0.0f) {
 			return a_raisedFade;
 		}
-		const float own = a_ownSize > 0.0f && a_raisedSize > 0.0f ? a_ownFade * (a_raisedSize * a_raisedSize) / (a_ownSize * a_ownSize) : a_ownFade;
-		return (std::max)(a_raisedFade, own);
+		// in double: the size ratio first, so a fade float can hold never overflows on the way (1e37 at equal sizes stays 1e37)
+		double own = a_ownFade;
+		if (a_ownSize > 0.0f && a_raisedSize > 0.0f) {
+			const double ratio = static_cast<double>(a_raisedSize) / static_cast<double>(a_ownSize);
+			own = static_cast<double>(a_ownFade) * ratio * ratio;
+		}
+		constexpr double kTop = static_cast<double>((std::numeric_limits<float>::max)());
+		return (std::max)(a_raisedFade, static_cast<float>((std::min)(own, kTop)));
 	}
 
 	// linear light -> the screen's color, per channel (0..1)
@@ -292,12 +299,13 @@ namespace LightKit
 		if (!a_fresh && !std::isfinite(a_ranFor)) {
 			return 1.0f;
 		}
-		const float span = a_t1 - a_t0;
-		float       k = 1.0f;
+		// in double: two finite key times far apart overflow their difference in float
+		const double span = static_cast<double>(a_t1) - static_cast<double>(a_t0);
+		float        k = 1.0f;
 		if (a_fresh) {
 			k = 0.0f;
-		} else if (span > 0.0f && std::isfinite(a_ranFor)) {
-			k = std::clamp((a_ranFor - a_t0) / span, 0.0f, 1.0f);
+		} else if (span > 0.0 && std::isfinite(a_ranFor)) {
+			k = static_cast<float>(std::clamp((static_cast<double>(a_ranFor) - static_cast<double>(a_t0)) / span, 0.0, 1.0));
 		}
 		const float v = a_v0 + (a_v1 - a_v0) * k;
 		return std::isfinite(v) ? std::clamp(v / top, 0.0f, 1.0f) : 1.0f;

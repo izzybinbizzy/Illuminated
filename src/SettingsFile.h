@@ -285,6 +285,8 @@ namespace SettingsFile
 		}
 	}
 
+	inline constexpr std::uintmax_t kMostBytes = std::uintmax_t{ 16 } << 20;
+
 	[[nodiscard]] inline Read Whole(const std::filesystem::path& a_path)
 	{
 		std::error_code ec;
@@ -299,6 +301,10 @@ namespace SettingsFile
 		const auto size = std::filesystem::file_size(a_path, ec);
 		if (ec) {
 			return { State::kUnreadable, {}, "its size could not be read" };
+		}
+		// a settings file is kilobytes: one past 16 MiB is no settings file of ours, and is never read into memory (nor written over)
+		if (size > kMostBytes) {
+			return { State::kUnreadable, {}, "it is larger than 16 MB, which no settings file is" };
 		}
 		std::ifstream in(a_path, std::ios::binary);
 		if (!in) {
@@ -329,8 +335,12 @@ namespace SettingsFile
 	// they are. The Illuminated Core Framework's way (its Kernel.cpp WriteText)
 	[[nodiscard]] inline int WriteText(const std::filesystem::path& a_path, std::string_view a_text, bool a_lineEnds)
 	{
+		// written beside it first and put in its place only once closed whole: a full disk or a failed close leaves the old file as it
+		// was, never emptied
+		auto temp = a_path;
+		temp += L".writing";
 		std::FILE* file = nullptr;
-		if (const errno_t opened = _wfopen_s(&file, a_path.c_str(), a_lineEnds ? L"w" : L"wb"); opened != 0 || !file) {
+		if (const errno_t opened = _wfopen_s(&file, temp.c_str(), a_lineEnds ? L"w" : L"wb"); opened != 0 || !file) {
 			return opened != 0 ? opened : EIO;
 		}
 		errno = 0;
@@ -339,6 +349,16 @@ namespace SettingsFile
 		errno = 0;
 		if (std::fclose(file) != 0 && cause == 0) {
 			cause = errno != 0 ? errno : EIO;
+		}
+		std::error_code ec;
+		if (cause == 0) {
+			std::filesystem::rename(temp, a_path, ec);
+			if (ec) {
+				cause = EIO;
+			}
+		}
+		if (cause != 0) {
+			std::filesystem::remove(temp, ec);
 		}
 		return cause;
 	}

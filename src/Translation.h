@@ -105,6 +105,10 @@ namespace Translation
 				return found;
 			}
 			found.bytes = static_cast<std::uint64_t>(file.stream->totalSize);
+			// a translation file is at most a few hundred KB: one past 8 MiB is not scanned or imported (English stands)
+			if (found.bytes > (std::uint64_t{ 8 } << 20)) {
+				return found;
+			}
 			std::uint16_t unit = 0;
 			std::uint64_t got = 0;
 			file.stream->DoRead(&unit, sizeof(unit), got);
@@ -148,7 +152,7 @@ namespace Translation
 		inline void ReadInto(const std::string& a_path, std::unordered_map<std::string, std::string>& a_out)
 		{
 			RE::BSResourceNiBinaryStream file{ a_path };
-			if (!file.good() || !file.stream) {
+			if (!file.good() || !file.stream || static_cast<std::uint64_t>(file.stream->totalSize) > (std::uint64_t{ 8 } << 20)) {
 				return;
 			}
 			std::uint16_t unit = 0;

@@ -8,6 +8,7 @@
 
 #include "RowPark.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -16,7 +17,7 @@ namespace RowParkChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 16;
+	inline constexpr int kCount = 17;
 
 	inline void Run(Check a_check)
 	{
@@ -89,5 +90,9 @@ namespace RowParkChecks
 		a_check(parked.Size() == 64, "it holds 64 at most", __LINE__);
 		const auto all = parked.TakeAll();
 		a_check(all.size() == 64 && parked.Size() == 0 && !parked.KeepsAwake(), "a game load takes every parked row", __LINE__);
+		// each row once: capped and held rows both handed over, none twice (31689cb992)
+		auto sorted = all;
+		std::ranges::sort(sorted);
+		a_check(std::ranges::adjacent_find(sorted) == sorted.end(), "a game load hands over each parked row once", __LINE__);
 	}
 }

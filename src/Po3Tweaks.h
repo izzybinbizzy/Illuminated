@@ -41,7 +41,13 @@ namespace Po3Tweaks
 		[[nodiscard]] inline bool IniOn() noexcept
 		{
 			try {
-				std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
+				const auto      path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini";
+				std::error_code ec;
+				// its ini is a few KB: one past 1 MiB is not read, and counts as Tweaks' own default (Load EditorIDs on)
+				if (const auto size = std::filesystem::file_size(path, ec); !ec && size > (std::uintmax_t{ 1 } << 20)) {
+					return true;
+				}
+				std::ifstream in(path);
 				return Po3TweaksText::LoadsEditorIDs(in);
 			} catch (...) {
 				return true;

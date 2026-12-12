@@ -149,12 +149,13 @@ namespace DevBenchGlue
 	}
 
 	// what a tool replies when the main thread did not run its work within the wait
-	inline json NotRunYet()
+	// a_readWith: the read that shows this work's result (none: inspect)
+	inline json NotRunYet(const char* a_readWith = nullptr)
 	{
 		return json{ { "ok", true }, { "queued", true },
-			{ "note",
-				"the game has not finished it yet (loading or paused): it was not cancelled and runs on the main thread - read "
-				"inspect to see it before asking again" } };
+			{ "note", std::string("the game has not finished it yet (loading or paused): it was not cancelled and runs on the main thread - "
+								  "read ") +
+						  (a_readWith ? a_readWith : "inspect") + " to see it before asking again" } };
 	}
 
 	// topic is "<mod>.<what>"; nothing happens without DevBench. A diagnostic event is called from game callbacks and SKSE tasks: a

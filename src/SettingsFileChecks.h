@@ -16,7 +16,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 30;
+	inline constexpr int kCount = 31;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -102,6 +102,13 @@ namespace SettingsFileChecks
 		}
 		const auto bigRead = SettingsFile::Whole(folder / "big.ini");
 		SETTINGSFILE_CHECK(bigRead.state == State::kRead && bigRead.text == big);
+		// past the cap: unreadable before anything is allocated, so it is never written over
+		{
+			std::ofstream out(folder / "huge.ini", std::ios::binary);
+			out.seekp(static_cast<std::streamoff>(SettingsFile::kMostBytes));
+			out.put('a');
+		}
+		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "huge.ini").Unreadable());
 		// a text written whole: the bytes as they are, or each line end as two bytes in text mode; a folder that is not there gives the
 		// failed step's cause, never 0
 		const auto bytesOf = [](const std::filesystem::path& a_path) {

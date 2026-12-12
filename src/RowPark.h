@@ -57,8 +57,12 @@ namespace RowPark
 		// at a game load: everything, for the caller to let go
 		[[nodiscard]] std::vector<T> TakeAll()
 		{
-			auto all = std::exchange(_cap, {});
+			// room for both first: an allocation that fails throws before anything has left either list
+			std::vector<T> all;
+			all.reserve(_cap.size() + _held.size());
+			all.insert(all.end(), std::make_move_iterator(_cap.begin()), std::make_move_iterator(_cap.end()));
 			all.insert(all.end(), std::make_move_iterator(_held.begin()), std::make_move_iterator(_held.end()));
+			_cap.clear();
 			_held.clear();
 			return all;
 		}

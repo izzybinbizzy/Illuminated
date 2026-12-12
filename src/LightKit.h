@@ -245,10 +245,15 @@ namespace LightKit
 	[[nodiscard]] inline bool ArtSeen(RE::NiAVObject* a_3d)
 	{
 		std::size_t depth = 0;
-		for (const auto* up = a_3d ? a_3d->parent : nullptr; up && depth < 64; up = up->parent, ++depth) {
+		const auto* up = a_3d ? a_3d->parent : nullptr;
+		for (; up && depth < 64; up = up->parent, ++depth) {
 			if (up->GetAppCulled()) {
 				return false;
 			}
+		}
+		// a chain longer than the bound is not known to be shown
+		if (up) {
+			return false;
 		}
 		return Detail::ShapeDraws(a_3d, 0);
 	}
@@ -587,10 +592,11 @@ namespace LightKit
 			const auto known = read.find(Lower(a_model));
 			return known != read.end() ? known->second : std::nullopt;
 		}
-		const auto [it, added] = read.try_emplace(Lower(a_model));
-		if (!added) {
-			return it->second;
+		auto key = Lower(a_model);
+		if (const auto known = read.find(key); known != read.end()) {
+			return known->second;
 		}
+		// cached only once the lookup has finished: a load or a read that fails part way is tried again next time
 		RE::NiPointer<RE::NiNode> root;
 		if (RE::BSModelDB::Demand(a_model, root, RE::BSModelDB::DBTraits::ArgsType{}) != RE::BSResource::ErrorCode::kNone || !root) {
 			return std::nullopt;
@@ -603,10 +609,12 @@ namespace LightKit
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
+		std::optional<RE::Color> color;
 		if (const auto rgb = ChromaMean(layers)) {
-			it->second = RE::Color((*rgb)[0], (*rgb)[1], (*rgb)[2], 0);
+			color = RE::Color((*rgb)[0], (*rgb)[1], (*rgb)[2], 0);
 		}
-		return it->second;
+		read.emplace(std::move(key), color);
+		return color;
 	}
 
 	// which pulse shape a spell's light takes under Realistic, read off its magic effect, so a spell nobody patched gets one too
