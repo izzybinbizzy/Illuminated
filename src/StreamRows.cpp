@@ -444,8 +444,18 @@ namespace StreamRows
 				if (!stopped) {
 					BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec->second.reach, kRowHeight);
 				}
-				// nothing drawn, no one casting it, or no spot at all (a row with no reach): the row rests dark
-				const bool rests = stopped || row.empty();
+				RE::NiColor color = rec->second.colorFrom ? ColorOf(rec->second.colorFrom) : rec->second.color;
+				auto*       fired = live.beam ? live.beam->As<RE::Projectile>() : nullptr;
+				auto*       spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
+				live.fired = KeepFired(fired, live.fired);
+				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, live.fired.staff)) {
+					color = *own;  // the spell's or staff's chosen color reaches its row too
+				}
+				const float own = OwnStrength(rec->second);
+				// a row the player switched off (black, or no strength) gives no light, so it holds no shadow seat either
+				const bool  dark = own <= 0.0f || (color.red <= 0.0f && color.green <= 0.0f && color.blue <= 0.0f);
+				// nothing drawn, no one casting it, no spot at all (a row with no reach) or switched off: the row rests dark
+				const bool rests = stopped || row.empty() || dark;
 				// a lit row asks for a seat at once (a bolt may live less than the settle); one dark kSeatSettle seconds gives it back, so a
 				// row that blinks dark keeps its shadow light (SeatRows, outside this pass). The state is kept even with no row shadow (no
 				// time adds up then), so a switch turned on later finds it right; SeatRows is asked only with row shadows on or a seat held
@@ -479,17 +489,9 @@ namespace StreamRows
 					}
 					continue;
 				}
-				RE::NiColor color = rec->second.colorFrom ? ColorOf(rec->second.colorFrom) : rec->second.color;
-				auto*       fired = live.beam ? live.beam->As<RE::Projectile>() : nullptr;
-				auto*       spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				live.fired = KeepFired(fired, live.fired);
-				if (const auto own = FiredColor(spell ? spell->GetFormID() : 0, live.fired.staff)) {
-					color = *own;  // the spell's or staff's chosen color reaches its row too
-				}
 				const auto  kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
 				const auto  seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
 				const auto  toLocal = live.root->world.Invert();
-				const float own = OwnStrength(rec->second);
 				// the shadow light takes the row's middle spot (whatever its place in the list - a row topped up later grows past it) and
 				// the light that would stand there takes its spot
 				const std::size_t mid = row.size() / 2;
