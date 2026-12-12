@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -87,6 +88,7 @@ namespace Translation
 			std::uint64_t bytes{ 0 };
 			bool          language{ false };  // sLanguage names one (the file's name needs it)
 			bool          marked{ false };    // starts with the UTF-16 mark the reader needs
+			bool          tooBig{ false };    // past 8 MiB: not scanned or imported
 			std::uint32_t cut{ 0 };           // lines the reader cuts (longer than the 511 units it reads at once, its CR counted)
 			std::uint32_t stop{ 0 };          // the line the reader stops at (it takes an empty read as the end of the file), 0 = none
 		};
@@ -107,12 +109,15 @@ namespace Translation
 			found.bytes = static_cast<std::uint64_t>(file.stream->totalSize);
 			// a translation file is at most a few hundred KB: one past 8 MiB is not scanned or imported (English stands)
 			if (found.bytes > (std::uint64_t{ 8 } << 20)) {
+				found.tooBig = true;
 				return found;
 			}
 			std::uint16_t unit = 0;
 			std::uint64_t got = 0;
 			file.stream->DoRead(&unit, sizeof(unit), got);
 			found.marked = got == sizeof(unit) && unit == 0xFEFF;
+			// no more units are read than the file holds: a read that fails without lowering its count still ends the loop
+			std::uint64_t left = found.bytes / sizeof(unit);
 			if (!found.marked) {
 				return found;
 			}
@@ -121,7 +126,11 @@ namespace Translation
 			std::uint32_t length = 0;
 			std::uint32_t line = 1;
 			for (;;) {
-				file.stream->DoRead(&unit, sizeof(unit), got);
+				got = 0;
+				if (left > 1) {
+					--left;
+					file.stream->DoRead(&unit, sizeof(unit), got);
+				}
 				const bool end = got != sizeof(unit);
 				if (end || unit == u'\n') {
 					if (length > 511) {
@@ -144,6 +153,27 @@ namespace Translation
 
 	namespace Detail
 	{
+		// UTF-16 to UTF-8 for one line of the file. CommonLib's utf16_to_utf8 allocates inside noexcept, where a low-memory throw ends
+		// the game; this one's allocation throws into ImportOnMain's catch, and the menu stays English
+		[[nodiscard]] inline std::optional<std::string> Utf8(std::wstring_view a_in)
+		{
+			if (a_in.empty()) {
+				return std::string{};
+			}
+			// the UTF-8 code page by its number: the Windows headers make CP_UTF8 a macro, which REX::W32::CP_UTF8 cannot name
+			constexpr unsigned int kUtf8 = 65001;
+			const auto             size = static_cast<int>(a_in.size());
+			const int              length = REX::W32::WideCharToMultiByte(kUtf8, 0, a_in.data(), size, nullptr, 0, nullptr, nullptr);
+			if (length <= 0) {
+				return std::nullopt;
+			}
+			std::string out(static_cast<std::size_t>(length), '\0');
+			if (REX::W32::WideCharToMultiByte(kUtf8, 0, a_in.data(), size, out.data(), length, nullptr, nullptr) != length) {
+				return std::nullopt;
+			}
+			return out;
+		}
+
 		// the file read the way the game reads one (skse64 Translation.cpp ImportTranslationFiles: a UTF-16 mark, then "$key<TAB>text"
 		// lines of up to 511 units, a read of none ends it) into the mod's own table - never into the game's translator. Inserting into
 		// that shared table crashed a player's start (Nexus "Random CTD on Startup" 2026-12-09: Translation.h:214, BSTHashMap.h:504,
@@ -161,11 +191,17 @@ namespace Translation
 			if (got != sizeof(unit) || unit != 0xFEFF) {
 				return;
 			}
+			// no more units are read than the file holds: a read that fails without lowering its count still ends the file
+			std::uint64_t left = static_cast<std::uint64_t>(file.stream->totalSize) / sizeof(unit) - 1;
 			for (;;) {
 				// ReadLine_w's rule: up to 511 units before the newline; a read of none ends the file
 				std::wstring line;
 				while (line.size() < 511) {
-					file.stream->DoRead(&unit, sizeof(unit), got);
+					got = 0;
+					if (left > 0) {
+						--left;
+						file.stream->DoRead(&unit, sizeof(unit), got);
+					}
 					if (got != sizeof(unit) || unit == u'\n') {
 						break;
 					}
@@ -184,8 +220,12 @@ namespace Translation
 				if (tab == std::wstring::npos || tab < 2) {
 					continue;
 				}
-				auto key = SKSE::stl::utf16_to_utf8(std::wstring_view(line).substr(0, tab));
-				auto text = SKSE::stl::utf16_to_utf8(std::wstring_view(line).substr(tab + 1));
+				// a NUL inside a key or a text would end it early wherever it is shown as text: such a line is passed over
+				if (line.find(L'\0') != std::wstring::npos) {
+					continue;
+				}
+				auto key = Utf8(std::wstring_view(line).substr(0, tab));
+				auto text = Utf8(std::wstring_view(line).substr(tab + 1));
 				if (key && text) {
 					a_out.emplace(std::move(*key), std::move(*text));
 				}
@@ -226,6 +266,10 @@ namespace Translation
 		{
 			if (a_found.bytes == 0) {
 				return std::format("translation: no {} - the menu stays English", a_found.path);
+			}
+			if (a_found.tooBig) {
+				return std::format("translation: {} is larger than 8 MB, which no translation file is - make it smaller; the menu stays English",
+					a_found.path);
 			}
 			if (!a_found.marked) {
 				return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English",

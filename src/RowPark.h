@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <iterator>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,9 @@ namespace RowPark
 	template <class T, std::size_t Most = 64>
 	class Parked
 	{
+		// Wake and TakeAll move items under noexcept, after their only allocation: an item whose move could throw would end the game
+		static_assert(std::is_nothrow_move_constructible_v<T>, "RowPark: a parked item must move without throwing");
+
 	public:
 		// a_gone(item) is true once its projectile has ended: such items are let go before another is parked
 		template <class Gone>

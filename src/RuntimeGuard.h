@@ -9,6 +9,12 @@
 #pragma once
 
 #include "REX/W32/USER32.h"
+#include "SKSE/SKSE.h"
+
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
 
 namespace RuntimeGuard
 {

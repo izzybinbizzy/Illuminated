@@ -5,6 +5,7 @@
 
 #include "NoteRing.h"
 
+#include <atomic>
 #include <cstdint>
 #include <set>
 #include <thread>
@@ -92,16 +93,24 @@ namespace NoteRingChecks
 		{
 			NoteRing<16>             ring;
 			std::vector<std::thread> writers;
+			// the writers start only once the reader is ready, and the reader drains while any of them still writes
+			std::atomic<bool> go{ false };
+			std::atomic<int>  writing{ 4 };
 			for (std::uint64_t t = 0; t < 4; ++t) {
-				writers.emplace_back([&ring, t]() {
+				writers.emplace_back([&ring, &go, &writing, t]() {
+					while (!go.load()) {
+						std::this_thread::yield();
+					}
 					for (std::uint64_t i = 1; i <= 200; ++i) {
 						ring.Note(t * 1000 + i);
 					}
+					writing.fetch_sub(1);
 				});
 			}
 			std::multiset<std::uint64_t> got;
 			bool                         lost = false;
-			for (int pass = 0; pass < 50; ++pass) {
+			go.store(true);
+			for (int pass = 0; pass < 50 || writing.load() > 0; ++pass) {
 				lost = ring.Drain([&](std::uint64_t a_note) { got.insert(a_note); }) || lost;
 			}
 			for (auto& w : writers) {

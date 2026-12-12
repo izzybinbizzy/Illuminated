@@ -20,8 +20,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <new>
 #include <optional>
+#include <process.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -307,11 +309,13 @@ namespace SettingsFile
 		if (size > kMostBytes) {
 			return { State::kUnreadable, {}, "it is larger than 16 MB, which no settings file is" };
 		}
-		std::ifstream in(a_path, std::ios::binary);
-		if (!in) {
+		// the C runtime's own file: ferror tells a read error from the file's end, where a stream's eof answers both alike
+		std::FILE* opened = nullptr;
+		if (_wfopen_s(&opened, a_path.c_str(), L"rb") != 0 || !opened) {
 			return { State::kUnreadable, {}, "it could not be opened (another program may hold it)" };
 		}
-		std::string text;
+		const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file{ opened, &std::fclose };
+		std::string                                           text;
 		try {
 			text.resize(static_cast<std::size_t>(size));
 		} catch (const std::bad_alloc&) {
@@ -319,13 +323,16 @@ namespace SettingsFile
 		} catch (const std::length_error&) {
 			return { State::kUnreadable, {}, "there was not enough memory to read it" };
 		}
-		in.read(text.data(), static_cast<std::streamsize>(size));
-		if (in.gcount() != static_cast<std::streamsize>(size)) {
-			return { State::kUnreadable, {}, "it stopped part way" };
+		if (std::fread(text.data(), 1, text.size(), file.get()) != text.size()) {
+			return { State::kUnreadable, {}, std::ferror(file.get()) ? "it could not be read to its end" : "it stopped part way" };
 		}
-		// a file that grew after its size was read (another program writing it) is not whole yet
-		if (in.peek() != std::char_traits<char>::eof()) {
+		// a file that grew after its size was read (another program writing it) is not whole yet; a read error at this last look is no
+		// proof of the end either
+		if (std::fgetc(file.get()) != EOF) {
 			return { State::kUnreadable, {}, "it was being written while it was read" };
+		}
+		if (std::ferror(file.get())) {
+			return { State::kUnreadable, {}, "it could not be read to its end" };
 		}
 		return Judge(std::move(text));
 	}
@@ -338,12 +345,22 @@ namespace SettingsFile
 	{
 		// written beside it first and put in its place only once closed whole: a full disk or a failed close leaves the old file as it
 		// was, never emptied
-		// a name of this call's own: two saves of one file never write, rename or remove each other's
+		// a name of this process's and this call's own, made exclusively: two saves of one file, in one game or two, never write, rename
+		// or remove each other's, and a name already there is passed for the next, never opened over
 		static std::atomic<std::uint32_t> calls{ 0 };
-		auto                              temp = a_path;
-		temp += L".writing." + std::to_wstring(calls.fetch_add(1, std::memory_order_relaxed));
-		std::FILE* file = nullptr;
-		if (const errno_t opened = _wfopen_s(&file, temp.c_str(), a_lineEnds ? L"w" : L"wb"); opened != 0 || !file) {
+		std::filesystem::path             temp;
+		std::FILE*                        file = nullptr;
+		errno_t                           opened = EEXIST;
+		for (int tries = 0; tries < 16 && opened == EEXIST; ++tries) {
+			try {
+				temp = a_path;
+				temp += L".writing." + std::to_wstring(_getpid()) + L"." + std::to_wstring(calls.fetch_add(1, std::memory_order_relaxed));
+			} catch (...) {
+				return ENOMEM;
+			}
+			opened = _wfopen_s(&file, temp.c_str(), a_lineEnds ? L"wx" : L"wbx");
+		}
+		if (opened != 0 || !file) {
 			return opened != 0 ? opened : EIO;
 		}
 		errno = 0;

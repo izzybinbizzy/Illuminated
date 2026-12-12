@@ -16,9 +16,12 @@
 
 #include "Po3TweaksText.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -41,16 +44,24 @@ namespace Po3Tweaks
 		[[nodiscard]] inline bool IniOn() noexcept
 		{
 			try {
-				const auto      path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini";
-				std::error_code ec;
-				// its ini is a few KB: one past 1 MiB is not read, and counts as Tweaks' own default (Load EditorIDs on)
-				if (const auto size = std::filesystem::file_size(path, ec); !ec && size > (std::uintmax_t{ 1 } << 20)) {
+				const auto path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini";
+				// its ini is a few KB: at most 1 MiB and one byte is read, and a file past 1 MiB counts as Tweaks' own default (Load
+				// EditorIDs on), however it grew after any earlier look at its size
+				constexpr std::size_t kMost = std::size_t{ 1 } << 20;
+				std::ifstream         in(path);
+				std::string           text(kMost + 1, '\0');
+				in.read(text.data(), static_cast<std::streamsize>(text.size()));
+				// a read that broke off before the end is an unreadable ini: the key's own default, never a value read so far
+				if (in.bad() || (in.fail() && !in.eof())) {
 					return true;
 				}
-				std::ifstream in(path);
-				const bool    on = Po3TweaksText::LoadsEditorIDs(in);
-				// a read that broke off before the end is an unreadable ini: the key's own default, never a value read so far
-				return in.bad() || (in.fail() && !in.eof()) ? true : on;
+				const auto got = static_cast<std::size_t>(in.gcount());
+				if (got > kMost) {
+					return true;
+				}
+				text.resize(got);
+				std::istringstream ini(text);
+				return Po3TweaksText::LoadsEditorIDs(ini);
 			} catch (...) {
 				return true;
 			}

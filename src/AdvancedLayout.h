@@ -67,10 +67,12 @@ namespace AdvancedLayout
 	// never changes on the next start; a count with no point
 	[[nodiscard]] inline std::string Number(float a_v, bool a_whole)
 	{
+		std::array<char, 64> buf{};
 		if (a_whole) {
-			return std::to_string(std::lround(a_v));
+			// fixed with no point: a whole value past a 32-bit long (3000000000) is written as it is
+			const auto [end, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), std::round(a_v), std::chars_format::fixed, 0);
+			return ec == std::errc{} ? std::string(buf.data(), end) : std::string("0");
 		}
-		std::array<char, 32> buf{};
 		const auto [end, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), a_v);
 		return ec == std::errc{} ? std::string(buf.data(), end) : std::string("0");
 	}

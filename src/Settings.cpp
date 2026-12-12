@@ -15,6 +15,7 @@
 #include "Plugin.h"
 #include "SettingsFile.h"
 #include "StrangeRunes.h"
+#include "VibrantLights.h"
 
 #include <array>
 #include <cstdint>
@@ -69,6 +70,10 @@ namespace Plugin
 		// our rows there wait on 0 (EnbShaderLights.h gives its light back). Read as 0 while that DLL is not loaded
 		constexpr std::string_view kEnbShaderLights = "IlluminatedENBShaderLights";
 		const std::string          kEnbShaderClause = LightKit::Lower(kEnbShaderLights);
+		// Vibrant Weapons EAE - Enchantment Lights' switch (lagen.py vibrant_switch): 1 = its own lights on Vibrant Weapons' art and our
+		// rows there wait on 0 (VibrantLights.h writes its records dark while 0). Read as 0 while its plugin is not loaded
+		constexpr std::string_view kVibrantLights = "IlluminatedVibrantLights";
+		const std::string          kVibrantClause = LightKit::Lower(kVibrantLights);
 		// the ward hand rows' switch: every ward is Dynamic Wards' when it loads, so this global reads 0 then
 		const std::string                 kWardsClause = LightKit::Lower("IlluminatedWards");
 		std::vector<RE::TESEffectShader*> gEnbOurs;  // our shaders it lit when the first game loaded (main thread)
@@ -403,6 +408,9 @@ namespace Plugin
 			if (a_c.global == kStrangeClause && !StrangeRunes::Loaded()) {
 				return 0 == a_c.value;
 			}
+			if (a_c.global == kVibrantClause && !VibrantLights::Loaded()) {
+				return 0 == a_c.value;
+			}
 			if (a_c.global == kEnbShaderClause && !EnbShadersHere()) {
 				return 0 == a_c.value;
 			}
@@ -486,6 +494,7 @@ namespace Plugin
 				kPraedyGlobal);
 		}
 		SKSE::log::info("Strange Runes: {} hand rune light(s) found", StrangeRunes::Find());
+		SKSE::log::info("Vibrant Weapons EAE - Enchantment Lights: {} light record(s) found", VibrantLights::Find());
 		// the load order is fixed after data load: the menu (render thread) reads this instead of the data handler
 		gAvailable.assign(gSettings.size(), 1);
 		for (std::size_t i = 0; i < gSettings.size(); ++i) {
@@ -529,6 +538,12 @@ namespace Plugin
 		}
 		// the runes' own light: back with the switch on, or with every light of ours off
 		StrangeRunes::Apply(strange != 0 || LightsOff());
+		const int vibrant = VibrantLights::Loaded() ? SettingValue(kVibrantLights, 0) : 0;
+		if (const auto it = gIndex.find(kVibrantClause); it != gIndex.end() && gSettings[it->second].global) {
+			gSettings[it->second].global->value = static_cast<float>(vibrant);
+		}
+		// its own lights on Vibrant Weapons' art: back with its switch on, or with every light of ours off
+		VibrantLights::Apply(vibrant != 0 || LightsOff());
 		const int enbShaders = EnbShadersHere() ? SettingValue(kEnbShaderLights, 0) : 0;
 		if (const auto it = gIndex.find(kEnbShaderClause); it != gIndex.end() && gSettings[it->second].global) {
 			gSettings[it->second].global->value = static_cast<float>(enbShaders);

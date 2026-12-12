@@ -17,7 +17,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 31;
+	inline constexpr int kCount = 33;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -103,6 +103,17 @@ namespace SettingsFileChecks
 		}
 		const auto bigRead = SettingsFile::Whole(folder / "big.ini");
 		SETTINGSFILE_CHECK(bigRead.state == State::kRead && bigRead.text == big);
+		// exactly at the cap: read whole (with the one-byte-over case below, a limit set lower or one byte off fails)
+		{
+			std::ofstream     out(folder / "atcap.ini", std::ios::binary);
+			const std::string block(std::size_t{ 1 } << 20, 'a');
+			for (std::uintmax_t written = 0; written < SettingsFile::kMostBytes; written += block.size()) {
+				out << block;
+			}
+		}
+		const auto atCap = SettingsFile::Whole(folder / "atcap.ini");
+		SETTINGSFILE_CHECK(atCap.state == State::kRead && atCap.text.size() == SettingsFile::kMostBytes);
+		std::filesystem::remove(folder / "atcap.ini", ec);
 		// past the cap: unreadable before anything is allocated, so it is never written over
 		{
 			// plain text one byte past the cap (no zero bytes, which would be refused as no text anyway): only the size can refuse it
@@ -124,6 +135,16 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "lf.ini", "[S]\nA=1\n", false) == 0 && bytesOf(folder / "lf.ini") == "[S]\nA=1\n");
 		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "crlf.ini", "[S]\nA=1\n", true) == 0 && bytesOf(folder / "crlf.ini") == "[S]\r\nA=1\r\n");
 		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "no folder" / "x.ini", "A=1\n", true) != 0);
+		// over a file already there: replaced whole, and no staging file of the write is left beside it
+		{
+			const bool first = SettingsFile::WriteText(folder / "again.ini", "A=1\n", false) == 0;
+			const bool second = SettingsFile::WriteText(folder / "again.ini", "B=2\n", false) == 0;
+			bool       leftover = false;
+			for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+				leftover = leftover || entry.path().filename().wstring().starts_with(L"again.ini.writing.");
+			}
+			SETTINGSFILE_CHECK(first && second && bytesOf(folder / "again.ini") == "B=2\n" && !leftover);
+		}
 		std::filesystem::remove_all(folder, ec);
 	}
 

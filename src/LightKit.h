@@ -206,8 +206,9 @@ namespace LightKit
 		return dh ? dh->GetFormArray<T>() : none;
 	}
 
-	// A 5-byte relative call (opcode E8) is at a_address - checked before a call site inside a game function is wrapped;
-	// when another plugin has rewritten the site, it is left alone and the caller says so in the log.
+	// A 5-byte relative call (opcode E8) is at a_address - checked before a call site inside a game function is wrapped. A site
+	// rewritten into anything but a call is left alone and the caller says so in the log; a call another plugin pointed at its own
+	// code is still a call, and write_call chains to it (its target is the original our thunk calls), so both run.
 	[[nodiscard]] inline bool IsCallAt(std::uintptr_t a_address) noexcept
 	{
 		std::uint8_t opcode = 0;
@@ -217,11 +218,15 @@ namespace LightKit
 
 	namespace Detail
 	{
-		// a shape under it the game draws: nothing culled on the way, and a particle system only while it holds live particles
+		// a shape under it the game draws: nothing culled on the way, and a particle system only while it holds live particles. A
+		// model deeper than the search's bound is not searched to its end: counted as drawn, so a search cut short never puts a light out
 		[[nodiscard]] inline bool ShapeDraws(RE::NiAVObject* a_object, std::size_t a_depth)
 		{
-			if (!a_object || a_object->GetAppCulled() || a_depth > 32) {
+			if (!a_object || a_object->GetAppCulled()) {
 				return false;
+			}
+			if (a_depth > 32) {
+				return true;
 			}
 			if (auto* node = a_object->AsNode()) {
 				for (const auto& child : node->GetChildren()) {
@@ -542,7 +547,8 @@ namespace LightKit
 				const auto isFleshFx = [](const RE::TESFile* a_file) { return a_file && SameText(a_file->GetFilename(), kPlugin); };
 				const bool edited = files && std::ranges::any_of(*files, isFleshFx);
 				bool       wins = isFleshFx(last);
-				for (std::uint32_t i = 0; !wins && last && last->masterPtrs && i < last->masterCount; ++i) {
+				// a patch counts only when FleshFX itself edits this shader too: FleshFX.esp as a master for some other record is no proof
+				for (std::uint32_t i = 0; !wins && edited && last && last->masterPtrs && i < last->masterCount; ++i) {
 					wins = isFleshFx(last->masterPtrs[i]);
 				}
 				const auto& rim = shader->data.edgeEffectColor;

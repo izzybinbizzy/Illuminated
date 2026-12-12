@@ -13,8 +13,12 @@
 
 #include "EnbShaderLightsText.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <sstream>
+#include <string>
 #include <unordered_map>
 
 namespace EnbShaderLights
@@ -26,16 +30,24 @@ namespace EnbShaderLights
 	[[nodiscard]] inline int ValidActors() noexcept
 	{
 		try {
-			const auto      path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini";
-			std::error_code ec;
-			// its ini is a few lines: one past 1 MiB is not read (its own default, the player)
-			if (const auto size = std::filesystem::file_size(path, ec); !ec && size > (std::uintmax_t{ 1 } << 20)) {
+			const auto path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini";
+			// its ini is a few lines: at most 1 MiB and one byte is read, and a file past 1 MiB answers its own default (the player),
+			// however it grew after any earlier look at its size
+			constexpr std::size_t kMost = std::size_t{ 1 } << 20;
+			std::ifstream         in(path);
+			std::string           text(kMost + 1, '\0');
+			in.read(text.data(), static_cast<std::streamsize>(text.size()));
+			// a read that broke off before the end gives the failure default, never a value from part of the file
+			if (in.bad() || (in.fail() && !in.eof())) {
 				return 0;
 			}
-			std::ifstream in(path);
-			const int     mode = EnbShaderLightsText::ValidActors(in);
-			// a read that broke off before the end gives the failure default, never a value from part of the file
-			return in.bad() || (in.fail() && !in.eof()) ? 0 : mode;
+			const auto got = static_cast<std::size_t>(in.gcount());
+			if (got > kMost) {
+				return 0;
+			}
+			text.resize(got);
+			std::istringstream ini(text);
+			return EnbShaderLightsText::ValidActors(ini);
 		} catch (...) {
 			return 0;
 		}
