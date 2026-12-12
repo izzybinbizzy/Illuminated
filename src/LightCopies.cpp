@@ -1042,7 +1042,10 @@ namespace Plugin
 		void InstallHooks()
 		{
 			PlayerUpdate::Install();
-			HandMerge::Install();
+			// on Community Shaders its own shadow system casts our lights' shadows (Light Placer's Shadow rows), so no carrier is moved
+			if (LightingFound() != Lighting::kShaders) {
+				HandMerge::Install();
+			}
 			CasterUpdate::Install();
 			EffectUpdate<RE::ShaderReferenceEffect>::Install();
 			EffectUpdate<RE::ModelReferenceEffect>::Install();

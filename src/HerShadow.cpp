@@ -1,5 +1,6 @@
-// HerShadow.cpp - her hand and staff lights cast their shadow through lights of our own, on every lighting (the shared
+// HerShadow.cpp - off Community Shaders her hand and staff lights cast their shadow through lights of our own (the shared
 // HandMerge.h): Dynamic, a shadow from each lit hand that moves with her arms, or Anchored, one steady shadow from between them.
+// On Community Shaders its own shadow system casts them, from our Light Placer rows marked Shadow.
 // A glowing weapon's light sits at the middle of the weapon, not in the fist at its grip: Light Placer 5.2.0 places our rows' lights
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 
@@ -219,6 +220,10 @@ namespace Plugin
 		} else if (gGlowQueued.exchange(false, std::memory_order_relaxed)) {
 			const std::lock_guard lock(gGlowLock);
 			gGlowQueue.clear();
+		}
+		// on Community Shaders its own shadow system casts the shadows of the lights marked Shadow in our Light Placer files
+		if (LightingFound() == Lighting::kShaders) {
+			return;
 		}
 		// after the weapon glows are placed, so a staff's light is carried from its place this frame
 		static constexpr HandMerge::Mod mod{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf };

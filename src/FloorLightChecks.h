@@ -19,7 +19,7 @@ namespace FloorLightChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 45;
+	inline constexpr int kCount = 49;
 
 	namespace Detail
 	{
@@ -86,17 +86,28 @@ namespace FloorLightChecks
 			FLC(CallTarget(drainBytes, base + kDrain + kDrainCall) == base + kErase);
 		}
 
-		// what a site holds: the game's call (hook it), another plugin's hook outside the exe (chain to it), anything else (leave it)
+		// what a site holds: the game's call (hook it), another plugin's hook outside the exe in live code (chain to it), anything else
+		// (leave it) - a call out of the exe into memory that is not live code is never chained to
 		{
 			using FloorLightMath::Judge;
 			using FloorLightMath::Site;
 			constexpr std::uintptr_t exe = 0x140001000, exeEnd = 0x142000000, erase = 0x1414A83F0;
-			FLC(Judge(erase, erase, exe, exeEnd) == Site::kGame);
-			FLC(Judge(0x7FF812340000, erase, exe, exeEnd) == Site::kChain);
-			FLC(Judge(0x13FFFF000, erase, exe, exeEnd) == Site::kChain);
-			FLC(Judge(0x1414A9000, erase, exe, exeEnd) == Site::kLeave);
-			FLC(Judge(std::nullopt, erase, exe, exeEnd) == Site::kLeave);
-			FLC(Judge(exeEnd, erase, exe, exeEnd) == Site::kChain);
+			FLC(Judge(erase, erase, exe, exeEnd, false) == Site::kGame);
+			FLC(Judge(0x7FF812340000, erase, exe, exeEnd, true) == Site::kChain);
+			FLC(Judge(0x13FFFF000, erase, exe, exeEnd, true) == Site::kChain);
+			FLC(Judge(0x1414A9000, erase, exe, exeEnd, true) == Site::kLeave);
+			FLC(Judge(std::nullopt, erase, exe, exeEnd, true) == Site::kLeave);
+			FLC(Judge(exeEnd, erase, exe, exeEnd, true) == Site::kChain);
+			FLC(Judge(0x7FF812340000, erase, exe, exeEnd, false) == Site::kLeave);
+		}
+
+		// live code: committed and runnable (execute, execute-read, execute-read-write, execute-write-copy); not reserved or freed memory,
+		// not a page that only reads or writes, not a guard or no-access page
+		{
+			using FloorLightMath::LiveCode;
+			FLC(LiveCode(0x1000, 0x20) && LiveCode(0x1000, 0x40) && LiveCode(0x1000, 0x10) && LiveCode(0x1000, 0x80));
+			FLC(!LiveCode(0x2000, 0x20) && !LiveCode(0x10000, 0x01) && !LiveCode(0x1000, 0x04) && !LiveCode(0x1000, 0x02));
+			FLC(!LiveCode(0x1000, 0x20 | 0x100) && !LiveCode(0x1000, 0x01));
 		}
 
 		// only the builds whose sites were read install: 1.5.97, 1.6.1170 and 1.7.104; any other SE / AE build (an older AE, an

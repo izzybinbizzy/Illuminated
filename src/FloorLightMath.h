@@ -66,8 +66,9 @@ namespace FloorLightMath
 	}
 
 	// what a site holds now (the fix's workbook, "The fix" step 3): the game's own call onto the erase (hook it); a call that leaves the
-	// exe (another plugin already hooked that call: hook it too and chain to that plugin's code); anything else (a call to somewhere
-	// else in the exe, a jump, a nop, a build whose site moved) - leave the site alone
+	// exe into live code (another plugin already hooked that call: hook it too and chain to that plugin's code); anything else (a call to
+	// somewhere else in the exe, a jump, a nop, a build whose site moved, a call out of the exe into memory that is not live code) - leave
+	// the site alone
 	enum class Site
 	{
 		kGame,
@@ -75,8 +76,18 @@ namespace FloorLightMath
 		kLeave
 	};
 
+	// a place code may be run from, by what VirtualQuery says of it: committed memory whose protection lets it run, neither a guard page
+	// nor no-access. Another plugin's hook lives in its own image or in SKSE's trampoline (private memory), and neither is ever freed
+	// while the game runs, so a place live when the fix is installed stays live for as long as the fix chains to it
+	[[nodiscard]] constexpr bool LiveCode(std::uint32_t a_state, std::uint32_t a_protect) noexcept
+	{
+		constexpr std::uint32_t kCommit = 0x1000, kExecuteAny = 0xF0, kNoAccess = 0x01, kGuard = 0x100;
+		return a_state == kCommit && (a_protect & kExecuteAny) != 0 && (a_protect & (kNoAccess | kGuard)) == 0;
+	}
+
+	// a_targetLive: LiveCode of the place the call goes to
 	[[nodiscard]] constexpr Site Judge(std::optional<std::uintptr_t> a_target, std::uintptr_t a_erase, std::uintptr_t a_exeBegin,
-		std::uintptr_t a_exeEnd) noexcept
+		std::uintptr_t a_exeEnd, bool a_targetLive) noexcept
 	{
 		if (!a_target) {
 			return Site::kLeave;
@@ -84,7 +95,7 @@ namespace FloorLightMath
 		if (*a_target == a_erase) {
 			return Site::kGame;
 		}
-		return *a_target < a_exeBegin || *a_target >= a_exeEnd ? Site::kChain : Site::kLeave;
+		return (*a_target < a_exeBegin || *a_target >= a_exeEnd) && a_targetLive ? Site::kChain : Site::kLeave;
 	}
 
 	// [first, last) of the lights the game's erase takes: a count equal to the size takes them all, whatever the index (read in the

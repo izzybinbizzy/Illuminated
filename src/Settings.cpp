@@ -83,6 +83,9 @@ namespace Plugin
 		// draws none of ours (the route global held at 0) and every pass treats every config as unlit (Coverage::ModelLit)
 		constexpr std::string_view kLightsOff = "IlluminatedLightsOff";
 		constexpr std::string_view kQuality = "IlluminatedQuality";  // 0 Quality, 1 Performance
+		// the glows on people a spell has hit (lagen hit_glow_switch): a light per burning or frozen person, out on Performance
+		constexpr std::string_view kHitGlows = "IlluminatedHitGlows";
+		const std::string          kHitGlowsClause = LightKit::Lower(kHitGlows);
 		// the strengths beside the main sliders (lagen.STRENGTH_IDS), 25-200 %
 		constexpr std::string_view kExplosionStrength = "IlluminatedExplosionStrength";
 		constexpr std::string_view kStreamStrength = "IlluminatedStreamStrength";
@@ -409,6 +412,9 @@ namespace Plugin
 			if (a_c.global == ConfigText::kArtifactClause) {
 				return (a_artifact ? 1 : 0) == a_c.value;
 			}
+			if (a_c.global == kHitGlowsClause && PerformanceMode()) {
+				return 0 == a_c.value;
+			}
 			const auto it = gIndex.find(a_c.global);
 			return (it == gIndex.end() ? 0 : gSettings[it->second].value.load()) == a_c.value;
 		};
@@ -503,9 +509,12 @@ namespace Plugin
 	void ApplyGlobals()
 	{
 		std::lock_guard l{ gSettingsLock };
+		const bool      lean = PerformanceMode();
 		for (auto& s : gSettings) {
 			if (s.global) {
-				s.global->value = static_cast<float>(s.value.load());
+				// Performance reads the hit glows as switched off; the player's own pick comes back with Quality
+				const bool out = lean && s.id == kHitGlows;
+				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());
 			}
 		}
 		if (gRoute) {

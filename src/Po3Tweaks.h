@@ -7,8 +7,8 @@
 // Fixes/CacheEditorIDs.cpp, Settings.h). Nothing of its code is copied: we call its export the way powerof3's own CLibUtil asks it.
 // It is REQUIRED (rule file 2 rule 19c, requirements over rebuilds): no editor ID keeping of our own exists. Judged ONCE, after the
 // data has loaded: the DLL is loaded, it has the export, its ini leaves Load EditorIDs on, and the export names a known form; when it
-// does not, the log says so and one box at data load names what to install. Native EditorID Fix (Kitsuune, credited) is the other source
-// the box accepts: at its default it keeps every editor ID in its own table and the game's editor-ID map and gives them through its published
+// does not, the log says so and names what to install. Native EditorID Fix (Kitsuune, credited) is the other source
+// accepted: at its default it keeps every editor ID in its own table and the game's editor-ID map and gives them through its published
 // API (NEIF_GetEditorIDLookupState, NEIF_GetEditorID taking the form ID and type by value - the API's facts, none of its code copied); in
 // its native mode the game's own GetFormEditorID answers too. The game-free part, with the off-game tests, is Po3TweaksText.h.
 
@@ -37,10 +37,15 @@ namespace Po3Tweaks
 			return fn;
 		}
 
-		[[nodiscard]] inline bool IniOn()
+		// never throws: an ini that cannot be read counts as the key's own default, on, and the proof form then decides
+		[[nodiscard]] inline bool IniOn() noexcept
 		{
-			std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
-			return Po3TweaksText::LoadsEditorIDs(in);
+			try {
+				std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
+				return Po3TweaksText::LoadsEditorIDs(in);
+			} catch (...) {
+				return true;
+			}
 		}
 
 		// Native EditorID Fix's published API: a form named by its ID and type, the lookup's state (0 none, 1 its own table only, 2-3 native)
@@ -96,14 +101,25 @@ namespace Po3Tweaks
 
 	// at the data-loaded message, before anything reads a form by editor ID: judged once and logged; when Tweaks does not keep them,
 	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement)
-	inline void Judge(std::string_view a_mod)
+	inline void Judge(std::string_view a_mod) noexcept
 	{
-		const auto state = StateNow();
-		if (Po3TweaksText::NamesKept(state)) {
-			SKSE::log::info("{}", Po3TweaksText::Describe(state));
-			return;
+		try {
+			const auto state = StateNow();
+			if (Po3TweaksText::NamesKept(state)) {
+				SKSE::log::info("{}", Po3TweaksText::Describe(state));
+				return;
+			}
+			SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
+		} catch (...) {
+			// the check itself failed: the log still names what to look at, never a silent pass
+			try {
+				SKSE::log::error(
+					"{}: whether editor IDs are kept could not be checked - check that powerofthree's Tweaks (po3_Tweaks.dll, Load EditorIDs "
+					"on in po3_Tweaks.ini) or Native EditorID Fix is installed",
+					a_mod);
+			} catch (...) {
+			}
 		}
-		SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
 	}
 
 	// a form's editor ID: Tweaks' whenever its export is there, else Native EditorID Fix's, else the form's own (the kinds the game keeps),

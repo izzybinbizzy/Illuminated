@@ -21,11 +21,16 @@ namespace EnbShaderLights
 {
 	[[nodiscard]] inline bool Installed() { return REX::W32::GetModuleHandleW(L"po3_ENBLightForEffectShaders") != nullptr; }
 
-	// the characters its ini lets it light: 2 = everyone (its default)
-	[[nodiscard]] inline int ValidActors()
+	// the characters its ini lets it light: 0 the player (its default), 1 and followers, 2 everyone
+	// (called from game work: a path, stream or allocation failure answers its default, never throws into the game)
+	[[nodiscard]] inline int ValidActors() noexcept
 	{
-		std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini");
-		return EnbShaderLightsText::ValidActors(in);
+		try {
+			std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini");
+			return EnbShaderLightsText::ValidActors(in);
+		} catch (...) {
+			return 0;
+		}
 	}
 
 	// a shader it gives a light, by its own test (read before its data-load pass may have run)

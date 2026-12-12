@@ -23,6 +23,7 @@
 
 #include "CreatureSpells.h"
 #include "Fade.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 #include "StaffFired.h"
 #include "StrangeRunes.h"
@@ -1034,6 +1035,8 @@ namespace Plugin
 		host.inverseSquare = []() { return InverseSquare(); };
 		host.lightLimitFix = []() { return LightLimitFix(); };
 		host.strength = [](std::uint32_t a_key) { return RowStrength(a_key); };
+		// on Community Shaders its own shadow system casts a row's shadow (HerShadow.cpp carries none there)
+		host.rowShadow = []() { return LightingFound() == Lighting::kShaders && (SpellShadowKinds() & HandMerge::kStreams) != 0; };
 		StreamRows::Install(host);
 		StreamRows::Claim(gRows);
 		NoteProjectileItems();

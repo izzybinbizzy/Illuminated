@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -89,6 +90,14 @@ namespace FloorLightFix
 			return bytes;
 		}
 
+		// the place a call goes to is code that may run now (FloorLightMath::LiveCode, read off VirtualQuery)
+		[[nodiscard]] bool LiveCodeAt(std::optional<std::uintptr_t> a_at) noexcept
+		{
+			REX::W32::MEMORY_BASIC_INFORMATION info{};
+			return a_at && REX::W32::VirtualQuery(reinterpret_cast<const void*>(*a_at), &info, sizeof(info)) == sizeof(info) &&
+			       FloorLightMath::LiveCode(info.state, info.protect);
+		}
+
 		template <std::size_t N>
 		void Write(SKSE::Trampoline& a_trampoline, const SitePlan& a_site)
 		{
@@ -141,11 +150,11 @@ namespace FloorLightFix
 			for (std::size_t i = 0; i < count; ++i) {
 				auto&      site = sites[i];
 				const auto target = FloorLightMath::CallTarget(ReadCall(site.at), site.at);
-				site.state = FloorLightMath::Judge(target, erase, text.address(), text.address() + text.size());
+				site.state = FloorLightMath::Judge(target, erase, text.address(), text.address() + text.size(), LiveCodeAt(target));
 				site.target = target.value_or(0);
 				if (site.state == FloorLightMath::Site::kLeave) {
 					// a build whose site moved, or a call the game does not make there: nothing is written by halves
-					SKSE::log::warn("Floor Light Fix not installed on {}: {} does not hold the call onto the erase this fix was written for",
+					SKSE::log::warn("Floor Light Fix not installed on {}: {} does not hold the call onto the erase this fix was written for, or another plugin's hook of it in live code",
 						game.string("."), site.name);
 					return;
 				}
