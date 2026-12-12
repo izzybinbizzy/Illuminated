@@ -174,7 +174,8 @@ namespace Plugin
 					}
 					SetSetting(i, static_cast<int>(std::lround(std::clamp(*v, -1.0e9, 1.0e9))));  // a hostile number never overflows the int
 					const auto now = SettingJson(settings[i]);
-					DevBenchGlue::Emit("illuminated.settingChanged", json{ { "id", settings[i].id }, { "ini", settings[i].ini }, { "value", settings[i].value.load() } });
+					DevBenchGlue::Emit("illuminated.settingChanged",
+						[&] { return json{ { "id", settings[i].id }, { "ini", settings[i].ini }, { "value", settings[i].value.load() } }; });
 					return json{ { "ok", true }, { "setting", now }, { "note", "applied to the lights at the next frame" } };
 				}
 			}

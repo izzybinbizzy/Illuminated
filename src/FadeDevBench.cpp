@@ -220,7 +220,7 @@ namespace Fade
 
 	void RulesLoaded()
 	{
-		DevBenchGlue::Emit(Mod::kDevBenchRulesEvent, RulesNow());
+		DevBenchGlue::Emit(Mod::kDevBenchRulesEvent, [] { return RulesNow(); });
 	}
 
 	void OfferToDevBench()

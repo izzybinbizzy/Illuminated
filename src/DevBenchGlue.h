@@ -22,6 +22,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <string>
 #include <utility>
 
@@ -165,6 +166,19 @@ namespace DevBenchGlue
 		try {
 			if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
 				devbench->EmitEvent(a_topic, Dump(a_payload).c_str());
+		} catch (...) {
+		}
+	}
+
+	// the same with the payload made inside the guard, and only when DevBench is there: a_make returns the json, and a payload that
+	// cannot be made (no memory) drops the event, never ends the caller
+	template <class Make>
+		requires std::is_invocable_r_v<json, Make>
+	inline void Emit(const char* a_topic, Make&& a_make) noexcept
+	{
+		try {
+			if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
+				devbench->EmitEvent(a_topic, Dump(std::forward<Make>(a_make)()).c_str());
 		} catch (...) {
 		}
 	}

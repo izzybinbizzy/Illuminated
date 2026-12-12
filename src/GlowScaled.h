@@ -76,7 +76,9 @@ namespace Glow
 			} else if (watch != Watch::kFollow && (a_frame == 0 || a_frame != quietFrame)) {
 				// a loop writes every frame: frames that only give our own write back mean it ended. A probe keeps the base it followed;
 				// a hold takes the last value read only when it was the owner's one steady write, never a last loop sample (its ratio
-				// to our write was the loop's own); a collapse hold the votes never confirmed keeps the value it held
+				// to our write was the loop's own); a collapse hold the votes never confirmed keeps the value it held. What the numbers
+				// cannot tell apart: an owner's one write that lands inside the loop's band and then stops reads as the loop's last
+				// sample, so the held base stays until the owner writes again
 				quietFrame = a_frame;
 				if (++quiet >= kQuietReads) {
 					if (watch == Watch::kProbe) {

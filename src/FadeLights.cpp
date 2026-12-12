@@ -1667,6 +1667,9 @@ namespace Fade
 		auto*       data = a_effect->effectShaderData;
 		data->fillColor.alpha = std::clamp(seen.fill.Apply(data->fillColor.alpha, k), 0.0f, 1.0f);
 		data->rimColor.alpha = std::clamp(seen.rim.Apply(data->rimColor.alpha, k), 0.0f, 1.0f);
+		// as clamped: our own write, never read back as another's (Restore then gives the base back)
+		seen.fill.written = data->fillColor.alpha;
+		seen.rim.written = data->rimColor.alpha;
 		// ENB Lights For Effect Shaders lights a glow through a particle add-on; ENB's light follows the particles' size, late
 		// and only once they are small (measured), so the size falls with the cube of the fade
 		if (!seen.enbSearched) {
