@@ -1,6 +1,6 @@
-// HerShadow.cpp - off Community Shaders her hand and staff lights cast their shadow through lights of our own (the shared
-// HandMerge.h): Dynamic, a shadow from each lit hand that moves with her arms, or Anchored, one steady shadow from between them.
-// On Community Shaders its own shadow system casts them, from our Light Placer rows marked Shadow.
+// HerShadow.cpp - her hand and staff lights cast their shadow through lights of our own (the shared HandMerge.h): Dynamic, a
+// shadow from each lit hand that moves with her arms, or Anchored, one steady shadow from between them. On Community Shaders with
+// Light Placer its own shadow system casts them instead, from our Light Placer rows marked Shadow.
 // A glowing weapon's light sits at the middle of the weapon, not in the fist at its grip: Light Placer 5.2.0 places our rows' lights
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 

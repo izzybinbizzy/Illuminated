@@ -171,16 +171,17 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			if (a_s.id == kPulseShapesId || (a_s.id == kDynamicLightingId && SettingValue(kPulseShapesId, -1) >= 0)) {
-				if (a_s.id == kDynamicLightingId) {
+			const auto is = [&a_s](std::string_view a_id) { return LightKit::SameText(a_s.id, a_id); };
+			if (is(kPulseShapesId) || (is(kDynamicLightingId) && SettingValue(kPulseShapesId, -1) >= 0)) {
+				if (is(kDynamicLightingId)) {
 					DrawDynamicLighting(a_s);
 				}
 				ImGuiMCP::PopID();
 				return;
 			}
 			// on Community Shaders with Light Placer its own shadows cast from each hand: Dynamic only, the style cannot change it
-			const bool csShadows = LightingFound() == Lighting::kShaders && !RecordRoute();
-			const bool greyed = (a_s.id == kYieldENBId && !YieldUsable()) || (a_s.id == kHandShadowsId && (!HandAndStaffShadows() || csShadows));
+			const bool csStyle = is(kHandShadowsId) && LightingFound() == Lighting::kShaders && !RecordRoute();
+			const bool greyed = (is(kYieldENBId) && !YieldUsable()) || (is(kHandShadowsId) && (!HandAndStaffShadows() || csStyle));
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
 				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however
@@ -207,7 +208,8 @@ namespace Plugin
 						tips.push_back(T(t.c_str()));
 					}
 				}
-				int v = a_s.value.load();
+				// the style shows what is drawn there (Dynamic), not a saved pick it cannot honor
+				int v = csStyle ? 0 : a_s.value.load();
 				if (ChoiceCombo(T(a_s.label.c_str()), v, items, tips)) {
 					SetSetting(a_index, v);
 				}

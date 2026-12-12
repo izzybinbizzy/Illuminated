@@ -1039,6 +1039,15 @@ namespace Plugin
 		host.rowShadow = []() {
 			return LightingFound() == Lighting::kShaders && !RecordRoute() && (SpellShadowKinds() & HandMerge::kStreams) != 0;
 		};
+		// her own rows first; a creature's casts no shadow of ours, as the carrier never gave it one (HandMerge::KindByOwner)
+		host.seatRank = [](RE::TESObjectREFR* a_ref) {
+			const auto* proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
+			const auto  shooter = proj ? proj->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			if (shooter && CreatureSpells::IsCreature(shooter->As<RE::Actor>())) {
+				return -1;
+			}
+			return shooter && shooter->IsPlayerRef() ? 0 : 1;
+		};
 		StreamRows::Install(host);
 		StreamRows::Claim(gRows);
 		NoteProjectileItems();

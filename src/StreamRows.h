@@ -53,6 +53,7 @@ namespace StreamRows
 		bool (*oldCarrier)(const char* a_module, RE::FormID){ nullptr };  // an older plugin with no export still draws this beam
 		float (*strength)(std::uint32_t){ nullptr };                      // a row's own strength by its recipe's strengthKey, 1 = as made
 		bool (*rowShadow)(){ nullptr };                                   // one light of a row casts its shadow, laid mid-row (two rows at most per carrier)
+		int (*seatRank)(RE::TESObjectREFR*){ nullptr };                   // a row's place for a shadow seat by its projectile: below 0 none, 0 the player's (first), higher after; none = 1
 	};
 
 	void                           Install(const Host& a_host);                           // data load, once, before Claim: the Load3D / Release3D hooks on bolts, flames and cones

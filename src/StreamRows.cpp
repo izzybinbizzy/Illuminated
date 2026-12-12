@@ -469,9 +469,12 @@ namespace StreamRows
 				}
 				live.resting = rests;
 				if (rests) {
+					// dark at the hand, as a spare light rests, never left out along the old path
 					for (auto& bs : live.lights) {
 						if (auto* light = bs ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr) {
 							Dress(light, rec->second.color, 0.0f, 1.0f, isl);
+							light->local.translate = {};
+							light->Update(update);
 						}
 					}
 					continue;
@@ -689,8 +692,39 @@ namespace StreamRows
 			}
 		}
 
+		// a row's place in the queue for a seat (Host::seatRank): below 0 none, 0 the player's, higher after
+		int SeatRank(const Live& a_live) { return gHost.seatRank ? gHost.seatRank(a_live.beam.get()) : 1; }
+
+		// a row's seat given back in place, a plain light for the shadow one, so its room is never taken by another row meanwhile; only
+		// when the plain light cannot hang is the shadow light taken off alone and the row left short for the top-up. gLiveLock held.
+		void Unseat(Live& a_live, RE::ShadowSceneNode* a_scene, bool a_isl)
+		{
+			if (a_live.shadow < a_live.lights.size()) {
+				auto*      node = a_live.root && a_live.root->parent ? a_live.root->AsNode() : nullptr;
+				const auto rec = gRows.find(a_live.base);
+				auto*      plain = node && rec != gRows.end() ? HangRowLight(node, a_scene, rec->second.color, a_isl, false) : nullptr;
+				TakeRowLight(a_scene, a_live.lights[a_live.shadow]);
+				if (plain) {
+					a_live.lights[a_live.shadow].reset(plain);
+				} else {
+					a_live.lights.erase(a_live.lights.begin() + static_cast<std::ptrdiff_t>(a_live.shadow));
+					gRowLights -= (std::min)(gRowLights, std::size_t{ 1 });
+					gShort = true;
+					gRoomFreed.store(true, std::memory_order_relaxed);  // the top-up hangs its plain light next frame
+					// a row left with no light starts over as dark: its first lit pass after the top-up asks for a seat again
+					if (a_live.lights.empty()) {
+						a_live.seatRest = true;
+						a_live.resting = true;
+					}
+				}
+			}
+			a_live.shadow = kNoShadow;
+			gRowShadows -= (std::min)(gRowShadows, std::size_t{ 1 });
+		}
+
 		// the row-shadow seats given out again by swapping one light of a row in place, so its count and layout stay as they are: a row
-		// settled dark (or every row, the switch off) gives its seat back, a lit row takes a free one. Main thread.
+		// settled dark (or every row, the switch off, or one the host ranks out) gives its seat back, a lit row takes a free one - the
+		// player's rows first, and one of hers takes a seat another caster's row holds. Main thread.
 		void SeatRows(bool a_event)
 		{
 			auto* scene = LightKit::Scene();
@@ -707,43 +741,35 @@ namespace StreamRows
 					if (a_event) {
 						live.seatTries = 0;
 					}
-					if (live.shadow == kNoShadow || (on && !live.seatRest)) {
-						continue;
+					if (live.shadow != kNoShadow && (!on || live.seatRest || SeatRank(live) < 0)) {
+						Unseat(live, scene, isl);
 					}
-					// given back in place, a plain light for the shadow one, so its room is never taken by another row meanwhile; only when
-					// the plain light cannot hang is the shadow light taken off alone and the row left short for the top-up
-					if (live.shadow < live.lights.size()) {
-						auto*      node = live.root && live.root->parent ? live.root->AsNode() : nullptr;
-						const auto rec = gRows.find(live.base);
-						auto*      plain = node && rec != gRows.end() ? HangRowLight(node, scene, rec->second.color, isl, false) : nullptr;
-						TakeRowLight(scene, live.lights[live.shadow]);
-						if (plain) {
-							live.lights[live.shadow].reset(plain);
-						} else {
-							live.lights.erase(live.lights.begin() + static_cast<std::ptrdiff_t>(live.shadow));
-							gRowLights -= (std::min)(gRowLights, std::size_t{ 1 });
-							gShort = true;
-							gRoomFreed.store(true, std::memory_order_relaxed);  // the top-up hangs its plain light next frame
-							// a row left with no light starts over as dark: its first lit pass after the top-up asks for a seat again
-							if (live.lights.empty()) {
-								live.seatRest = true;
-								live.resting = true;
-							}
-						}
-					}
-					live.shadow = kNoShadow;
-					gRowShadows -= (std::min)(gRowShadows, std::size_t{ 1 });
 				}
+				std::vector<std::pair<int, Live*>> wanting;
 				for (auto& [root, live] : gLive) {
-					if (!on || gRowShadows >= kMostRowShadows) {
-						break;
-					}
-					auto*      node = live.root && live.root->parent ? live.root->AsNode() : nullptr;
-					const auto rec = gRows.find(live.base);
-					if (live.shadow != kNoShadow || live.seatRest || live.resting || live.seatTries >= kSeatTries || live.lights.empty() || !node ||
-						rec == gRows.end()) {
+					const bool hung = live.root && live.root->parent && live.root->AsNode() && gRows.contains(live.base);
+					if (!on || live.shadow != kNoShadow || live.seatRest || live.resting || live.seatTries >= kSeatTries || live.lights.empty() ||
+						!hung) {
 						continue;
 					}
+					if (const int rank = SeatRank(live); rank >= 0) {
+						wanting.emplace_back(rank, &live);
+					}
+				}
+				std::ranges::stable_sort(wanting, {}, &std::pair<int, Live*>::first);
+				for (auto& [rank, want] : wanting) {
+					if (gRowShadows >= kMostRowShadows) {
+						const auto held = rank != 0 ? gLive.end() : std::ranges::find_if(gLive, [](auto& a_e) {
+							return a_e.second.shadow != kNoShadow && SeatRank(a_e.second) != 0;
+						});
+						if (held == gLive.end()) {
+							break;
+						}
+						Unseat(held->second, scene, isl);
+					}
+					auto&      live = *want;
+					auto*      node = live.root->AsNode();
+					const auto rec = gRows.find(live.base);
 					const auto at = live.lights.size() / 2;
 					if (auto* bs = HangRowLight(node, scene, rec->second.color, isl, true)) {
 						TakeRowLight(scene, live.lights[at]);
