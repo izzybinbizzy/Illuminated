@@ -183,17 +183,18 @@ namespace Translation
 		// that shared table crashed a player's start (Nexus "Random CTD on Startup" 2026-12-09: Translation.h:214, BSTHashMap.h:504,
 		// an entry's next pointer read 0xDEADBEEF - freed memory inside the game's table). A key written twice keeps its first line,
 		// as the game's table keeps the first
-		inline void ReadInto(const std::string& a_path, std::unordered_map<std::string, std::string>& a_out)
+		// -> false when the file could not be opened again or holds no UTF-16 mark now (it changed since it was looked for)
+		[[nodiscard]] inline bool ReadInto(const std::string& a_path, std::unordered_map<std::string, std::string>& a_out)
 		{
 			RE::BSResourceNiBinaryStream file{ a_path };
 			if (!file.good() || !file.stream || static_cast<std::uint64_t>(file.stream->totalSize) > (std::uint64_t{ 8 } << 20)) {
-				return;
+				return false;
 			}
 			std::uint16_t unit = 0;
 			std::uint64_t got = 0;
 			file.stream->DoRead(&unit, sizeof(unit), got);
 			if (got != sizeof(unit) || unit != 0xFEFF) {
-				return;
+				return false;
 			}
 			// no more units are read than the file holds: a read that fails without lowering its count still ends the file
 			std::uint64_t left = static_cast<std::uint64_t>(file.stream->totalSize) / sizeof(unit) - 1;
@@ -212,7 +213,7 @@ namespace Translation
 					line.push_back(static_cast<wchar_t>(unit));
 				}
 				if (line.empty()) {
-					return;
+					return true;
 				}
 				if (line.size() < 4 || line.front() != L'$') {
 					continue;
@@ -252,7 +253,9 @@ namespace Translation
 				}
 				if (readable && !name.empty()) {
 					std::unordered_map<std::string, std::string> file;
-					ReadInto(path, file);
+					if (!ReadInto(path, file)) {
+						SKSE::log::warn("translation: {} could not be opened again to be read - the menu stays English", path);
+					}
 					auto&           s = Get();
 					std::lock_guard g{ s.lock };
 					s.file = std::move(file);
@@ -420,7 +423,16 @@ namespace Translation
 		}
 		try {
 			a_work();
+		} catch (const std::exception& e) {
+			try {
+				SKSE::log::warn("translation: a menu registration failed ({}) - its page keeps its English name", e.what());
+			} catch (...) {
+			}
 		} catch (...) {
+			try {
+				SKSE::log::warn("translation: a menu registration failed - its page keeps its English name");
+			} catch (...) {
+			}
 		}
 	}
 

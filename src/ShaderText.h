@@ -41,12 +41,21 @@ namespace ShaderText
 			if (a_expr.empty()) {
 				return Cond::kMaybe;
 			}
-			for (const char c : a_expr) {
-				if (c < '0' || c > '9') {
+			// a plain number as the compiler takes one: decimal or 0x hexadecimal, with an optional u / l suffix
+			while (!a_expr.empty() && (a_expr.back() == 'u' || a_expr.back() == 'U' || a_expr.back() == 'l' || a_expr.back() == 'L')) {
+				a_expr.remove_suffix(1);
+			}
+			const bool hex = a_expr.size() > 2 && a_expr[0] == '0' && (a_expr[1] == 'x' || a_expr[1] == 'X');
+			const auto digits = hex ? a_expr.substr(2) : a_expr;
+			if (digits.empty()) {
+				return Cond::kMaybe;
+			}
+			for (const char c : digits) {
+				if (hex ? std::isxdigit(static_cast<unsigned char>(c)) == 0 : (c < '0' || c > '9')) {
 					return Cond::kMaybe;
 				}
 			}
-			return a_expr.find_first_not_of('0') == std::string_view::npos ? Cond::kFalse : Cond::kTrue;
+			return digits.find_first_not_of('0') == std::string_view::npos ? Cond::kFalse : Cond::kTrue;
 		}
 
 		struct Frame
@@ -156,6 +165,9 @@ namespace ShaderText
 					live = false;
 				} else if (word("endif") && !frames.empty()) {
 					frames.pop_back();
+					live = false;
+				} else if (word("include")) {
+					// a header's name (<...> or "...") is a file, never an identifier of the code
 					live = false;
 				}
 			}

@@ -34,8 +34,9 @@ namespace EnbShaderLights
 			// its ini is a few lines: at most 1 MiB and one byte is read, and a file past 1 MiB answers its own default (the player),
 			// however it grew after any earlier look at its size
 			constexpr std::size_t kMost = std::size_t{ 1 } << 20;
-			std::ifstream         in(path);
-			std::string           text(kMost + 1, '\0');
+			// binary, so the count is the file's own bytes (text mode folds every CR LF pair into one)
+			std::ifstream in(path, std::ios::binary);
+			std::string   text(kMost + 1, '\0');
 			in.read(text.data(), static_cast<std::streamsize>(text.size()));
 			// a read that broke off before the end gives the failure default, never a value from part of the file
 			if (in.bad() || (in.fail() && !in.eof())) {

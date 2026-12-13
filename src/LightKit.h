@@ -225,22 +225,24 @@ namespace LightKit
 			if (!a_object || a_object->GetAppCulled()) {
 				return false;
 			}
-			if (a_depth > 32) {
-				return true;
-			}
-			if (auto* node = a_object->AsNode()) {
-				for (const auto& child : node->GetChildren()) {
-					if (ShapeDraws(child.get(), a_depth + 1)) {
-						return true;
-					}
-				}
-				return false;
-			}
 			if (auto* particles = a_object->AsParticlesGeom()) {
 				const auto& data = particles->GetParticlesRuntimeData().particleData;
 				return data && data->GetActiveVertexCount() > 0;
 			}
-			return a_object->AsGeometry() != nullptr;
+			auto* node = a_object->AsNode();
+			if (!node) {
+				return a_object->AsGeometry() != nullptr;
+			}
+			// the bound cuts only a descent: the object at it was judged above like any other
+			if (a_depth >= 32) {
+				return true;
+			}
+			for (const auto& child : node->GetChildren()) {
+				if (ShapeDraws(child.get(), a_depth + 1)) {
+					return true;
+				}
+			}
+			return false;
 		}
 	}
 
@@ -251,14 +253,12 @@ namespace LightKit
 	{
 		std::size_t depth = 0;
 		const auto* up = a_3d ? a_3d->parent : nullptr;
-		for (; up && depth < 64; up = up->parent, ++depth) {
+		// a chain past the bound (deeper than any skeleton, or a broken one) is counted as shown, as ShapeDraws counts a cut search:
+		// a look cut short never puts a light out
+		for (; up && depth < 256; up = up->parent, ++depth) {
 			if (up->GetAppCulled()) {
 				return false;
 			}
-		}
-		// a chain longer than the bound is not known to be shown
-		if (up) {
-			return false;
 		}
 		return Detail::ShapeDraws(a_3d, 0);
 	}

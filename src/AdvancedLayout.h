@@ -126,7 +126,9 @@ namespace AdvancedLayout
 	}
 
 	// the whole file. a_version is the file version a reader checks (it sits on the title line)
-	[[nodiscard]] inline std::string Render(std::string_view a_mod, std::string_view a_customName, int a_version, const std::vector<Row>& a_rows)
+	// a_resetNote: the mod's own lines under TO RESET A VALUE (its presets), each line as it is shown; none for most mods
+	[[nodiscard]] inline std::string Render(std::string_view a_mod, std::string_view a_customName, int a_version, const std::vector<Row>& a_rows,
+		std::string_view a_resetNote = {})
 	{
 		const std::string  bar = "; " + std::string(kWidth - 2, '=');
 		const std::string  rule = "; " + std::string(kWidth - 2, '-');
@@ -144,8 +146,13 @@ namespace AdvancedLayout
 		  << ";\n"
 		  << ";  TO RESET A VALUE: delete its line, or the whole file, and the default\n"
 		  << ";  comes back - unless the Custom file (below) sets it: take the line out\n"
-		  << ";  there too.\n"
-		  << ";\n"
+		  << ";  there too.\n";
+		for (std::string_view note = a_resetNote; !note.empty();) {
+			const auto cut = note.find('\n');
+			t << ";  " << note.substr(0, cut) << "\n";
+			note = cut == std::string_view::npos ? std::string_view{} : note.substr(cut + 1);
+		}
+		t << ";\n"
 		  << ";  TO KEEP CHANGES THROUGH UPDATES: an update replaces this file. Put\n"
 		  << ";  only the changed lines, under their [Section], in a file of their own\n"
 		  << ";  beside this one:\n"

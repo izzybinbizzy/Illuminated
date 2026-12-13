@@ -198,9 +198,9 @@ namespace GameLighting
 				// read whole or not is what counts here: the word itself is not asked of the add-on; one gone since the look is absent
 				std::string text;
 				const auto  read = Detail::ReadWhole(addOn, text);
-				// an empty file draws nothing: no add-on (a UTF-8 mark alone is empty too)
-				const std::string_view body = std::string_view(text).starts_with("\xEF\xBB\xBF") ? std::string_view(text).substr(3) : std::string_view(text);
-				out.shaderAddOn = read == Detail::Read::kWhole && !body.empty();
+				// a file with no code draws nothing: no add-on (empty, a UTF-8 mark alone, only comments or a branch the compiler leaves out)
+				const auto code = ShaderText::Code(text);
+				out.shaderAddOn = read == Detail::Read::kWhole && code.find_first_not_of(" \t\n\r\f\v") != std::string::npos;
 				shaderUnread = shaderUnread || read == Detail::Read::kUnread;
 			}
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
@@ -229,15 +229,16 @@ namespace GameLighting
 
 	[[nodiscard]] inline Lines Describe(const Found& a_found)
 	{
-		const bool leftover = (a_found.enbFilesLeft && !a_found.enb && !a_found.communityShaders) ||
-		                      ((a_found.shaderAddOn || a_found.shaderInLightLimitFix) && !a_found.communityShaders);
+		// each leftover is named on the files it is about: ENB settings with no ENB running, shader files with no Community Shaders
+		const bool enbLeft = a_found.enbFilesLeft && !a_found.enb && !a_found.communityShaders;
+		const bool shaderLeft = (a_found.shaderAddOn || a_found.shaderInLightLimitFix) && !a_found.communityShaders;
 		Lines      out;
 		out.info = std::format(
-			"lighting: {} (found by itself - CommunityShaders.dll {}, inverse square shader {}, in Light Limit Fix {}, ENB running {}, "
+			"lighting: {} (found by itself - CommunityShaders.dll {}, inverse square shader {}, in Light Limit Fix {}{}, ENB running {}, "
 			"ENB settings in the game folder {}{}); lights drawn {}",
 			Name(a_found.lighting), a_found.communityShaders ? "loaded" : "not loaded", a_found.shaderAddOn ? "installed" : "not installed",
-			a_found.shaderInLightLimitFix ? "yes" : "no", a_found.enb ? "yes" : "no", a_found.enbFilesLeft ? "yes" : "no",
-			leftover ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain");
+			a_found.shaderInLightLimitFix ? "yes" : "no", shaderLeft ? " - left over, not used" : "", a_found.enb ? "yes" : "no",
+			a_found.enbFilesLeft ? "yes" : "no", enbLeft ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain");
 		if (!a_found.shadersRead) {
 			out.warnings.emplace_back("lighting: the game folder or a shader file in it could not be read - a file that could not be read counts as not there");
 		}

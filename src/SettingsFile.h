@@ -6,8 +6,9 @@
 // A file saved as UTF-16 (Notepad's "Unicode") is text like any other: it is turned into UTF-8 and read, and the next save writes
 // it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Windows-1252). A file marked
 // as UTF-8 with bytes that are not UTF-8 (a Windows quote pasted into a note) is damaged: read, each such byte as U+FFFD, so its
-// values hold, and never written over that session. A file of any size is read; when the memory for it cannot be had, that is the
-// reason given. Every write goes through WriteText, which names the cause of a write that failed.
+// values hold, and never written over that session. A file of up to 16 MB is read (one larger is no settings file: unreadable, left
+// as it is); when the memory for it cannot be had, that is the reason given. Every write goes through WriteText, which names the
+// cause of a write that failed.
 // A plugin that gets kUnreadable or kDamaged (Unreadable()) says so once and does not save that session. Game-free, tested off the
 // game (SettingsFileChecks.h).
 
@@ -340,8 +341,9 @@ namespace SettingsFile
 	// a text written whole through the C runtime's own file, so a step that fails hands back its cause (a full disk, no
 	// permission) for the log, where a stream says only that it failed: 0, or the cause of the first step that failed (EIO when
 	// the runtime gave none). a_lineEnds: text mode, each line end two bytes on the disk as Notepad writes; else the bytes as
-	// they are. The Illuminated Core Framework's way (its Kernel.cpp WriteText)
-	[[nodiscard]] inline int WriteText(const std::filesystem::path& a_path, std::string_view a_text, bool a_lineEnds)
+	// they are. a_replace false: put in place only while no file has that name (a file made meanwhile is never written over; the
+	// cause is then that it exists). The Illuminated Core Framework's way (its Kernel.cpp WriteText)
+	[[nodiscard]] inline int WriteText(const std::filesystem::path& a_path, std::string_view a_text, bool a_lineEnds, bool a_replace = true)
 	{
 		// written beside it first and put in its place only once closed whole: a full disk or a failed close leaves the old file as it
 		// was, never emptied
@@ -371,7 +373,13 @@ namespace SettingsFile
 			cause = errno != 0 ? errno : EIO;
 		}
 		std::error_code ec;
-		if (cause == 0) {
+		if (cause == 0 && !a_replace) {
+			// the C runtime's rename never replaces a file that is there
+			errno = 0;
+			if (_wrename(temp.c_str(), a_path.c_str()) != 0) {
+				cause = errno != 0 ? errno : EIO;
+			}
+		} else if (cause == 0) {
 			std::filesystem::rename(temp, a_path, ec);
 			if (ec) {
 				// the replace's own cause where it maps to one (no permission, a file held open), else EIO

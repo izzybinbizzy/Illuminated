@@ -15,7 +15,7 @@ namespace NoteRingChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 16;
+	inline constexpr int kCount = 18;
 
 #define NOTERING_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -143,6 +143,23 @@ namespace NoteRingChecks
 			const bool lostAgain = ring.Drain([&](std::uint64_t a_note) { second.push_back(a_note); });
 			NOTERING_CHECK((lost && first == std::vector<std::uint64_t>{ 1, 6, 3, 4 }));
 			NOTERING_CHECK((!lostAgain && second == std::vector<std::uint64_t>{ 5 }));
+		}
+		// a taker that throws on one note: that note is told as lost, the drain goes on to the next, and nothing is left behind
+		{
+			NoteRing<4>                ring;
+			std::vector<std::uint64_t> got;
+			ring.Note(1);
+			ring.Note(2);
+			const bool                 lost = ring.Drain([&](std::uint64_t a_note) {
+				if (a_note == 1) {
+					throw 1;
+				}
+				got.push_back(a_note);
+			});
+			std::vector<std::uint64_t> after;
+			const bool                 lostAgain = ring.Drain([&](std::uint64_t a_note) { after.push_back(a_note); });
+			NOTERING_CHECK((lost && got == std::vector<std::uint64_t>{ 2 }));
+			NOTERING_CHECK((!lostAgain && after.empty()));
 		}
 	}
 

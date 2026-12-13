@@ -96,23 +96,26 @@ namespace Glow
 			return v;
 		}
 
-		// the base Apply would go on to use if it were given a_current now, in every watch state (ReachCutoffFactor needs it before the write)
-		[[nodiscard]] float BaseFor(float a_current) const noexcept
+		// the base Apply would go on to use if it were given a_current now, in every watch state (ReachCutoffFactor needs it before the write).
+		// a_frame: the frame number the Apply that follows is given, so a read it would not count is not counted here either
+		[[nodiscard]] float BaseFor(float a_current, std::uint32_t a_frame = 0) const noexcept
 		{
 			Scaled next = *this;
-			(void)next.Apply(a_current, 1.0f);
+			(void)next.Apply(a_current, 1.0f, a_frame);
 			return next.base;
 		}
 
 		[[nodiscard]] bool Written() const noexcept { return touched; }
 
 		// the owner's own value moved by a_ratio from outside (the Brightness slider): every base kept moves with it - the one in use,
-		// a probe's base from before the drift and a collapse hold's - so a later verdict never gives back the old brightness
+		// a probe's base from before the drift, a collapse hold's and the owner's last write a quiet end may adopt - so a later verdict
+		// never gives back the old brightness
 		void Rebase(float a_ratio) noexcept
 		{
 			base *= a_ratio;
 			driftFrom *= a_ratio;
 			restoreTo *= a_ratio;
+			follow *= a_ratio;
 		}
 
 		// what to put back when we let go: our base if the value still holds our write, else leave it
@@ -224,6 +227,9 @@ namespace Glow
 				}
 				break;
 			case Watch::kFrozen:
+				// held, votes that land neither on an echo of our dither nor on the loop's place let go: an owner's own wave after the loop
+				// gives them. What the votes cannot tell from it: a loop whose other scaler's factor jumps by more than the dither every frame
+				// (0.8, 0.9, 0.8 ...) gives the same votes, and is let go too
 				if (OwnerSeen() || OwnerShown()) {
 					Leave(a_current);  // the read-back stopped following our writes: the value read is the owner's
 				} else if (restorePending && votes >= kProbeFrames && LoopShown()) {
