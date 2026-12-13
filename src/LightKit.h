@@ -473,18 +473,18 @@ namespace LightKit
 	}
 
 	// Off the scene by its NiLight, the engine's own removal: a light Open Shaders' Promote made a shadow caster stays when removed
-	// by its BSLight. One still in the add queue, which the lookup by NiLight does not search, goes by its BSLight. Main thread.
+	// by its BSLight. One still in the add queue, which the lookup by NiLight does not search, goes by its BSLight. Main thread. The
+	// scene's light-queue lock is held over the look and the removal: every writer of the scene's lists takes it first (AddLight, the
+	// light pass, the queue processing - Signatures 106326 +0x94, 106335 +0x29, 106336), it is reentrant, so the removal takes it again
+	// on this thread, and no other thread moves the light from the queue into a list between the two
 	inline void TakeOff(RE::ShadowSceneNode* a_scene, const RE::NiPointer<RE::BSLight>& a_bs)
 	{
 		if (!a_scene || !a_bs) {
 			return;
 		}
-		bool queued = false;
-		{
-			auto&                     data = a_scene->GetRuntimeData();
-			const RE::BSSpinLockGuard guard(data.lightQueueLock);
-			queued = std::ranges::any_of(data.lightQueueAdd, [&](const RE::NiPointer<RE::BSLight>& a_one) { return a_one.get() == a_bs.get(); });
-		}
+		auto&                     data = a_scene->GetRuntimeData();
+		const RE::BSSpinLockGuard guard(data.lightQueueLock);
+		const bool                queued = std::ranges::any_of(data.lightQueueAdd, [&](const RE::NiPointer<RE::BSLight>& a_one) { return a_one.get() == a_bs.get(); });
 		if (auto* light = a_bs->light.get(); light && !queued) {
 			a_scene->RemoveLight(light);
 		} else {

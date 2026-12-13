@@ -1432,8 +1432,6 @@ namespace ImGuiMCP {
 
     public:
         ImGuiTextFilter(const char* default_filter = "") { data = Create(default_filter); }
-        ImGuiTextFilter(const ImGuiTextFilter&) = delete;
-        ImGuiTextFilter& operator=(const ImGuiTextFilter&) = delete;
         ~ImGuiTextFilter() { Destroy(); }
         inline bool Draw(const char* label = "Filter (inc,-exc)", float width = 0.0f) {
             using func_t = bool (*)(Data*, const char*, float);
@@ -7378,9 +7376,8 @@ namespace ImGuiMCP {
         func_t func = GetMenuFrameworkFunction<func_t>("igImFormatStringV");
         va_list args;
         va_start(args, fmt);
-        const int written = func(buf, buf_size, fmt, args);
+        func(buf, buf_size, fmt, args);
         va_end(args);
-        return written;
     }
     inline int ImFormatStringV(char* buf, size_t buf_size, const char* fmt, va_list args) {
         using func_t = int (*)(char*, size_t, const char*, va_list);
