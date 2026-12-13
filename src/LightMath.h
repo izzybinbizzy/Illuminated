@@ -310,7 +310,10 @@ namespace LightKit
 		} else if (span > 0.0 && std::isfinite(a_ranFor)) {
 			k = static_cast<float>(std::clamp((static_cast<double>(a_ranFor) - static_cast<double>(a_t0)) / span, 0.0, 1.0));
 		}
-		const float v = a_v0 + (a_v1 - a_v0) * k;
+		// in double, and the last key's own value at its end: a fade from 1 to 1e-8 rounds its difference to -1 in float
+		const double dv = k >= 1.0f ? static_cast<double>(a_v1) :
+		                              static_cast<double>(a_v0) + (static_cast<double>(a_v1) - static_cast<double>(a_v0)) * static_cast<double>(k);
+		const float  v = static_cast<float>(dv);
 		return std::isfinite(v) ? std::clamp(v / top, 0.0f, 1.0f) : 1.0f;
 	}
 }
