@@ -24,12 +24,16 @@
 #include <memory>
 #include <new>
 #include <optional>
-#include <process.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#ifdef _WIN32
+#	include <process.h>
+#else
+#	include <unistd.h>
+#endif
 
 namespace SettingsFile
 {
@@ -343,8 +347,64 @@ namespace SettingsFile
 	// the runtime gave none). a_lineEnds: text mode, each line end two bytes on the disk as Notepad writes; else the bytes as
 	// they are. a_replace false: put in place only while no file has that name (a file made meanwhile is never written over; the
 	// cause is then that it exists). The Illuminated Core Framework's way (its Kernel.cpp WriteText)
+	namespace Detail
+	{
+		// the platform's three calls the writer needs (the Windows C runtime's on Windows, POSIX's elsewhere - the off-game tests)
+		[[nodiscard]] inline unsigned long ProcessId() noexcept
+		{
+#ifdef _WIN32
+			return static_cast<unsigned long>(_getpid());
+#else
+			return static_cast<unsigned long>(getpid());
+#endif
+		}
+
+		// a new file, made exclusively (an existing name fails with EEXIST): 0, or the cause
+		[[nodiscard]] inline int OpenNew(std::FILE*& a_file, const std::filesystem::path& a_path, bool a_lineEnds) noexcept
+		{
+#ifdef _WIN32
+			return _wfopen_s(&a_file, a_path.c_str(), a_lineEnds ? L"wx" : L"wbx");
+#else
+			errno = 0;
+			a_file = std::fopen(a_path.c_str(), a_lineEnds ? "wx" : "wbx");
+			return a_file ? 0 : (errno != 0 ? errno : EIO);
+#endif
+		}
+
+		// a rename that never replaces a file already there: 0, or the cause
+		[[nodiscard]] inline int RenameNew(const std::filesystem::path& a_from, const std::filesystem::path& a_to) noexcept
+		{
+			errno = 0;
+#ifdef _WIN32
+			// the C runtime's rename never replaces a file that is there
+			if (_wrename(a_from.c_str(), a_to.c_str()) != 0) {
+				return errno != 0 ? errno : EIO;
+			}
+#else
+			// POSIX rename replaces: a hard link fails on an existing name, then the temporary name goes
+			if (::link(a_from.c_str(), a_to.c_str()) != 0) {
+				return errno != 0 ? errno : EIO;
+			}
+			::unlink(a_from.c_str());
+#endif
+			return 0;
+		}
+	}
+
 	[[nodiscard]] inline int WriteText(const std::filesystem::path& a_path, std::string_view a_text, bool a_lineEnds, bool a_replace = true)
 	{
+		// never past what Whole reads back (kMostBytes): Windows' text mode writes a CR before every LF. Past it the old file stays
+		std::uintmax_t onDisk = a_text.size();
+#ifdef _WIN32
+		if (a_lineEnds) {
+			for (const char c : a_text) {
+				onDisk += c == '\n' ? 1u : 0u;
+			}
+		}
+#endif
+		if (onDisk > kMostBytes) {
+			return EFBIG;
+		}
 		// written beside it first and put in its place only once closed whole: a full disk or a failed close leaves the old file as it
 		// was, never emptied
 		// a name of this process's and this call's own, made exclusively: two saves of one file, in one game or two, never write, rename
@@ -352,15 +412,15 @@ namespace SettingsFile
 		static std::atomic<std::uint32_t> calls{ 0 };
 		std::filesystem::path             temp;
 		std::FILE*                        file = nullptr;
-		errno_t                           opened = EEXIST;
+		int                               opened = EEXIST;
 		for (int tries = 0; tries < 16 && opened == EEXIST; ++tries) {
 			try {
 				temp = a_path;
-				temp += L".writing." + std::to_wstring(_getpid()) + L"." + std::to_wstring(calls.fetch_add(1, std::memory_order_relaxed));
+				temp += L".writing." + std::to_wstring(Detail::ProcessId()) + L"." + std::to_wstring(calls.fetch_add(1, std::memory_order_relaxed));
 			} catch (...) {
 				return ENOMEM;
 			}
-			opened = _wfopen_s(&file, temp.c_str(), a_lineEnds ? L"wx" : L"wbx");
+			opened = Detail::OpenNew(file, temp, a_lineEnds);
 		}
 		if (opened != 0 || !file) {
 			return opened != 0 ? opened : EIO;
@@ -374,11 +434,7 @@ namespace SettingsFile
 		}
 		std::error_code ec;
 		if (cause == 0 && !a_replace) {
-			// the C runtime's rename never replaces a file that is there
-			errno = 0;
-			if (_wrename(temp.c_str(), a_path.c_str()) != 0) {
-				cause = errno != 0 ? errno : EIO;
-			}
+			cause = Detail::RenameNew(temp, a_path);
 		} else if (cause == 0) {
 			std::filesystem::rename(temp, a_path, ec);
 			if (ec) {

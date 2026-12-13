@@ -168,8 +168,10 @@ namespace ShaderText
 					live = false;
 				} else if (word("include")) {
 					// a header's name (<...> or "...") is a file, never an identifier of the code; the directive itself stays as a bare
-					// "#include", so HasCode counts what the compiler pulls in
-					kept.append("#include");
+					// "#include", so HasCode counts what the compiler pulls in - in a branch the compiler keeps only
+					if (live) {
+						kept.append("#include");
+					}
 					live = false;
 				} else if (word("undef")) {
 					// a macro taken away names no code: "#undef InverseSquare" is no sign the shader uses it

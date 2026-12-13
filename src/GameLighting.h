@@ -115,9 +115,11 @@ namespace GameLighting
 			a_text.assign(static_cast<std::size_t>(size), '\0');
 			in.read(a_text.data(), static_cast<std::streamsize>(a_text.size()));
 			// read whole only when the size read is all there is: a file that grew since its size was taken is not read whole
-			// the end-of-file look counts only when it ended cleanly: a read error there also answers EOF
+			// the end-of-file look counts only when it ended cleanly: a read error there also answers EOF. The read's count is kept
+			// first, since peek() sets the stream's count to 0
+			const auto got = static_cast<std::uintmax_t>(in.gcount());
 			const auto next = in.peek();
-			if (static_cast<std::uintmax_t>(in.gcount()) != size || next != std::char_traits<char>::eof() || in.bad()) {
+			if (got != size || next != std::char_traits<char>::eof() || in.bad()) {
 				return Read::kUnread;
 			}
 			return Read::kWhole;

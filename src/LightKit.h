@@ -260,6 +260,9 @@ namespace LightKit
 				return false;
 			}
 		}
+		if (up) {
+			return true;
+		}
 		return Detail::ShapeDraws(a_3d, 0);
 	}
 

@@ -206,6 +206,10 @@ namespace Translation
 					if (left > 0) {
 						--left;
 						file.stream->DoRead(&unit, sizeof(unit), got);
+						// a unit the file holds that could not be read is a failed read, never the file's end
+						if (got != sizeof(unit)) {
+							return false;
+						}
 					}
 					if (got != sizeof(unit) || unit == u'\n') {
 						break;

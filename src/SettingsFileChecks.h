@@ -17,7 +17,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 33;
+	inline constexpr int kCount = 35;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -103,29 +103,33 @@ namespace SettingsFileChecks
 		}
 		const auto bigRead = SettingsFile::Whole(folder / "big.ini");
 		SETTINGSFILE_CHECK(bigRead.state == State::kRead && bigRead.text == big);
+		// the cap this test holds the reader to, its own number: a limit moved in the reader fails here instead of moving the test
+		constexpr std::uintmax_t kCap = std::uintmax_t{ 16 } << 20;
+		SETTINGSFILE_CHECK(SettingsFile::kMostBytes == kCap);
 		// exactly at the cap: read whole (with the one-byte-over case below, a limit set lower or one byte off fails)
 		{
 			std::ofstream     out(folder / "atcap.ini", std::ios::binary);
 			const std::string block(std::size_t{ 1 } << 20, 'a');
-			for (std::uintmax_t written = 0; written < SettingsFile::kMostBytes; written += block.size()) {
+			for (std::uintmax_t written = 0; written < kCap; written += block.size()) {
 				out << block;
 			}
 		}
 		const auto atCap = SettingsFile::Whole(folder / "atcap.ini");
-		SETTINGSFILE_CHECK(atCap.state == State::kRead && atCap.text.size() == SettingsFile::kMostBytes);
+		SETTINGSFILE_CHECK(atCap.state == State::kRead && atCap.text.size() == kCap);
 		std::filesystem::remove(folder / "atcap.ini", ec);
 		// past the cap: unreadable before anything is allocated, so it is never written over
 		{
 			// plain text one byte past the cap (no zero bytes, which would be refused as no text anyway): only the size can refuse it
 			std::ofstream     out(folder / "huge.ini", std::ios::binary);
 			const std::string block(std::size_t{ 1 } << 20, 'a');
-			for (std::size_t written = 0; written <= SettingsFile::kMostBytes; written += block.size()) {
-				out.write(block.data(), static_cast<std::streamsize>((std::min)(block.size(), SettingsFile::kMostBytes + 1 - written)));
+			for (std::uintmax_t written = 0; written <= kCap; written += block.size()) {
+				out.write(block.data(), static_cast<std::streamsize>((std::min)(static_cast<std::uintmax_t>(block.size()), kCap + 1 - written)));
 			}
 		}
 		const auto huge = SettingsFile::Whole(folder / "huge.ini");
-		SETTINGSFILE_CHECK(std::filesystem::file_size(folder / "huge.ini") == SettingsFile::kMostBytes + 1 && huge.Unreadable() &&
-						   huge.why.find("NUL") == std::string_view::npos && huge.why.find("not text") == std::string_view::npos);
+		// refused for its size and nothing else (the reader's own words for it)
+		SETTINGSFILE_CHECK(std::filesystem::file_size(folder / "huge.ini") == kCap + 1 && huge.state == State::kUnreadable &&
+						   huge.why.find("larger than 16 MB") != std::string_view::npos);
 		// a text written whole: the bytes as they are, or each line end as two bytes in text mode; a folder that is not there gives the
 		// failed step's cause, never 0
 		const auto bytesOf = [](const std::filesystem::path& a_path) {
@@ -133,8 +137,16 @@ namespace SettingsFileChecks
 			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 		};
 		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "lf.ini", "[S]\nA=1\n", false) == 0 && bytesOf(folder / "lf.ini") == "[S]\nA=1\n");
+#ifdef _WIN32
 		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "crlf.ini", "[S]\nA=1\n", true) == 0 && bytesOf(folder / "crlf.ini") == "[S]\r\nA=1\r\n");
+#else
+		// text mode adds no CR outside Windows (tests/run.sh)
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "crlf.ini", "[S]\nA=1\n", true) == 0 && bytesOf(folder / "crlf.ini") == "[S]\nA=1\n");
+#endif
 		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "no folder" / "x.ini", "A=1\n", true) != 0);
+		// a text the reader would refuse is never written: past the cap it is EFBIG and no file is made
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "toolong.ini", std::string(static_cast<std::size_t>(kCap) + 1, 'a'), false) == EFBIG &&
+						   !std::filesystem::exists(folder / "toolong.ini"));
 		// over a file already there: replaced whole, and no staging file of the write is left beside it
 		{
 			const bool first = SettingsFile::WriteText(folder / "again.ini", "A=1\n", false) == 0;
