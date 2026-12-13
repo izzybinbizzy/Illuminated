@@ -13,6 +13,10 @@
 
 #include "TranslationText.h"
 
+#include "RE/Skyrim.h"
+#include "REX/W32/KERNEL32.h"
+#include "SKSE/SKSE.h"
+
 #include <cstdint>
 #include <cstring>
 #include <format>

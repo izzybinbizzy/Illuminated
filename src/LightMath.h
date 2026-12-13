@@ -81,7 +81,9 @@ namespace LightKit
 	// cutoff = K * fade / (reach² + size²), kept where Community Shaders reads a cutoff
 	[[nodiscard]] inline float CutoffFor(float a_fade, float a_reach, float a_size = kLightSize) noexcept
 	{
-		return std::clamp(kK * a_fade / (a_reach * a_reach + a_size * a_size), Isl::kLowestCutoff, Isl::kHighestCutoff);
+		// in double: a huge fade or reach squared stays finite before the clamp
+		const double cutoff = static_cast<double>(kK) * a_fade / (static_cast<double>(a_reach) * a_reach + static_cast<double>(a_size) * a_size);
+		return static_cast<float>(std::clamp(cutoff, static_cast<double>(Isl::kLowestCutoff), static_cast<double>(Isl::kHighestCutoff)));
 	}
 
 	// How far an inverse-square light reaches (reach² = K x fade / cutoff - size²), and the same light drawn by the game's own
@@ -92,7 +94,7 @@ namespace LightKit
 		if (a_cutoff <= 0.0f || a_fade <= 0.0f) {
 			return 0.0f;
 		}
-		return std::sqrt((std::max)(kK * a_fade / a_cutoff - a_size * a_size, 0.0f));
+		return static_cast<float>(std::sqrt((std::max)(static_cast<double>(kK) * a_fade / a_cutoff - static_cast<double>(a_size) * a_size, 0.0)));
 	}
 	// What the shader takes off a light's fade over cutoff, per size²: reach² = K x fade / cutoff - kReachOffset x size². IslReach
 	// above keeps the plain size² its shipped cutoffs were worked out with.
@@ -104,7 +106,8 @@ namespace LightKit
 		if (a_cutoff <= 0.0f || a_fade <= 0.0f) {
 			return 0.0f;
 		}
-		return std::sqrt((std::max)(kK * a_fade / a_cutoff - kReachOffset * a_size * a_size, 0.0f));
+		return static_cast<float>(
+			std::sqrt((std::max)(static_cast<double>(kK) * a_fade / a_cutoff - static_cast<double>(kReachOffset) * a_size * a_size, 0.0)));
 	}
 
 	// The factor a light's cutoff takes while its fade takes a_brightness, so its reach (a_fade over a_cutoff, size a_size) shrinks

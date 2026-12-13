@@ -57,8 +57,9 @@ namespace ShaderText
 		};
 	}
 
-	// the code of a shader text, read in the compiler's order: a line ending in a backslash joined to the next first, then comments left
-	// out (// to the line's end, /* */; a quoted literal opens none), then every branch of a #if / #elif / #else block the compiler
+	// the code of a shader text, read in the compiler's order: every line end (LF, CRLF or a lone CR, as the compiler's lexer takes
+	// them) made one LF and a line ending in a backslash joined to the next first, then comments left out (// to the line's end, /* */;
+	// a quoted literal opens none, and its contents are blanked: a word inside quotes is no identifier), then every branch of a #if / #elif / #else block the compiler
 	// surely leaves out (a plain 0, or a branch after a plain nonzero one) taken out, nested blocks inside such a branch with it. Each
 	// step is one pass over the text: a file of many blocks costs no more than its length
 	[[nodiscard]] inline std::string Code(std::string_view a_text)
@@ -70,12 +71,17 @@ namespace ShaderText
 		std::string joined;
 		joined.reserve(a_text.size());
 		for (std::size_t i = 0; i < a_text.size(); ++i) {
-			if (a_text[i] == '\\' && a_text.substr(i + 1, 1) == "\n") {
-				++i;
-			} else if (a_text[i] == '\\' && a_text.substr(i + 1, 2) == "\r\n") {
+			const char c = a_text[i];
+			if (c == '\\' && a_text.substr(i + 1, 2) == "\r\n") {
 				i += 2;
+			} else if (c == '\\' && (a_text.substr(i + 1, 1) == "\n" || a_text.substr(i + 1, 1) == "\r")) {
+				++i;
+			} else if (c == '\r') {
+				if (a_text.substr(i + 1, 1) != "\n") {
+					joined.push_back('\n');
+				}
 			} else {
-				joined.push_back(a_text[i]);
+				joined.push_back(c);
 			}
 		}
 		const std::string_view text(joined);
@@ -84,14 +90,19 @@ namespace ShaderText
 		for (std::size_t i = 0; i < text.size(); ++i) {
 			const char c = text[i];
 			if (c == '"' || c == '\'') {
-				// a quoted literal is kept whole, its escapes with it; it ends at its closing quote or the line's end
+				// a quoted literal keeps its quotes and blanks its contents (its escapes with them): it opens no comment and names no
+				// identifier; it ends at its closing quote or the line's end
 				std::size_t j = i + 1;
 				while (j < text.size() && text[j] != c && text[j] != '\n') {
-					j += text[j] == '\\' && j + 1 < text.size() ? 2 : 1;
+					j += text[j] == '\\' && j + 1 < text.size() && text[j + 1] != '\n' ? 2 : 1;
 				}
-				const std::size_t stop = j < text.size() && text[j] == c ? j + 1 : j;
-				plain.append(text.substr(i, stop - i));
-				i = stop - 1;
+				const bool closed = j < text.size() && text[j] == c;
+				plain.push_back(c);
+				plain.append(j - i - 1, ' ');
+				if (closed) {
+					plain.push_back(c);
+				}
+				i = closed ? j : j - 1;
 			} else if (text.substr(i, 2) == "//") {
 				i = text.find('\n', i);
 				if (i == std::string_view::npos) {

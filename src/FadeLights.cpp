@@ -1756,7 +1756,7 @@ namespace Fade
 		}
 		auto& seen = it->second;
 		seen.fromKnown = false;     // a new base: the next pass writes this light again
-		seen.fade.base *= a_ratio;  // the Brightness slider moved the light's own value, not ours
+		seen.fade.Rebase(a_ratio);  // the Brightness slider moved the light's own value, not ours (the kept bases with it)
 		seen.fade.written = a_now;
 		seen.shownFade = a_now;
 	}

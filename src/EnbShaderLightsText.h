@@ -75,6 +75,10 @@ namespace EnbShaderLightsText
 				value = std::string(Trimmed(text.substr(equals + 1)));
 			}
 		}
+		// a read that broke off (not the file's end) may have missed a later copy of the key: the default, never a value read so far
+		if (a_ini.bad()) {
+			return 0;
+		}
 		if (!value) {
 			return 0;
 		}

@@ -198,8 +198,9 @@ namespace GameLighting
 				// read whole or not is what counts here: the word itself is not asked of the add-on; one gone since the look is absent
 				std::string text;
 				const auto  read = Detail::ReadWhole(addOn, text);
-				// an empty file draws nothing: no add-on
-				out.shaderAddOn = read == Detail::Read::kWhole && !text.empty();
+				// an empty file draws nothing: no add-on (a UTF-8 mark alone is empty too)
+				const std::string_view body = std::string_view(text).starts_with("\xEF\xBB\xBF") ? std::string_view(text).substr(3) : std::string_view(text);
+				out.shaderAddOn = read == Detail::Read::kWhole && !body.empty();
 				shaderUnread = shaderUnread || read == Detail::Read::kUnread;
 			}
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");

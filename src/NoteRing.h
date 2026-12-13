@@ -32,19 +32,25 @@ public:
 	}
 
 	// the one reader: each note at most once, then whether any was lost since the last drain. Nothing armed = no slot is read.
-	// A note written while the drain runs is taken now or by the next drain
+	// A note written while the drain runs is taken now or by the next drain. A taker that throws loses only that note: it counts as
+	// lost, and the drain goes on to every other slot
 	template <class F>
 	bool Drain(F&& a_take)
 	{
 		if (!_armed.exchange(false, std::memory_order_acq_rel)) {
 			return false;
 		}
+		bool lost = false;
 		for (auto& slot : _slots) {
 			if (const auto note = slot.exchange(0, std::memory_order_acq_rel); note != 0) {
-				a_take(note);
+				try {
+					a_take(note);
+				} catch (...) {
+					lost = true;
+				}
 			}
 		}
-		return _overflow.exchange(false, std::memory_order_relaxed);
+		return _overflow.exchange(false, std::memory_order_relaxed) || lost;
 	}
 
 	[[nodiscard]] bool Armed() const noexcept { return _armed.load(std::memory_order_relaxed); }

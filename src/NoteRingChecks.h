@@ -15,7 +15,7 @@ namespace NoteRingChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 14;
+	inline constexpr int kCount = 16;
 
 #define NOTERING_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -123,6 +123,26 @@ namespace NoteRingChecks
 			}
 			NOTERING_CHECK(once && got.size() <= 800);
 			NOTERING_CHECK(got.size() == 800 || lost);
+		}
+		// an overwrite during a drain, step by step: the reader stops in its first note while a writer wraps round onto a slot it has
+		// not reached yet; that slot gives the newer note, the overwrite is told once, and the note written behind the reader comes
+		// with the next drain
+		{
+			NoteRing<4>                ring;
+			std::vector<std::uint64_t> first, second;
+			ring.Note(1);
+			ring.Note(2);
+			const bool lost = ring.Drain([&](std::uint64_t a_note) {
+				if (first.empty()) {
+					for (std::uint64_t n = 3; n <= 6; ++n) {
+						ring.Note(n);  // 3 and 4 into the empty slots, 5 behind the reader, 6 over the unread 2
+					}
+				}
+				first.push_back(a_note);
+			});
+			const bool lostAgain = ring.Drain([&](std::uint64_t a_note) { second.push_back(a_note); });
+			NOTERING_CHECK((lost && first == std::vector<std::uint64_t>{ 1, 6, 3, 4 }));
+			NOTERING_CHECK((!lostAgain && second == std::vector<std::uint64_t>{ 5 }));
 		}
 	}
 

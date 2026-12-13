@@ -48,8 +48,9 @@ namespace Po3Tweaks
 				// its ini is a few KB: at most 1 MiB and one byte is read, and a file past 1 MiB counts as Tweaks' own default (Load
 				// EditorIDs on), however it grew after any earlier look at its size
 				constexpr std::size_t kMost = std::size_t{ 1 } << 20;
-				std::ifstream         in(path);
-				std::string           text(kMost + 1, '\0');
+				// binary: the cap counts the file's bytes, never text whose line ends were folded
+				std::ifstream in(path, std::ios::binary);
+				std::string   text(kMost + 1, '\0');
 				in.read(text.data(), static_cast<std::streamsize>(text.size()));
 				// a read that broke off before the end is an unreadable ini: the key's own default, never a value read so far
 				if (in.bad() || (in.fail() && !in.eof())) {

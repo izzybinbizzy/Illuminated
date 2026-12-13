@@ -106,6 +106,15 @@ namespace Glow
 
 		[[nodiscard]] bool Written() const noexcept { return touched; }
 
+		// the owner's own value moved by a_ratio from outside (the Brightness slider): every base kept moves with it - the one in use,
+		// a probe's base from before the drift and a collapse hold's - so a later verdict never gives back the old brightness
+		void Rebase(float a_ratio) noexcept
+		{
+			base *= a_ratio;
+			driftFrom *= a_ratio;
+			restoreTo *= a_ratio;
+		}
+
 		// what to put back when we let go: our base if the value still holds our write, else leave it
 		[[nodiscard]] float Restore(float a_current) const noexcept { return touched && a_current == written ? base : a_current; }
 
