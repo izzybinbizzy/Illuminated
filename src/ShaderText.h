@@ -167,7 +167,12 @@ namespace ShaderText
 					frames.pop_back();
 					live = false;
 				} else if (word("include")) {
-					// a header's name (<...> or "...") is a file, never an identifier of the code
+					// a header's name (<...> or "...") is a file, never an identifier of the code; the directive itself stays as a bare
+					// "#include", so HasCode counts what the compiler pulls in
+					kept.append("#include");
+					live = false;
+				} else if (word("undef")) {
+					// a macro taken away names no code: "#undef InverseSquare" is no sign the shader uses it
 					live = false;
 				}
 			}
@@ -181,6 +186,28 @@ namespace ShaderText
 			start = end + 1;
 		}
 		return kept;
+	}
+
+	// whether a shader holds code the compiler would build: a line of code, or an active #include of another file (whose contents it
+	// pulls in); a file of only comments, left-out branches, include guards (#ifndef / #define / #endif) or #undef holds none
+	[[nodiscard]] inline bool HasCode(std::string_view a_text)
+	{
+		const auto  code = Code(a_text);
+		std::size_t start = 0;
+		while (start <= code.size()) {
+			const auto end = code.find('\n', start);
+			const auto line = Detail::TrimFront(std::string_view(code).substr(start, end == std::string::npos ? std::string::npos : end - start));
+			if (!line.empty() && line.find_first_not_of(" \t\r\f\v") != std::string_view::npos) {
+				if (line.front() != '#' || line.starts_with("#include")) {
+					return true;
+				}
+			}
+			if (end == std::string::npos) {
+				break;
+			}
+			start = end + 1;
+		}
+		return false;
 	}
 
 	// whether a shader's CODE names a_word as a whole identifier: "NotInverseSquare" or "InverseSquareOff" holds the letters and is
