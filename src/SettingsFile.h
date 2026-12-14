@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
@@ -85,7 +86,8 @@ namespace SettingsFile
 					++(i % 2 == 0 ? evenZero : oddZero);
 				}
 			}
-			const std::size_t half = a_bytes.size() / 4;  // half of the units
+			// half of the units, and never fewer than four zeros: a short file with a stray zero byte is no UTF-16 text
+			const std::size_t half = (std::max)(a_bytes.size() / 4, std::size_t{ 4 });
 			// the other side's zeros at most a quarter of this side's: a few such letters, never a byte stream's even spread
 			if (oddZero >= half && evenZero * 4 <= oddZero) {
 				return Order::kLittle;
@@ -316,11 +318,18 @@ namespace SettingsFile
 		}
 		// the C runtime's own file: ferror tells a read error from the file's end, where a stream's eof answers both alike
 		std::FILE* opened = nullptr;
-		if (_wfopen_s(&opened, a_path.c_str(), L"rb") != 0 || !opened) {
+#ifdef _WIN32
+		const bool openFailed = _wfopen_s(&opened, a_path.c_str(), L"rb") != 0 || !opened;
+#else
+		opened = std::fopen(a_path.c_str(), "rb");
+		const bool openFailed = !opened;
+#endif
+		// owned before the check, so no path leaves a file open (a null one is never closed)
+		const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file{ opened, &std::fclose };
+		if (openFailed) {
 			return { State::kUnreadable, {}, "it could not be opened (another program may hold it)" };
 		}
-		const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file{ opened, &std::fclose };
-		std::string                                           text;
+		std::string text;
 		try {
 			text.resize(static_cast<std::size_t>(size));
 		} catch (const std::bad_alloc&) {
@@ -363,7 +372,8 @@ namespace SettingsFile
 		[[nodiscard]] inline int OpenNew(std::FILE*& a_file, const std::filesystem::path& a_path, bool a_lineEnds) noexcept
 		{
 #ifdef _WIN32
-			return _wfopen_s(&a_file, a_path.c_str(), a_lineEnds ? L"wx" : L"wbx");
+			// text mode named, never the C runtime's default: its CR before each LF is what the size check budgets
+			return _wfopen_s(&a_file, a_path.c_str(), a_lineEnds ? L"wtx" : L"wbx");
 #else
 			errno = 0;
 			a_file = std::fopen(a_path.c_str(), a_lineEnds ? "wx" : "wbx");

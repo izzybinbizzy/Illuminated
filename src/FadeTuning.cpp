@@ -6,8 +6,8 @@
 // category, holding the values worth tuning that the menu does NOT show - the menu's settings stay in the menu and its own files.
 // The main download ships the file, every line explained (the generators write it from the Register calls). At data load it is
 // read, then the player's own file beside it (Mod::kAdvancedCustomPath, in no download) whose lines win; a value out of range is
-// clamped and said in the log. The file is written only when it is missing, older than this layout or lacks a value (its values
-// kept); a file saved as UTF-16 (Notepad's "Unicode") is read like any other (SettingsFile.h), and a file of any size. Read once: a
+// clamped and said in the log. The file is written only when it is missing or older than this layout (its values kept); a value
+// it lacks keeps its default, named in the log. A file saved as UTF-16 (Notepad's "Unicode") is read like any other, of any size. Read once: a
 // change takes effect the next time the game starts.
 
 #include "Fade.h"
@@ -184,11 +184,15 @@ namespace Fade::Tuning
 		for (const auto& k : knobs) {
 			texts.push_back(k.text);
 		}
-		const bool lacks = TuningText::LacksAny(found, texts);
+		std::error_code ec;
+		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec) || ec;  // an error looking: as there, never written over
+		const bool      older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
 		for (auto& k : knobs) {
 			float v = k.text.def;
 			if (auto* e = EntryOf(found, k, texts); e && Take(*e, k, "the file:", v)) {
 				++taken;
+			} else if (!e && haveNew && !mainFailed && !older) {
+				SKSE::log::warn("advanced settings: [{}] {} is not in {}; its default {} is used", k.text.section, k.text.key, nameOf(from), k.text.def);
 			}
 			fileValues.push_back(v);
 			if (auto* e = EntryOf(mine, k, texts); e && Take(*e, k, "Custom:", v)) {
@@ -207,12 +211,9 @@ namespace Fade::Tuning
 			}
 		}
 		SKSE::log::info("advanced settings: {}", changed.empty() ? std::string("every value at its default") : "changed from the default: " + changed);
-		// written only when there is no file, one older than this layout or one that lacks a value (its own values kept, never the
-		// Custom file's); one that could not be read is left alone
-		std::error_code ec;
-		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec) || ec;  // an error looking: as there, never written over
-		const bool      older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
-		if (mainFailed || (haveNew && !older && !lacks)) {
+		// written only when there is no file or one older than this layout (its own values kept, never the Custom file's); one that
+		// lacks a value or could not be read is left alone
+		if (mainFailed || (haveNew && !older)) {
 			return;
 		}
 		// a file the player made read-only stays as it is: its defaults hold for what it lacks
@@ -236,8 +237,6 @@ namespace Fade::Tuning
 			return;
 		}
 		SKSE::log::info("advanced settings: {} written ({}), its values kept", Mod::kAdvancedPath,
-			!haveNew ? "there was none" :
-			older    ? "an older layout" :
-					   "it lacked a value");
+			!haveNew ? "there was none" : "an older layout");
 	}
 }

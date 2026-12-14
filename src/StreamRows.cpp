@@ -1266,7 +1266,8 @@ namespace StreamRows
 		const HMODULE self = SelfModule();
 		for (std::size_t i = 0; i < kCarriers.size(); ++i) {
 			const HMODULE module = GetModuleHandleW(kCarriers[i]);
-			if (!module) {
+			// the Illuminated Core Framework keeps the file name Illuminated.dll and draws no beam: never a carrier, never an older one
+			if (!module || GetProcAddress(module, "IlluminatedCore_RequestPluginAPI")) {
 				continue;
 			}
 			if (module == self) {

@@ -50,6 +50,7 @@ namespace Translation
 			std::mutex                                                          lock;
 			std::string                                                         name;
 			std::string                                                         path;    // the file of the game's language, as Load's task found it
+			std::u16string                                                      units;   // ... and its text after the mark, read once (FindFile)
 			std::unordered_map<std::string, std::string, Hash, std::equal_to<>> lines;   // a line's cache key (CacheKey) -> what the menu shows
 			std::thread::id                                                     main{};  // the game's main thread, the one place the translator is read
 			std::unordered_set<std::string>                                     asked;   // cache keys asked for off it (copied: a caller's text may not outlive the call)
@@ -88,13 +89,15 @@ namespace Translation
 		// what Load finds of the file the game's reader would take for this mod
 		struct Found
 		{
-			std::string   path;
-			std::uint64_t bytes{ 0 };
-			bool          language{ false };  // sLanguage names one (the file's name needs it)
-			bool          marked{ false };    // starts with the UTF-16 mark the reader needs
-			bool          tooBig{ false };    // past 8 MiB: not scanned or imported
-			std::uint32_t cut{ 0 };           // lines the reader cuts (longer than the 511 units it reads at once, its CR counted)
-			std::uint32_t stop{ 0 };          // the line the reader stops at (it takes an empty read as the end of the file), 0 = none
+			std::string    path;
+			std::uint64_t  bytes{ 0 };
+			bool           language{ false };   // sLanguage names one (the file's name needs it)
+			bool           marked{ false };     // starts with the UTF-16 mark the reader needs
+			bool           tooBig{ false };     // past 8 MiB: not scanned or imported
+			bool           shortRead{ false };  // fewer bytes came back than it holds: not imported
+			std::u16string units;               // the file after its mark, as read once (the scan's and the import's)
+			std::uint32_t  cut{ 0 };            // lines the reader cuts (longer than the 511 units it reads at once, its CR counted)
+			std::uint32_t  stop{ 0 };           // the line the reader stops at (it takes an empty read as the end of the file), 0 = none
 		};
 
 		// the file of the game's language (CommonLib's ParseTranslation builds the same path, Translation.cpp 55-63), through the
@@ -116,27 +119,33 @@ namespace Translation
 				found.tooBig = true;
 				return found;
 			}
-			std::uint16_t unit = 0;
-			std::uint64_t got = 0;
-			file.stream->DoRead(&unit, sizeof(unit), got);
-			found.marked = got == sizeof(unit) && unit == 0xFEFF;
-			// no more units are read than the file holds: a read that fails without lowering its count still ends the loop
-			std::uint64_t left = found.bytes / sizeof(unit);
+			// UTF-16 comes in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
+			if (found.bytes % sizeof(char16_t) != 0) {
+				found.shortRead = true;
+				return found;
+			}
+			// the whole file in one read: the log's scan and the import walk the same units, so the log describes what is imported
+			std::u16string all(static_cast<std::size_t>(found.bytes / sizeof(char16_t)), u'\0');
+			std::uint64_t  got = 0;
+			if (!all.empty()) {
+				file.stream->DoRead(all.data(), all.size() * sizeof(char16_t), got);
+			}
+			if (got != all.size() * sizeof(char16_t)) {
+				found.shortRead = true;
+				return found;
+			}
+			found.marked = !all.empty() && all.front() == 0xFEFF;
 			if (!found.marked) {
 				return found;
 			}
+			found.units = all.substr(1);
 			// CommonLib's ReadLine_w: up to 511 units before the newline, CR included; a read of 0 units ends the whole import, so an
 			// empty line stops it, and so does a line of any whole number of 511-unit reads (the next read meets its bare newline)
 			std::uint32_t length = 0;
 			std::uint32_t line = 1;
-			for (;;) {
-				got = 0;
-				if (left > 1) {
-					--left;
-					file.stream->DoRead(&unit, sizeof(unit), got);
-				}
-				const bool end = got != sizeof(unit);
-				if (end || unit == u'\n') {
+			for (std::size_t i = 0;; ++i) {
+				const bool end = i >= found.units.size();
+				if (end || found.units[i] == u'\n') {
 					if (length > 511) {
 						++found.cut;
 					}
@@ -166,13 +175,15 @@ namespace Translation
 			}
 			// the UTF-8 code page by its number: the Windows headers make CP_UTF8 a macro, which REX::W32::CP_UTF8 cannot name
 			constexpr unsigned int kUtf8 = 65001;
-			const auto             size = static_cast<int>(a_in.size());
-			const int              length = REX::W32::WideCharToMultiByte(kUtf8, 0, a_in.data(), size, nullptr, 0, nullptr, nullptr);
+			// WC_ERR_INVALID_CHARS: a line with an unpaired surrogate is refused, never shown with replacement characters
+			constexpr unsigned long kStrict = 0x00000080;
+			const auto              size = static_cast<int>(a_in.size());
+			const int               length = REX::W32::WideCharToMultiByte(kUtf8, kStrict, a_in.data(), size, nullptr, 0, nullptr, nullptr);
 			if (length <= 0) {
 				return std::nullopt;
 			}
 			std::string out(static_cast<std::size_t>(length), '\0');
-			if (REX::W32::WideCharToMultiByte(kUtf8, 0, a_in.data(), size, out.data(), length, nullptr, nullptr) != length) {
+			if (REX::W32::WideCharToMultiByte(kUtf8, kStrict, a_in.data(), size, out.data(), length, nullptr, nullptr) != length) {
 				return std::nullopt;
 			}
 			return out;
@@ -182,42 +193,22 @@ namespace Translation
 		// lines of up to 511 units, a read of none ends it) into the mod's own table - never into the game's translator. Inserting into
 		// that shared table crashed a player's start (Nexus "Random CTD on Startup" 2026-12-09: Translation.h:214, BSTHashMap.h:504,
 		// an entry's next pointer read 0xDEADBEEF - freed memory inside the game's table). A key written twice keeps its first line,
-		// as the game's table keeps the first
-		// -> false when the file could not be opened again or holds no UTF-16 mark now (it changed since it was looked for)
-		[[nodiscard]] inline bool ReadInto(const std::string& a_path, std::unordered_map<std::string, std::string>& a_out)
+		// as the game's table keeps the first. a_units: the file after its mark, as FindFile read it once
+		inline void ReadInto(std::u16string_view a_units, std::unordered_map<std::string, std::string>& a_out)
 		{
-			RE::BSResourceNiBinaryStream file{ a_path };
-			if (!file.good() || !file.stream || static_cast<std::uint64_t>(file.stream->totalSize) > (std::uint64_t{ 8 } << 20)) {
-				return false;
-			}
-			std::uint16_t unit = 0;
-			std::uint64_t got = 0;
-			file.stream->DoRead(&unit, sizeof(unit), got);
-			if (got != sizeof(unit) || unit != 0xFEFF) {
-				return false;
-			}
-			// no more units are read than the file holds: a read that fails without lowering its count still ends the file
-			std::uint64_t left = static_cast<std::uint64_t>(file.stream->totalSize) / sizeof(unit) - 1;
+			std::size_t at = 0;
 			for (;;) {
 				// ReadLine_w's rule: up to 511 units before the newline; a read of none ends the file
 				std::wstring line;
-				while (line.size() < 511) {
-					got = 0;
-					if (left > 0) {
-						--left;
-						file.stream->DoRead(&unit, sizeof(unit), got);
-						// a unit the file holds that could not be read is a failed read, never the file's end
-						if (got != sizeof(unit)) {
-							return false;
-						}
-					}
-					if (got != sizeof(unit) || unit == u'\n') {
+				while (line.size() < 511 && at < a_units.size()) {
+					const char16_t unit = a_units[at++];
+					if (unit == u'\n') {
 						break;
 					}
 					line.push_back(static_cast<wchar_t>(unit));
 				}
 				if (line.empty()) {
-					return true;
+					return;
 				}
 				if (line.size() < 4 || line.front() != L'$') {
 					continue;
@@ -246,20 +237,18 @@ namespace Translation
 		{
 			std::string name;
 			try {
-				bool        readable = false;
-				std::string path;
+				bool           readable = false;
+				std::u16string units;
 				{
 					auto&           s = Get();
 					std::lock_guard g{ s.lock };
 					name = s.name;
 					readable = s.readable;
-					path = s.path;
+					units = std::move(s.units);
 				}
 				if (readable && !name.empty()) {
 					std::unordered_map<std::string, std::string> file;
-					if (!ReadInto(path, file)) {
-						SKSE::log::warn("translation: {} could not be opened again to be read - the menu stays English", path);
-					}
+					ReadInto(units, file);
 					auto&           s = Get();
 					std::lock_guard g{ s.lock };
 					s.file = std::move(file);
@@ -277,6 +266,9 @@ namespace Translation
 		{
 			if (a_found.bytes == 0) {
 				return std::format("translation: no {} - the menu stays English", a_found.path);
+			}
+			if (a_found.shortRead) {
+				return std::format("translation: {} could not be read whole - the menu stays English", a_found.path);
 			}
 			if (a_found.tooBig) {
 				return std::format("translation: {} is larger than 8 MB, which no translation file is - make it smaller; the menu stays English",
@@ -305,14 +297,15 @@ namespace Translation
 					std::lock_guard g{ s.lock };
 					name = s.name;
 				}
-				const auto found = FindFile(name);
+				auto found = FindFile(name);
+				SKSE::log::info("{}", Described(found));
 				{
 					std::lock_guard g{ s.lock };
 					// with no sLanguage the English file is the one looked for, and read, as SKSE's own reader reads it
-					s.readable = found.bytes > 0 && found.marked;
+					s.readable = found.bytes > 0 && found.marked && !found.shortRead;
 					s.path = found.path;
+					s.units = std::move(found.units);
 				}
-				SKSE::log::info("{}", Described(found));
 			} catch (...) {
 				try {
 					SKSE::log::warn("translation: the file of the game's language could not be looked for - the menu stays English");
@@ -504,7 +497,8 @@ namespace Translation
 
 	// a page or section name for SKSE Menu Framework: the line in the reader's language with a slash it brings marked
 	// (TranslationText::MenuName), so a translated name never splits into two menu levels
-	inline std::string MenuName(const char* a_english) { return TranslationText::MenuName(a_english, T(a_english)); }
+	// read as plain text: a name is a label, never a format, so a translation's literal percent sign is kept
+	inline std::string MenuName(const char* a_english) { return TranslationText::MenuName(a_english, T(a_english, Shown::kText)); }
 
 	inline const char* Detail::Resolve(State& a_state, std::string_view a_key)
 	{

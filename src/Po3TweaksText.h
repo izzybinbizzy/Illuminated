@@ -106,26 +106,42 @@ namespace Po3TweaksText
 			if (std::exchange(first, false) && line.starts_with("\xEF\xBB\xBF")) {
 				line.erase(0, 3);
 			}
-			std::string key;
-			for (const char c : line) {
-				if (c == ';' || c == '#') {
-					break;
-				}
-				if (!std::isspace(static_cast<unsigned char>(c))) {
-					key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-				}
+			// a note ends the line; names are matched trimmed and in any case, their inner spaces kept, as Tweaks' reader names them
+			if (const auto note = line.find_first_of(";#"); note != std::string::npos) {
+				line.erase(note);
 			}
-			if (key.starts_with('[')) {
-				fixes = key.starts_with("[fixes]");
+			const auto trim = [](std::string_view a_s) {
+				while (!a_s.empty() && std::isspace(static_cast<unsigned char>(a_s.front()))) {
+					a_s.remove_prefix(1);
+				}
+				while (!a_s.empty() && std::isspace(static_cast<unsigned char>(a_s.back()))) {
+					a_s.remove_suffix(1);
+				}
+				return a_s;
+			};
+			const auto lower = [](std::string_view a_s) {
+				std::string out;
+				for (const char c : a_s) {
+					out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				}
+				return out;
+			};
+			const std::string_view text = trim(line);
+			if (text.starts_with('[')) {
+				const auto close = text.find(']');
+				fixes = close != std::string_view::npos && lower(trim(text.substr(1, close - 1))) == "fixes";
 				continue;
 			}
-			if (!fixes) {
+			const auto eq = text.find('=');
+			if (!fixes || eq == std::string_view::npos) {
 				continue;
 			}
-			if (key.starts_with("bloadeditorids=")) {
-				current = !off(std::string_view(key).substr(15));
-			} else if (key.starts_with("loadeditorids=")) {
-				legacy = !off(std::string_view(key).substr(14));
+			const auto name = lower(trim(text.substr(0, eq)));
+			const auto value = lower(trim(text.substr(eq + 1)));
+			if (name == "bloadeditorids") {
+				current = !off(value);
+			} else if (name == "load editorids") {
+				legacy = !off(value);
 			}
 		}
 		return current.value_or(legacy.value_or(true));

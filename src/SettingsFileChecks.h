@@ -17,7 +17,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 35;
+	inline constexpr int kCount = 38;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -39,6 +39,8 @@ namespace SettingsFileChecks
 		// a broken pair (a lone high surrogate) is a damaged file, and a stray zero in UTF-8 is no text: both unreadable
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0\x00\xD8", 6)).Unreadable());
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[S]\nA=1\0", 8)).Unreadable());
+		// one stray zero in a short file is no UTF-16: never read as text that a save could replace
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";ab\0", 4)).state != State::kRead);
 		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");
@@ -122,13 +124,18 @@ namespace SettingsFileChecks
 			// plain text one byte past the cap (no zero bytes, which would be refused as no text anyway): only the size can refuse it
 			std::ofstream     out(folder / "huge.ini", std::ios::binary);
 			const std::string block(std::size_t{ 1 } << 20, 'a');
-			for (std::uintmax_t written = 0; written <= kCap; written += block.size()) {
+			for (std::uintmax_t written = 0; out && written <= kCap; written += block.size()) {
 				out.write(block.data(), static_cast<std::streamsize>((std::min)(static_cast<std::uintmax_t>(block.size()), kCap + 1 - written)));
 			}
+			out.close();
+			// a fixture that could not be written is a failed check, never a throw past the cleanup below
+			SETTINGSFILE_CHECK(static_cast<bool>(out));
 		}
-		const auto huge = SettingsFile::Whole(folder / "huge.ini");
+		const auto      huge = SettingsFile::Whole(folder / "huge.ini");
+		std::error_code sizeError;
+		const auto      hugeSize = std::filesystem::file_size(folder / "huge.ini", sizeError);
 		// refused for its size and nothing else (the reader's own words for it)
-		SETTINGSFILE_CHECK(std::filesystem::file_size(folder / "huge.ini") == kCap + 1 && huge.state == State::kUnreadable &&
+		SETTINGSFILE_CHECK(!sizeError && hugeSize == kCap + 1 && huge.state == State::kUnreadable &&
 						   huge.why.find("larger than 16 MB") != std::string_view::npos);
 		// a text written whole: the bytes as they are, or each line end as two bytes in text mode; a folder that is not there gives the
 		// failed step's cause, never 0
@@ -149,14 +156,18 @@ namespace SettingsFileChecks
 						   !std::filesystem::exists(folder / "toolong.ini"));
 		// over a file already there: replaced whole, and no staging file of the write is left beside it
 		{
-			const bool first = SettingsFile::WriteText(folder / "again.ini", "A=1\n", false) == 0;
-			const bool second = SettingsFile::WriteText(folder / "again.ini", "B=2\n", false) == 0;
-			bool       leftover = false;
-			for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+			const bool      first = SettingsFile::WriteText(folder / "again.ini", "A=1\n", false) == 0;
+			const bool      second = SettingsFile::WriteText(folder / "again.ini", "B=2\n", false) == 0;
+			bool            leftover = false;
+			std::error_code scan;
+			for (const auto& entry : std::filesystem::directory_iterator(folder, scan)) {
 				leftover = leftover || entry.path().filename().wstring().starts_with(L"again.ini.writing.");
 			}
-			SETTINGSFILE_CHECK(first && second && bytesOf(folder / "again.ini") == "B=2\n" && !leftover);
+			// a folder that could not be listed proves nothing about staging files: the check fails
+			SETTINGSFILE_CHECK(first && second && bytesOf(folder / "again.ini") == "B=2\n" && !scan && !leftover);
 		}
+		// a write that must not replace (a_replace false) onto a file already there fails, and the file keeps its bytes
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "again.ini", "C=3\n", false, false) != 0 && bytesOf(folder / "again.ini") == "B=2\n");
 		std::filesystem::remove_all(folder, ec);
 	}
 

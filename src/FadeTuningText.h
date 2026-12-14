@@ -136,12 +136,6 @@ namespace Fade::TuningText
 		return 0;
 	}
 
-	// a knob whose own line ([Section] Key) the file does not hold: the file is written again, every value it has kept
-	[[nodiscard]] inline bool LacksAny(const Entries& a_found, const std::vector<Knob>& a_knobs)
-	{
-		return std::ranges::any_of(a_knobs, [&a_found](const Knob& a_k) { return !a_found.contains(KeyOf(a_k.section, a_k.key)); });
-	}
-
 	// letters apart: one added, removed or changed counts one; case is ignored
 	[[nodiscard]] inline std::size_t Distance(std::string_view a_a, std::string_view a_b)
 	{

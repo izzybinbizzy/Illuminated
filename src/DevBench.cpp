@@ -162,8 +162,15 @@ namespace Plugin
 				}
 				return json{ { "ok", true }, { "page", page } };
 			}
+			if (action == "settingspopup") {
+				// a test's picture of a Configs switch's Settings popup (the n-th button drawn on the open test page): never saved
+				const auto v = DevBenchGlue::Number(a_args, "value");
+				const auto n = v && std::isfinite(*v) ? static_cast<int>(std::clamp(*v, 0.0, 256.0)) : 0;
+				ShowTestPopup(n);
+				return json{ { "ok", true }, { "button", n }, { "note", "opens on the test window's next frame" } };
+			}
 			if (action != "setting") {
-				return DevBenchGlue::Refusal("unknown action '" + action + "'", json::array({ "setting", "settings", "item", "lights", "menupage" }));
+				return DevBenchGlue::Refusal("unknown action '" + action + "'", json::array({ "setting", "settings", "item", "lights", "menupage", "settingspopup" }));
 			}
 			const auto key = Lower(DevBenchGlue::Text(a_args, "key"));
 			const auto v = DevBenchGlue::Number(a_args, "value");

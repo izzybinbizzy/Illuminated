@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <type_traits>
@@ -130,7 +131,8 @@ namespace DevBenchGlue
 				promise->set_value(fn());
 			} catch (...) {
 				try {
-					promise->set_value(Refusal("the work failed on the main thread"));  // a read (inspect) or a change
+					// a change may have been made before the throw: the caller reads the state before trying it again
+					promise->set_value(Refusal("the work failed on the main thread - a change may already have been made; read the state before trying again"));
 				} catch (...) {
 					// out of memory even for the refusal: the promise breaks and the caller reads no answer
 				}
@@ -159,12 +161,21 @@ namespace DevBenchGlue
 						  (a_readWith ? a_readWith : "inspect") + " to see it before asking again" } };
 	}
 
+	// DevBench's interface, asked under one lock: the API's own cache is a plain pointer (its file is the author's, never changed), so two
+	// threads finding it null must not discover it at once - every glue path asks through here
+	[[nodiscard]] inline DevBenchAPI::IDevBenchInterface001* Interface()
+	{
+		static std::mutex ask;
+		std::scoped_lock  lock(ask);
+		return DevBenchAPI::GetDevBenchInterface001();
+	}
+
 	// topic is "<mod>.<what>"; nothing happens without DevBench. A diagnostic event is called from game callbacks and SKSE tasks: a
 	// text it cannot build (no memory) drops the event, never ends the caller
 	inline void Emit(const char* a_topic, const json& a_payload) noexcept
 	{
 		try {
-			if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
+			if (auto* devbench = Interface())
 				devbench->EmitEvent(a_topic, Dump(a_payload).c_str());
 		} catch (...) {
 		}
@@ -177,7 +188,7 @@ namespace DevBenchGlue
 	inline void Emit(const char* a_topic, Make&& a_make) noexcept
 	{
 		try {
-			if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
+			if (auto* devbench = Interface())
 				devbench->EmitEvent(a_topic, Dump(std::forward<Make>(a_make)()).c_str());
 		} catch (...) {
 		}
