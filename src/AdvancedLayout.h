@@ -127,18 +127,24 @@ namespace AdvancedLayout
 
 	// the whole file. a_version is the file version a reader checks (it sits on the title line)
 	// a_resetNote: the mod's own lines under TO RESET A VALUE (its presets), each line as it is shown; none for most mods
+	// a_liveReload: the mod's menu can read the file again while the game runs - the header then says the start's read is the automatic one
 	[[nodiscard]] inline std::string Render(std::string_view a_mod, std::string_view a_customName, int a_version, const std::vector<Row>& a_rows,
-		std::string_view a_resetNote = {})
+		std::string_view a_resetNote = {}, bool a_liveReload = false)
 	{
 		const std::string  bar = "; " + std::string(kWidth - 2, '=');
 		const std::string  rule = "; " + std::string(kWidth - 2, '-');
 		std::ostringstream t;
 		t << bar << "\n"
 		  << ";  " << a_mod << " - Advanced Settings (file version " << a_version << ")\n"
-		  << bar << "\n"
-		  << ";  Fine values the in-game menu does not show. The game reads this file once,\n"
-		  << ";  when it starts.\n"
-		  << ";\n"
+		  << bar << "\n";
+		if (a_liveReload) {
+			t << ";  Fine values the in-game menu does not show. The game reads this file by\n"
+			  << ";  itself when it starts; the menu can read it again while you play.\n";
+		} else {
+			t << ";  Fine values the in-game menu does not show. The game reads this file once,\n"
+			  << ";  when it starts.\n";
+		}
+		t << ";\n"
 		  << ";  TO CHANGE A VALUE: change the number after the = and save, then start the\n"
 		  << ";  game. The note above each value says what it does; its default and allowed\n"
 		  << ";  range are written beside it. A value outside its range is held at the\n"

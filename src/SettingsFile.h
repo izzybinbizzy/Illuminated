@@ -95,6 +95,22 @@ namespace SettingsFile
 			if (evenZero >= half && oddZero * 4 <= evenZero) {
 				return Order::kBig;
 			}
+			// a short file whose long note is in letters past ASCII (a Chinese comment) has fewer zeros than half its units: every zero
+			// on one side and an = sign as a whole unit on that side still say UTF-16 - a byte stream's stray zeros never pair so
+			const auto unitAt = [a_bytes](char a_first, char a_second) {
+				for (std::size_t i = 0; i + 1 < a_bytes.size(); i += 2) {
+					if (a_bytes[i] == a_first && a_bytes[i + 1] == a_second) {
+						return true;
+					}
+				}
+				return false;
+			};
+			if (evenZero == 0 && oddZero >= 4 && unitAt('=', '\0')) {
+				return Order::kLittle;
+			}
+			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
+				return Order::kBig;
+			}
 			return Order::kNone;
 		}
 
@@ -302,6 +318,11 @@ namespace SettingsFile
 		std::error_code ec;
 		const bool      there = std::filesystem::exists(a_path, ec);
 		if (!there && !ec) {
+			// a link whose target is gone is still there: unreadable, so no save replaces the link with a file of its own
+			std::error_code linkLook;
+			if (std::filesystem::is_symlink(std::filesystem::symlink_status(a_path, linkLook)) && !linkLook) {
+				return { State::kUnreadable, {}, "it is a link to a file that is not there" };
+			}
 			return {};
 		}
 		// a file that cannot even be looked at counts as there: an error must never let a save write over it
@@ -355,7 +376,7 @@ namespace SettingsFile
 	// permission) for the log, where a stream says only that it failed: 0, or the cause of the first step that failed (EIO when
 	// the runtime gave none). a_lineEnds: text mode, each line end two bytes on the disk as Notepad writes; else the bytes as
 	// they are. a_replace false: put in place only while no file has that name (a file made meanwhile is never written over; the
-	// cause is then that it exists). The Illuminated Core Framework's way (its Kernel.cpp WriteText)
+	// cause is then that it exists)
 	namespace Detail
 	{
 		// the platform's three calls the writer needs (the Windows C runtime's on Windows, POSIX's elsewhere - the off-game tests)

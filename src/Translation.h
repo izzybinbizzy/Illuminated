@@ -1,8 +1,8 @@
 // Translation of the settings pages - shared by izzydoingit's SKSE plugins (master: Tools\Shared Plugin Code).
 // Copyright (C) 2026 izzydoingit. GPL-3.0-or-later.
 //
-// The standard Skyrim translation files: each mod ships Data\Interface\Translations\<name>_ENGLISH.txt (UTF-16 with a byte order
-// mark, one "$Key<TAB>text" line per menu line, made by translationfiles.py from the menu's own lines). A translator copies it to
+// The standard Skyrim translation files: each mod ships Data\Interface\Translations\<name>_ENGLISH.txt (UTF-16 little-endian with a
+// byte order mark, one "$Key<TAB>text" line per menu line, made by translationfiles.py from the menu's own lines). A translator copies it to
 // <name>_<LANGUAGE>.txt - the game's own language word: GERMAN, FRENCH, RUSSIAN ... - and changes the text after the tab. SKSE
 // reads such a file only for an enabled plugin of the same name (skse64 Translation.cpp ImportTranslationFiles) and these mods ship
 // none, so the file of the game's language is read here, line by line as the game reads one, into the mod's own table from one
@@ -127,8 +127,11 @@ namespace Translation
 			// the whole file in one read: the log's scan and the import walk the same units, so the log describes what is imported
 			std::u16string all(static_cast<std::size_t>(found.bytes / sizeof(char16_t)), u'\0');
 			std::uint64_t  got = 0;
-			if (!all.empty()) {
-				file.stream->DoRead(all.data(), all.size() * sizeof(char16_t), got);
+			// read until whole or a read gives nothing: an archive's stream may hand the file over in parts
+			for (std::uint64_t step = 1; got < all.size() * sizeof(char16_t) && step > 0;) {
+				step = 0;
+				file.stream->DoRead(reinterpret_cast<std::byte*>(all.data()) + got, all.size() * sizeof(char16_t) - got, step);
+				got += step;
 			}
 			if (got != all.size() * sizeof(char16_t)) {
 				found.shortRead = true;
@@ -275,7 +278,7 @@ namespace Translation
 					a_found.path);
 			}
 			if (!a_found.marked) {
-				return std::format("translation: {} is not saved as UTF-16 with a byte order mark - the game's reader refuses it, the menu stays English",
+				return std::format("translation: {} is not saved as UTF-16 little-endian with a byte order mark - the game's reader refuses it, the menu stays English",
 					a_found.path);
 			}
 			return std::format("translation: {} ({} bytes{}) is read into the mod's own table on the main thread{}{}; a missing line stays English",

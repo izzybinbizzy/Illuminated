@@ -38,6 +38,14 @@ namespace ShaderText
 			while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
 				a_expr.remove_suffix(1);
 			}
+			// a number in brackets is the number: "#if (0)" leaves its branch out as "#if 0" does (only a whole pair round all of it)
+			while (a_expr.size() >= 2 && a_expr.front() == '(' && a_expr.back() == ')' &&
+				   a_expr.find_first_of("()", 1) == a_expr.size() - 1) {
+				a_expr = TrimFront(a_expr.substr(1, a_expr.size() - 2));
+				while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
+					a_expr.remove_suffix(1);
+				}
+			}
 			if (a_expr.empty()) {
 				return Cond::kMaybe;
 			}
@@ -171,6 +179,25 @@ namespace ShaderText
 					// "#include", so HasCode counts what the compiler pulls in - in a branch the compiler keeps only
 					if (live) {
 						kept.append("#include");
+					}
+					live = false;
+				} else if (word("define")) {
+					// a macro's name is no use of it: "#define InverseSquare 0" names nothing the shader does. Only what it stands for is
+					// code (a macro whose body tests LightFlags::InverseSquare still counts where it is kept)
+					if (live) {
+						auto        body = Detail::TrimFront(d.substr(6));
+						std::size_t n = 0;
+						while (n < body.size() && Detail::Ident(body[n])) {
+							++n;
+						}
+						body.remove_prefix(n);
+						if (!body.empty() && body.front() == '(') {
+							const auto close = body.find(')');
+							body.remove_prefix(close == std::string_view::npos ? body.size() : close + 1);
+						}
+						// still a directive line (HasCode counts no #define as code): only the name is gone from it
+						kept.append("#define ");
+						kept.append(body);
 					}
 					live = false;
 				} else if (word("undef")) {

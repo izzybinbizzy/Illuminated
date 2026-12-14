@@ -67,6 +67,10 @@ namespace Glow
 		// mesh); 0 = none known, every read counts
 		[[nodiscard]] float Apply(float a_current, float a_factor, std::uint32_t a_frame = 0) noexcept
 		{
+			// a value that is no number is never taken as a base: our last write stands (none yet: left as it is)
+			if (!std::isfinite(a_current)) {
+				return touched ? written : a_current;
+			}
 			if (!touched) {
 				base = a_current;
 			} else if (a_current != written) {
@@ -90,6 +94,10 @@ namespace Glow
 			}
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
 			const float v = base * a_factor * dither;
+			// a product past the float range is never written: the last write stands (none yet: the light keeps its own value)
+			if (!std::isfinite(v)) {
+				return touched ? written : a_current;
+			}
 			written = v;
 			writtenFactor = a_factor;
 			touched = true;

@@ -160,8 +160,9 @@ namespace SettingsFileChecks
 			const bool      second = SettingsFile::WriteText(folder / "again.ini", "B=2\n", false) == 0;
 			bool            leftover = false;
 			std::error_code scan;
-			for (const auto& entry : std::filesystem::directory_iterator(folder, scan)) {
-				leftover = leftover || entry.path().filename().wstring().starts_with(L"again.ini.writing.");
+			// walked with increment(ec): an error part way ends the walk into scan, never a throw past the checks
+			for (std::filesystem::directory_iterator it(folder, scan), end; !scan && it != end; it.increment(scan)) {
+				leftover = leftover || it->path().filename().wstring().starts_with(L"again.ini.writing.");
 			}
 			// a folder that could not be listed proves nothing about staging files: the check fails
 			SETTINGSFILE_CHECK(first && second && bytesOf(folder / "again.ini") == "B=2\n" && !scan && !leftover);

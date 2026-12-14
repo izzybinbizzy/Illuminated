@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -42,15 +43,10 @@ namespace TranslationText
 					out.emplace_back(a_s.substr(i, j - i + 1));
 					i = j;
 				}
-			} else if (a_s[i] == '{') {
-				const auto j = a_s.find('}', i);
-				if (j == std::string_view::npos) {
-					// an unmatched brace is a marker of its own; the scan goes on, so a conversion after it is still read
-					out.emplace_back("{");
-					continue;
-				}
-				out.emplace_back(a_s.substr(i, j - i + 1));
-				i = j;
+			} else if (a_s[i] == '{' && i + 1 < a_s.size() && a_s[i + 1] == '}') {
+				// only an exact {} is a field (Fill fills nothing else); any other brace is text ("{profil}" in a translation)
+				out.emplace_back("{}");
+				++i;
 			}
 		}
 		return out;
@@ -139,7 +135,18 @@ namespace TranslationText
 	{
 		if (a_english.find('/') != std::string_view::npos) {
 			// a path on purpose: its levels are the English's - a translation that would add or lose one is not used
-			const auto levels = [](std::string_view a_s) { return std::ranges::count(a_s, '/'); };
+			// only the separators the framework splits on: a backslash makes the next character plain, so "\/" is a slash in a name
+			const auto levels = [](std::string_view a_s) {
+				std::ptrdiff_t n = 0;
+				for (std::size_t i = 0; i < a_s.size(); ++i) {
+					if (a_s[i] == '\\') {
+						++i;
+					} else if (a_s[i] == '/') {
+						++n;
+					}
+				}
+				return n;
+			};
 			return std::string(levels(a_shown) == levels(a_english) ? a_shown : a_english);
 		}
 		std::string out;

@@ -16,6 +16,9 @@
 
 #include "Po3TweaksText.h"
 
+#include "RE/Skyrim.h"
+#include "SKSE/SKSE.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
