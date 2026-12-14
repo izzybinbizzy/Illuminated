@@ -24,7 +24,9 @@ namespace Plugin
 
 	void ReadLighting()
 	{
-		const auto found = GameLighting::Read();
+		// Community Shaders writes its log to the same folder as every SKSE plugin: its own word on loading the 1.4.6 add-on
+		const auto logs = SKSE::log::log_directory();
+		const auto found = GameLighting::Read(logs ? *logs / "CommunityShaders.log" : std::filesystem::path{});
 		gCommunityShaders = found.communityShaders;
 		gInverseSquare = found.inverseSquare;
 		gEnb = found.enb;
