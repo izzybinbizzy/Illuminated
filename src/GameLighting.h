@@ -54,7 +54,7 @@ namespace GameLighting
 		bool     communityShaders{ false };       // CommunityShaders.dll loaded: Light Limit Fix reads every light's first words
 		bool     inverseSquare{ false };          // ... and one of its shaders draws inverse square
 		bool     shaderAddOn{ false };            // the 1.4.6 add-on's shader file is in Data (logged; it counts only with the DLL)
-		bool     shaderAddOnOff{ false };         // ... it is there with code, but Community Shaders skips it at boot (logged)
+		bool     shaderAddOnOff{ false };         // ... it is there with code, but Community Shaders does not load it (logged)
 		bool     shaderInLightLimitFix{ false };  // Light Limit Fix's attenuation names InverseSquare (the same)
 		bool     enb{ false };                    // a loaded module exports ENBGetSDKVersion
 		bool     enbFilesLeft{ false };           // enbseries.ini / enblocal.ini in the game folder (logged only)
@@ -85,18 +85,26 @@ namespace GameLighting
 
 	namespace Detail
 	{
-		// Community Shaders' own switch: a feature named true under "Disable at Boot" in its SettingsUser.json is never loaded, and its
-		// shader file then draws nothing. A file that is not there, or cannot be read or parsed, switches nothing off
+		// one of Community Shaders' settings files as a JSON object; nothing when it is not there or cannot be read or parsed
+		[[nodiscard]] inline nlohmann::json CsSettings(const std::filesystem::path& a_file)
+		{
+			std::ifstream in(a_file, std::ios::binary);
+			if (!in) {
+				return {};
+			}
+			auto settings = nlohmann::json::parse(in, nullptr, false);
+			return settings.is_object() ? settings : nlohmann::json{};
+		}
+
+		// Community Shaders' own switch, as it reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
+		// file then draws nothing. Its loader starts from SettingsDefault.json and puts each top-level key of SettingsUser.json over
+		// it, so the user file's section, when it has one, replaces the default's whole. A file that is not there, or cannot be read
+		// or parsed, switches nothing off; its override files are not read here
 		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature)
 		{
-			std::ifstream in(a_root / "Data/SKSE/Plugins/CommunityShaders/SettingsUser.json", std::ios::binary);
-			if (!in) {
-				return false;
-			}
-			const auto settings = nlohmann::json::parse(in, nullptr, false);
-			if (settings.is_discarded() || !settings.is_object()) {
-				return false;
-			}
+			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
+			const auto user = CsSettings(folder / "SettingsUser.json");
+			const auto settings = user.contains("Disable at Boot") ? user : CsSettings(folder / "SettingsDefault.json");
 			const auto boot = settings.find("Disable at Boot");
 			if (boot == settings.end() || !boot->is_object()) {
 				return false;
@@ -227,9 +235,11 @@ namespace GameLighting
 				const auto  read = Detail::ReadWhole(addOn, text);
 				// a file with no code draws nothing: no add-on (empty, a UTF-8 mark alone, only comments, include guards or a branch the
 				// compiler leaves out); one that only includes its implementation has code
-				// ... and switched on in Community Shaders' own settings: one it skips at boot leaves Light Limit Fix on its linear path
+				// ... and loaded by Community Shaders: its feature file there (no feature loads without its .ini in Shaders\Features) and
+				// not switched off at boot - one it does not load leaves Light Limit Fix on its linear path
 				const bool code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
-				out.shaderAddOnOff = code && Detail::DisabledAtBoot(root, "InverseSquareLighting");
+				const bool feature = Detail::There(root / "Data/Shaders/Features/InverseSquareLighting.ini", shaderUnread);
+				out.shaderAddOnOff = code && (!feature || Detail::DisabledAtBoot(root, "InverseSquareLighting"));
 				out.shaderAddOn = code && !out.shaderAddOnOff;
 				shaderUnread = shaderUnread || read == Detail::Read::kUnread;
 			}
@@ -268,7 +278,8 @@ namespace GameLighting
 			"lighting: {} (found by itself - CommunityShaders.dll {}, inverse square shader {}{}, in Light Limit Fix {}{}, ENB running {}, "
 			"ENB settings in the game folder {}{}); lights drawn {}",
 			Name(a_found.lighting), a_found.communityShaders ? "loaded" : "not loaded",
-			a_found.shaderAddOn ? "installed" : (a_found.shaderAddOnOff ? "installed but switched off at boot" : "not installed"),
+			a_found.shaderAddOn ? "installed" :
+								  (a_found.shaderAddOnOff ? "installed but not loaded (its feature file is missing or it is switched off at boot)" : "not installed"),
 			addOnLeft ? " - left over, not used" : "", a_found.shaderInLightLimitFix ? "yes" : "no", llfLeft ? " - left over, not used" : "",
 			a_found.enb ? "yes" : "no",
 			a_found.enbFilesLeft ? "yes" : "no", enbLeft ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain");

@@ -50,6 +50,7 @@
 //   SKSEMenuFramework.h, DevBenchAPI.*  those mods' own files; DevBenchGlue.h, MenuStyle.h, Translation.h are
 //                      shared word for word with our other plugins
 
+#include "EngineFixesCheck.h"
 #include "BeamRow.h"
 #include "EffectElements.h"
 #include "Fade.h"
@@ -232,6 +233,7 @@ namespace
 		}
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("Illuminated");
 			Fade::OnPluginLoad();  // every editor ID comes from powerofthree's Tweaks (required): the log says whether it keeps them
 			OfferToDevBench();
 			Fade::OnPostLoad();
