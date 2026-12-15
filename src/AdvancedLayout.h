@@ -134,6 +134,7 @@ namespace AdvancedLayout
 		const std::string  bar = "; " + std::string(kWidth - 2, '=');
 		const std::string  rule = "; " + std::string(kWidth - 2, '-');
 		std::ostringstream t;
+		t.exceptions(std::ios::badbit);  // a lack of memory throws, never a part of the file taken for the whole
 		t << bar << "\n"
 		  << ";  " << a_mod << " - Advanced Settings (file version " << a_version << ")\n"
 		  << bar << "\n";

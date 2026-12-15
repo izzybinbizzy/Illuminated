@@ -226,7 +226,14 @@ namespace Fade::Tuning
 		const auto customName = std::filesystem::path(Mod::kAdvancedCustomPath).filename().string();
 		std::filesystem::create_directories(std::filesystem::path(Mod::kAdvancedPath).parent_path(), ec);
 		// the bytes as they are (LF line ends); a failed step's cause goes into the log
-		const auto rendered = TuningText::Render(Mod::kName, customName, texts, fileValues);
+		// the values above are taken already: a text that cannot be made (no memory) only leaves the file unwritten
+		std::string rendered;
+		try {
+			rendered = TuningText::Render(Mod::kName, customName, texts, fileValues);
+		} catch (const std::exception& e) {
+			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, e.what());
+			return;
+		}
 		// a file made since the look above (there was none then) is never written over
 		if (const int cause = SettingsFile::WriteText(Mod::kAdvancedPath, rendered, false, haveNew); cause != 0) {
 			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, SettingsFile::Cause(cause));

@@ -283,7 +283,7 @@ namespace Fade::Items
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
-			const int cause = SettingsFile::Save(Mod::kItemsPath, text.str(), gItemsAbsent);
+			const int cause = SettingsFile::Save(Mod::kItemsPath, text, gItemsAbsent);
 			if (cause == EEXIST) {
 				// another hand's file, held for the session: nothing to try again
 				gItemsUnread.store(true, std::memory_order_relaxed);

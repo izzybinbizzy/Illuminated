@@ -169,6 +169,9 @@ namespace GameLighting
 					}
 				}
 			}
+			if (a_unread && ec && ec != std::errc::no_such_file_or_directory) {
+				*a_unread = true;  // the folder is there and could not be walked to its end
+			}
 			return !user.contains("Disable at Boot") && named(CsSettings(folder / "SettingsDefault.json", a_unread)).value_or(false);
 		}
 
@@ -234,10 +237,9 @@ namespace GameLighting
 		template <class Says>
 		[[nodiscard]] inline bool LayerSwitchesOff(const std::filesystem::path& a_folder, const Says& a_says, bool& a_unread)
 		{
-			using std::filesystem::directory_options;
 			for (const char* name : { "Presets", "Overrides" }) {
 				std::error_code ec;
-				for (std::filesystem::recursive_directory_iterator it(a_folder / name, directory_options::skip_permission_denied, ec), end; !ec && it != end;
+				for (std::filesystem::recursive_directory_iterator it(a_folder / name, ec), end; !ec && it != end;
 					it.increment(ec)) {
 					const auto stem = it->path().stem().wstring();
 					if (it->path().extension() != L".json" || !(stem.ends_with(L"LightLimitFix") || stem.ends_with(L"_Global"))) {
@@ -248,6 +250,8 @@ namespace GameLighting
 						return true;
 					}
 				}
+				// a folder that is there and could not be walked to its end may hold the one that switches it off
+				a_unread = a_unread || (static_cast<bool>(ec) && ec != std::errc::no_such_file_or_directory);
 			}
 			return false;
 		}
@@ -364,7 +368,12 @@ namespace GameLighting
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
 			out.shaderInLightLimitFix = inLlf.value_or(false);
 			shaderUnread = shaderUnread || !inLlf.has_value();
-			out.shadowSystem = out.communityShaders && Detail::ShadowSystem(root, shaderUnread);
+			// Intellightent beside Open Shaders: Open Shaders leaves the game's shadow lights to it and schedules none itself. A setting that
+			// could not be read is no yes either: a light handed over as a shadow light nobody draws goes dark, a plain one only casts none
+			bool       shadowUnread = false;
+			const bool scheduled = out.communityShaders && !::GetModuleHandleW(L"intellightent-ng.dll") && Detail::ShadowSystem(root, shadowUnread);
+			out.shadowSystem = scheduled && !shadowUnread;
+			shaderUnread = shaderUnread || shadowUnread;
 			const bool series = Detail::There(root / "enbseries.ini", enbUnread);
 			const bool local = Detail::There(root / "enblocal.ini", enbUnread);
 			out.enbFilesLeft = series || local;

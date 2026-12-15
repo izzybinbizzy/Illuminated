@@ -125,7 +125,7 @@ namespace Fade
 		// the folder the installer ships; made here too, so a missing one never loses a setting
 		std::filesystem::create_directories(std::filesystem::path(Mod::kSettingsPath).parent_path(), ec);
 		// written beside the file, then moved over it: a crash or a full disk mid-write leaves the old settings, never half a file
-		const int cause = SettingsFile::Save(Mod::kSettingsPath, text.str(), gAbsent);
+		const int cause = SettingsFile::Save(Mod::kSettingsPath, text, gAbsent);
 		if (cause == EEXIST) {
 			gUnread = true;
 			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", Mod::kSettingsPath);

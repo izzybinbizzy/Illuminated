@@ -671,7 +671,7 @@ namespace Plugin
 			}
 		}
 		// a crash or a full disk mid-write leaves the old file, never half of one
-		const int cause = SettingsFile::Save(IniPath(), out.str(), gIniAbsent);
+		const int cause = SettingsFile::Save(IniPath(), out, gIniAbsent);
 		if (cause == EEXIST) {
 			gIniUnread = true;
 			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", Fade::PathText(IniPath()));

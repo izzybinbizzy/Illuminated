@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <sstream>
 #include <string>
 #include <system_error>
 
@@ -17,7 +18,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 52;
+	inline constexpr int kCount = 54;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -205,6 +206,13 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "again.ini").text == "B=2\n");
 		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "saved.ini", "D=4\n", fresh) == 0 && !fresh);
 		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "saved.ini", "E=5\n", fresh) == 0 && SettingsFile::Whole(folder / "saved.ini").text == "E=5\n");
+		// the text in a stream: saved whole, and one that broke while it was written is refused, the old file kept
+		std::ostringstream shown;
+		shown << "F=6\n";
+		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "saved.ini", shown, fresh) == 0 && SettingsFile::Whole(folder / "saved.ini").text == "F=6\n");
+		shown << "G=7\n";
+		shown.setstate(std::ios::badbit);
+		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "saved.ini", shown, fresh) == ENOMEM && SettingsFile::Whole(folder / "saved.ini").text == "F=6\n");
 		std::filesystem::remove_all(folder, ec);
 	}
 

@@ -322,7 +322,7 @@ namespace Plugin
 			std::error_code ec;
 			fs::create_directories(PresetsPath().parent_path(), ec);
 			// written beside the file and moved over it: a crash or a full disk mid-write leaves the old presets
-			const int cause = SettingsFile::Save(PresetsPath(), text.str(), gPresetsAbsent);
+			const int cause = SettingsFile::Save(PresetsPath(), text, gPresetsAbsent);
 			if (cause == EEXIST) {
 				gPresetsUnread = true;
 				SKSE::log::warn("presets: {} was made after the game started and was never read - it is left as it is, no preset is saved this session", Fade::PathText(PresetsPath()));

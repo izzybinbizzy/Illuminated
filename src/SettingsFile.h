@@ -529,6 +529,13 @@ namespace SettingsFile
 		return cause;
 	}
 
+	// the same from the stream the text was written into: one that ran out of memory keeps that to itself and holds only a part, and a part is
+	// never saved as the whole file
+	[[nodiscard]] inline int Save(const std::filesystem::path& a_path, const std::ostringstream& a_text, std::atomic_bool& a_fresh)
+	{
+		return a_text ? Save(a_path, a_text.view(), a_fresh) : ENOMEM;
+	}
+
 	// a cause WriteText gave, in words for the log
 	[[nodiscard]] inline std::string Cause(int a_cause) { return std::generic_category().message(a_cause); }
 }
