@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <optional>
@@ -259,9 +260,37 @@ namespace ShaderText
 		return false;
 	}
 
-	// Community Shaders 1.4.6 loads a feature only when its .ini in Shaders\Features names its version under [Info] (Feature::Load,
-	// read in its source): whether this text has a Version key with a value in an [Info] section, any case, as its ini reader takes it
-	[[nodiscard]] inline bool FeatureIniNamesVersion(std::string_view a_text)
+	// the version Community Shaders 1.4.6 ships its inverse-square add-on at: the oldest it loads (its FEATURE_MINIMAL_VERSIONS)
+	inline constexpr std::array<unsigned, 4> kAddOnMinimal{ 1, 1, 0, 0 };
+
+	// a feature version as Community Shaders reads it ("1-1-0", dashes or dots, up to four whole numbers); nothing when it is no
+	// such number, which it refuses
+	[[nodiscard]] inline std::optional<std::array<unsigned, 4>> FeatureVersion(std::string_view a_text)
+	{
+		std::array<unsigned, 4> out{};
+		std::size_t             part = 0;
+		bool                    digit = false;
+		for (const char c : a_text) {
+			if (c >= '0' && c <= '9') {
+				if (out[part] > 99999) {
+					return std::nullopt;
+				}
+				out[part] = out[part] * 10 + static_cast<unsigned>(c - '0');
+				digit = true;
+			} else if ((c == '-' || c == '.') && digit && part + 1 < out.size()) {
+				++part;
+				digit = false;
+			} else {
+				return std::nullopt;
+			}
+		}
+		return digit ? std::optional(out) : std::nullopt;
+	}
+
+	// Community Shaders 1.4.6 loads a feature only when its .ini in Shaders\Features names its version under [Info], one it can read
+	// and no older than the one it ships (Feature::Load, read in its source): whether this text does, any case, as its ini reader
+	// takes it
+	[[nodiscard]] inline bool FeatureIniLoads(std::string_view a_text, const std::array<unsigned, 4>& a_minimal = kAddOnMinimal)
 	{
 		const auto trim = [](std::string_view a_s) {
 			const auto first = a_s.find_first_not_of(" \t\r\f\v");
@@ -288,8 +317,10 @@ namespace ShaderText
 				info = close != std::string_view::npos && same(trim(line.substr(1, close - 1)), "Info");
 			} else if (info && !line.empty() && line.front() != ';' && line.front() != '#') {
 				const auto equals = line.find('=');
-				if (equals != std::string_view::npos && same(trim(line.substr(0, equals)), "Version") && !trim(line.substr(equals + 1)).empty()) {
-					return true;
+				if (equals != std::string_view::npos && same(trim(line.substr(0, equals)), "Version")) {
+					// the first Version of [Info] is the one read: a version it cannot read, or an older one, does not load
+					const auto version = FeatureVersion(trim(line.substr(equals + 1)));
+					return version && *version >= a_minimal;
 				}
 			}
 			if (end == std::string_view::npos) {

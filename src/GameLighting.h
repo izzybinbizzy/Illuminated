@@ -156,6 +156,27 @@ namespace GameLighting
 			return Read::kWhole;
 		}
 
+		// the start of a file another program may still be writing (Community Shaders' log): its first a_most bytes, a last line cut
+		// there left out; nothing when it cannot be opened or read
+		[[nodiscard]] inline std::optional<std::string> ReadHead(const std::filesystem::path& a_file, std::size_t a_most)
+		{
+			std::ifstream in{ a_file, std::ios::binary };
+			if (!in) {
+				return std::nullopt;
+			}
+			std::string text(a_most, '\0');
+			in.read(text.data(), static_cast<std::streamsize>(text.size()));
+			if (in.bad()) {
+				return std::nullopt;
+			}
+			text.resize(static_cast<std::size_t>(in.gcount()));
+			if (text.size() == a_most) {
+				const auto lastEnd = text.rfind('\n');
+				text.resize(lastEnd == std::string::npos ? 0 : lastEnd + 1);
+			}
+			return text;
+		}
+
 		// false when the file is not there; nullopt when it is there but could not be read
 		[[nodiscard]] inline std::optional<bool> FileNames(const std::filesystem::path& a_file, std::string_view a_word)
 		{
@@ -237,17 +258,16 @@ namespace GameLighting
 				// a file with no code draws nothing: no add-on (empty, a UTF-8 mark alone, only comments, include guards or a branch the
 				// compiler leaves out); one that only includes its implementation has code
 				// ... and loaded by Community Shaders - one it does not load leaves Light Limit Fix on its linear path. Its own log of this
-				// session says so first (ShaderText::AddOnLoadedPerLog); a log that says neither leaves it to the files: the feature's
-				// .ini in Shaders\Features naming its version (no feature loads without it) and not switched off at boot
+				// session says so first (ShaderText::AddOnLoadedPerLog, its first MiB: the feature lines come at its plugin load); a log that
+				// says neither leaves it to the files: the feature's .ini in Shaders\Features at a version it loads, and not switched off at boot
 				const bool  code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
-				std::string log;
-				const auto  perLog = !a_csLog.empty() && Detail::ReadWhole(a_csLog, log) == Detail::Read::kWhole ? ShaderText::AddOnLoadedPerLog(log) :
-				                                                                                                   std::nullopt;
+				const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20);
+				const auto  perLog = head ? ShaderText::AddOnLoadedPerLog(*head) : std::nullopt;
 				std::string ini;
 				const auto  iniRead = Detail::ReadWhole(root / "Data/Shaders/Features/InverseSquareLighting.ini", ini);
 				shaderUnread = shaderUnread || iniRead == Detail::Read::kUnread;
 				const bool loaded = perLog ? *perLog :
-				                             iniRead == Detail::Read::kWhole && ShaderText::FeatureIniNamesVersion(ini) &&
+				                             iniRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(ini) &&
 				                                 !Detail::DisabledAtBoot(root, "InverseSquareLighting");
 				out.shaderAddOnOff = code && !loaded;
 				out.shaderAddOn = code && !out.shaderAddOnOff;
