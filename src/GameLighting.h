@@ -145,11 +145,19 @@ namespace GameLighting
 			return a_in.contains(a_key) ? a_in.at(a_key) : nlohmann::json{};
 		}
 
-		// Community Shaders' own switch, as it reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
-		// file then draws nothing. Its loader starts from SettingsDefault.json and puts each top-level key of SettingsUser.json over
-		// it, so the user file's section, when it has one, replaces the default's whole; an override for every feature (its file
-		// <mod>_Global.json) stands between the two. A file that is not there, or cannot be read or parsed, switches nothing off
-		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature, bool* a_unread = nullptr)
+		// an override file its author switched off in its own "_metadata" ("enabled": false): the shader mod leaves it out
+		[[nodiscard]] inline bool SwitchedOff(const nlohmann::json& a_override)
+		{
+			const auto enabled = Part(Part(a_override, "_metadata"), "enabled");
+			return enabled.is_boolean() && !enabled.get<bool>();
+		}
+
+		// Community Shaders' own switch, as 1.4.6 reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
+		// file then draws nothing. Its loader starts from SettingsDefault.json, lays the overrides for every feature (<mod>_Global.json)
+		// over it, then each top-level key of SettingsUser.json, so the user file's section, when it has one, decides alone. A file that is
+		// not there, or cannot be read or parsed, switches nothing off. a_anyLayer: later versions lay the overrides over the user file, so
+		// a caller a feature wrongly taken as loaded would hurt takes the word of either
+		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature, bool a_anyLayer, bool* a_unread)
 		{
 			const auto named = [a_feature](const nlohmann::json& a_settings) -> std::optional<bool> {
 				const auto boot = Part(a_settings, "Disable at Boot");
@@ -158,21 +166,32 @@ namespace GameLighting
 			};
 			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
 			const auto user = CsSettings(folder / "SettingsUser.json", a_unread);
-			if (const auto own = named(user)) {
-				return *own;
+			const auto own = named(user);
+			if (own.value_or(false) || (!a_anyLayer && user.contains("Disable at Boot"))) {
+				return own.value_or(false);
 			}
-			std::error_code ec;
+			std::optional<bool> given;  // the last override that names it, as each is laid over the one before
+			std::error_code     ec;
 			for (std::filesystem::directory_iterator it(folder / "Overrides", ec), end; !ec && it != end; it.increment(ec)) {
 				if (it->path().extension() == L".json" && it->path().stem().wstring().ends_with(L"_Global")) {
-					if (const auto given = named(CsSettings(it->path(), a_unread))) {
-						return *given;
+					const auto file = CsSettings(it->path(), a_unread);
+					const auto says = SwitchedOff(file) ? std::nullopt : named(file);
+					given = says ? says : given;
+					if (a_anyLayer && given.value_or(false)) {
+						return true;
 					}
 				}
 			}
 			if (a_unread && ec && ec != std::errc::no_such_file_or_directory) {
 				*a_unread = true;  // the folder is there and could not be walked to its end
 			}
-			return !user.contains("Disable at Boot") && named(CsSettings(folder / "SettingsDefault.json", a_unread)).value_or(false);
+			if (a_anyLayer && named(CsSettings(folder / "Overrides/User/Global.user.json", a_unread)).value_or(false)) {
+				return true;
+			}
+			if (given || own) {
+				return given.value_or(false);
+			}
+			return named(CsSettings(folder / "SettingsDefault.json", a_unread)).value_or(false);
 		}
 
 		// whether a shader's CODE names a_word: text in // and /* */ comments is left out, so a note such as "InverseSquare is not
@@ -230,6 +249,8 @@ namespace GameLighting
 
 		// the first Light Limit Fix with Open Shaders' demand shader
 		inline constexpr std::array<unsigned, 4> kDemandMinimal{ 3, 4, 0, 0 };
+		// the first one with Community Shaders' and Bottled Shaders' shadow cache (1.4.6's, 3-0-0, has none)
+		inline constexpr std::array<unsigned, 4> kCacheMinimal{ 3, 3, 0, 0 };
 
 		// whether a preset's or an override's Light Limit Fix file switches local shadows off. a_says reads the switch off a Light Limit Fix
 		// section. Which presets are in use is the shader mod's own state, so any that does counts: too few shadow lights only cost a
@@ -241,12 +262,17 @@ namespace GameLighting
 				std::error_code ec;
 				for (std::filesystem::recursive_directory_iterator it(a_folder / name, ec), end; !ec && it != end;
 					it.increment(ec)) {
-					const auto stem = it->path().stem().wstring();
-					if (it->path().extension() != L".json" || !(stem.ends_with(L"LightLimitFix") || stem.ends_with(L"_Global"))) {
+					auto stem = it->path().stem().wstring();
+					// the player's own values over a mod's override (Overrides\User\<feature>.user.json, or Global.user.json)
+					if (stem.ends_with(L".user")) {
+						stem.resize(stem.size() - 5);
+					}
+					const bool every = stem.ends_with(L"_Global") || stem == L"Global";
+					if (it->path().extension() != L".json" || !(every || stem.ends_with(L"LightLimitFix"))) {
 						continue;
 					}
 					const auto file = CsSettings(it->path(), &a_unread);
-					if (a_says(stem.ends_with(L"_Global") ? Part(file, "Light Limit Fix") : file) == std::optional<bool>(false)) {
+					if (!SwitchedOff(file) && a_says(every ? Part(file, "Light Limit Fix") : file) == std::optional<bool>(false)) {
 						return true;
 					}
 				}
@@ -265,17 +291,15 @@ namespace GameLighting
 			// lay over
 			const bool cache = There(a_root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", a_unread);
 			const bool demand = !cache && There(a_root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", a_unread);
-			if ((!demand && !cache) || DisabledAtBoot(a_root, "LightLimitFix", &a_unread)) {
+			if ((!demand && !cache) || DisabledAtBoot(a_root, "LightLimitFix", true, &a_unread)) {
 				return false;
 			}
-			if (demand) {
-				// left behind by an Open Shaders an older Community Shaders was laid over: the Light Limit Fix there has no scheduler
-				std::string ini;
-				const auto  read = ReadWhole(a_root / "Data/Shaders/Features/LightLimitFix.ini", ini);
-				a_unread = a_unread || read == Read::kUnread;
-				if (read != Read::kWhole || !ShaderText::FeatureIniLoads(ini, kDemandMinimal)) {
-					return false;
-				}
+			// the shader left behind by a shader mod an older Community Shaders was laid over: the Light Limit Fix there has no scheduler
+			std::string ini;
+			const auto  read = ReadWhole(a_root / "Data/Shaders/Features/LightLimitFix.ini", ini);
+			a_unread = a_unread || read == Read::kUnread;
+			if (read != Read::kWhole || !ShaderText::FeatureIniLoads(ini, demand ? kDemandMinimal : kCacheMinimal)) {
+				return false;
 			}
 			// the player's own value, which the settings file holds only where it differs from the layers under it; then those layers
 			const auto says = [demand](const nlohmann::json& a_section) -> std::optional<bool> {
@@ -351,16 +375,18 @@ namespace GameLighting
 				// ... and loaded by Community Shaders - one it does not load leaves Light Limit Fix on its linear path. Its own log of this
 				// session says so first (ShaderText::AddOnLoadedPerLog, its first MiB: the feature lines come at its plugin load); a log that
 				// says neither leaves it to the files: the feature's .ini in Shaders\Features at a version it loads, and not switched off at boot
-				const bool  code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
-				bool        cut = false;
-				const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut);
-				const auto  perLog = head ? ShaderText::AddOnLoadedPerLog(*head, cut) : std::nullopt;
-				std::string ini;
-				const auto  iniRead = Detail::ReadWhole(root / "Data/Shaders/Features/InverseSquareLighting.ini", ini);
-				shaderUnread = shaderUnread || iniRead == Detail::Read::kUnread;
-				const bool loaded = perLog ? *perLog :
-				                             iniRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(ini) &&
-				                                 !Detail::DisabledAtBoot(root, "InverseSquareLighting");
+				const bool code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
+				bool       cut = false;
+				const auto head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut);
+				const auto perLog = head ? ShaderText::AddOnLoadedPerLog(*head, cut) : std::nullopt;
+				bool       loaded = perLog.value_or(false);
+				if (!perLog) {
+					std::string ini;
+					const auto  iniRead = Detail::ReadWhole(root / "Data/Shaders/Features/InverseSquareLighting.ini", ini);
+					shaderUnread = shaderUnread || iniRead == Detail::Read::kUnread;
+					loaded = iniRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(ini) &&
+					         !Detail::DisabledAtBoot(root, "InverseSquareLighting", false, &shaderUnread);
+				}
 				out.shaderAddOnOff = code && !loaded;
 				out.shaderAddOn = code && !out.shaderAddOnOff;
 				shaderUnread = shaderUnread || read == Detail::Read::kUnread;

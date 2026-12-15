@@ -156,7 +156,11 @@ namespace AdvancedLayout
 		  << ";  there too.\n";
 		for (std::string_view note = a_resetNote; !note.empty();) {
 			const auto cut = note.find('\n');
-			t << ";  " << note.substr(0, cut) << "\n";
+			auto       line = note.substr(0, cut);
+			if (cut != std::string_view::npos && line.ends_with('\r')) {
+				line.remove_suffix(1);  // a line end written as CR LF is one line end
+			}
+			t << ";  " << line << "\n";
 			note = cut == std::string_view::npos ? std::string_view{} : note.substr(cut + 1);
 		}
 		t << ";\n"

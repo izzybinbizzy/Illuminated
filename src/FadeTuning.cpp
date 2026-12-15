@@ -47,10 +47,11 @@ namespace Fade::Tuning
 
 		// a_failed: the file is there but could not be read whole (locked, cut short, no text, damaged) - told apart from a missing file,
 		// so a file that only failed to read is never taken for an empty one and written over; a_why says what stopped it. a_damaged: its
-		// text is still handed back (bytes that are not UTF-8 read as U+FFFD), so its values hold
-		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, bool& a_damaged, std::string& a_why)
+		// text is still handed back (bytes that are not UTF-8 read as U+FFFD), so its values hold. a_there: the read itself found a file
+		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, bool& a_damaged, std::string& a_why, bool& a_there)
 		{
 			auto file = SettingsFile::Whole(std::filesystem::path(a_path));
+			a_there = file.state != SettingsFile::State::kAbsent;
 			a_failed = file.Unreadable();
 			a_damaged = file.Damaged();
 			a_why = file.why;
@@ -153,16 +154,16 @@ namespace Fade::Tuning
 
 	void Load()
 	{
-		auto&           knobs = Knobs();
-		const auto      from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
-		bool            mainFailed = false, mineFailed = false, mainDamaged = false, mineDamaged = false;
-		std::string     mainWhy, mineWhy;
-		std::error_code ec;
-		// looked for before the read: a file that comes after it was never read, so the write below must not replace it. An error looking
-		// counts as there
-		const bool        haveNew = from == Mod::kAdvancedPath && (std::filesystem::exists(Mod::kAdvancedPath, ec) || ec);
-		const std::string mainText = ReadWhole(from, mainFailed, mainDamaged, mainWhy);
-		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineDamaged, mineWhy);
+		auto&             knobs = Knobs();
+		const auto        from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
+		bool              mainFailed = false, mineFailed = false, mainDamaged = false, mineDamaged = false;
+		std::string       mainWhy, mineWhy;
+		bool              mainThere = false, mineThere = false;
+		std::error_code   ec;
+		const std::string mainText = ReadWhole(from, mainFailed, mainDamaged, mainWhy, mainThere);
+		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineDamaged, mineWhy, mineThere);
+		// the read's own answer: a file that comes after it was never read, so the write below must not replace it
+		const bool haveNew = from == Mod::kAdvancedPath && mainThere;
 		if (mainFailed) {
 			SKSE::log::warn("advanced settings: {} is there but was not read whole ({}); {} and it is not written again", from, mainWhy,
 				mainDamaged ? "its values are read" : "its defaults hold");

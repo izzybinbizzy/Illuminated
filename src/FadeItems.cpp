@@ -4,7 +4,8 @@
 //
 // LIGHTS BY ITEM: a page of its own, as Dynamic Wards' each-ward list is: a search over every spell, staff and weapon, an on /
 // off switch per item, a color per item (Auto = the light's own, or one the player picks), "in hand now", reset one / reset
-// all - and no slider per item: every item answers to the main sliders.
+// all - and no slider per item: every item answers to the main sliders. A row per weapon enchantment too (Fire Damage, Absorb Health
+// ...): its choice reaches every weapon that carries it, one a player enchanted included, unless that weapon has a choice of its own.
 //
 // An item's choice is applied where its light is: once a frame on the main thread, at the end of the fading module's pass (so
 // after the sliders and the fading, before a ground twin copies the hand light), on every light at the hand that holds it -
@@ -88,6 +89,7 @@ namespace Fade::Items
 			std::string group;  // the school, or the weapon's kind
 			bool        spell{ false };
 			bool        external{ false };  // another DLL's (FadePickerAPI.h)
+			bool        enchant{ false };   // a weapon enchantment: every weapon that carries it
 		};
 
 		// the list the page shows, published whole and never changed after: a change (the data load's list, another mod's items at any
@@ -106,6 +108,9 @@ namespace Fade::Items
 		[[nodiscard]] std::shared_ptr<const Catalog> CatalogNow() { return gCatalog.load(std::memory_order_acquire); }
 		// a shield of light a spell wears (the Sunlight Targe): shield ARMO -> the spell of the same name, made with the catalog
 		std::unordered_map<RE::FormID, RE::FormID> gShieldSpell;
+		// each effect a weapon enchantment carries -> the effect whose row stands for every one of its name (itself for that one), made with the
+		// catalog; a row is saved under that effect's own key, as an item under its form's
+		std::unordered_map<RE::FormID, RE::FormID> gEnchantRow;
 		// another DLL's items: ids of their own, far above any form the catalog holds, so a lookup needs no table
 		constexpr RE::FormID    kExternalFirst = 0xFFFE0000;
 		std::atomic<void (*)()> gExternalListener{ nullptr };  // set from any thread, called on the main thread
@@ -124,11 +129,13 @@ namespace Fade::Items
 		std::atomic<std::uint32_t>                     gGeneration{ 0 };  // bumped on every change; the main thread copies on a change
 		// the player's choices alone (an edit or a read of the file): a save's retry is let go only when these moved on
 		std::atomic<std::uint32_t>             gChoiceGeneration{ 0 };
-		std::array<std::atomic<RE::FormID>, 2> gInHands{};  // the player's left / right item now, for "in hand now"
+		std::array<std::atomic<RE::FormID>, 2> gInHands{};          // the player's left / right item now, for "in hand now"
+		std::array<std::atomic<RE::FormID>, 2> gEnchantsInHands{};  // ... and the row of its enchantment
 		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
 		// at data load only
 		std::vector<std::string> gKeptLines;
 		std::atomic<bool>        gItemsAbsent{ false };   // this session's read found no file of the new name (a first start, or only the old name's)
+		bool                     gItemsLooked{ false };   // the session's first read was made: only that one says whether a file was there (gLock)
 		std::atomic<bool>        gItemsUnread{ false };   // the file is there and was not read whole: never written over this session
 		std::atomic<bool>        gItemsDamaged{ false };  // every such read held only a few letters that are not UTF-8: its choices are used
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
@@ -169,6 +176,7 @@ namespace Fade::Items
 		std::unordered_map<RE::FormID, Choice> gApplied;
 		std::unordered_map<RE::FormID, Choice> gExternalApplied;
 		std::uint32_t                          gAppliedGen = static_cast<std::uint32_t>(-1);
+		bool                                   gEnchantChosen = false;  // gApplied holds a choice for an enchantment's row
 		struct Held
 		{
 			RE::NiPointer<RE::NiPointLight> light;
@@ -460,6 +468,42 @@ namespace Fade::Items
 			return !GameFile(a_spell) && !GameFile(a_shield) && (Masters(a_spell, a_shield) || Masters(a_shield, a_spell));
 		}
 
+		// the row an effect of a weapon's enchantment answers to, 0 for none
+		[[nodiscard]] RE::FormID EnchantRowOf(const RE::Effect* a_effect)
+		{
+			const auto it = a_effect && a_effect->baseEffect ? gEnchantRow.find(a_effect->baseEffect->GetFormID()) : gEnchantRow.end();
+			return it != gEnchantRow.end() ? it->second : 0;
+		}
+
+		// the choice a weapon's enchantment has: its costliest effect's, else the first of its effects with one; null for none
+		[[nodiscard]] const Choice* EnchantChoice(const RE::EnchantmentItem* a_ench)
+		{
+			if (!a_ench) {
+				return nullptr;
+			}
+			const auto of = [](const RE::Effect* a_effect) -> const Choice* {
+				const auto it = gApplied.find(EnchantRowOf(a_effect));
+				return it != gApplied.end() ? &it->second : nullptr;
+			};
+			if (const auto* choice = of(a_ench->GetCostliestEffectItem())) {
+				return choice;
+			}
+			for (const auto* effect : a_ench->effects) {
+				if (const auto* choice = of(effect)) {
+					return choice;
+				}
+			}
+			return nullptr;
+		}
+
+		// what she holds now, for "in hand now"
+		void NoteInHand(RE::Actor* a_player, bool a_left, const RE::TESForm* a_form)
+		{
+			const auto* ench = a_form ? HeldEnchantment(a_player, a_left) : nullptr;
+			gInHands[a_left ? 0 : 1].store(a_form ? a_form->GetFormID() : 0, std::memory_order_relaxed);
+			gEnchantsInHands[a_left ? 0 : 1].store(ench ? EnchantRowOf(ench->GetCostliestEffectItem()) : 0, std::memory_order_relaxed);
+		}
+
 		void VisitActor(RE::Actor* a_actor)
 		{
 			if (!a_actor || !a_actor->Is3DLoaded()) {
@@ -481,13 +525,17 @@ namespace Fade::Items
 			for (const bool left : { false, true }) {
 				auto* form = a_actor->GetEquippedObject(left);
 				if (player) {
-					gInHands[left ? 0 : 1].store(form ? form->GetFormID() : 0, std::memory_order_relaxed);
+					NoteInHand(a_actor, left, form);
 				}
-				const auto it = form ? gApplied.find(form->GetFormID()) : gApplied.end();
-				if (it == gApplied.end()) {
+				const auto    it = form ? gApplied.find(form->GetFormID()) : gApplied.end();
+				const Choice* picked = it != gApplied.end() ? &it->second : nullptr;
+				if (!picked && gEnchantChosen && form && form->Is(RE::FormType::Weapon)) {
+					picked = EnchantChoice(HeldEnchantment(a_actor, left));  // no choice of its own: its enchantment's
+				}
+				if (!picked) {
 					continue;
 				}
-				const auto& choice = it->second;
+				const auto& choice = *picked;
 				// the hand's magic nodes and casting light: a spell's lights - and a staff's in use (FadeSpells.cpp)
 				const auto magicHand = [&]() {
 					RE::NiAVObject*   nodes[2]{};
@@ -554,7 +602,12 @@ namespace Fade::Items
 			// file is never written at all, so one that cannot be read leaves the new file free to be made - but not a damaged one: a new
 			// file saved from it would drop its damaged choices and be read in its place once the old one is repaired
 			const auto file = SettingsFile::Whole(from);
-			gItemsAbsent = from != Mod::kItemsPath || file.state == SettingsFile::State::kAbsent;
+			// the first read alone: another mod's late items read the file again for their own lines, and one made since the start is still
+			// no file this session read whole
+			if (!gItemsLooked) {
+				gItemsLooked = true;
+				gItemsAbsent = from != Mod::kItemsPath || file.state == SettingsFile::State::kAbsent;
+			}
 			if (file.Unreadable()) {
 				// set for the session: a later read of a repaired file is never written over with what this session missed
 				if (from == Mod::kItemsPath || file.Damaged()) {
@@ -673,6 +726,33 @@ namespace Fade::Items
 																									  "Enchanted weapons",
 				false, false });
 		}
+		// a row per weapon enchantment: the effects of one name under the one with the lowest id, the game's own where it has one
+		gEnchantRow.clear();
+		std::unordered_map<std::string, std::vector<const RE::EffectSetting*>> enchants;
+		for (const auto* ench : dh->GetFormArray<RE::EnchantmentItem>()) {
+			// a weapon's: spent on a hit - a staff's and a worn piece's are of another kind
+			if (!ench || ench->data.spellType != RE::MagicSystem::SpellType::kEnchantment || ench->data.castingType != RE::MagicSystem::CastingType::kFireAndForget) {
+				continue;
+			}
+			for (const auto* effect : ench->effects) {
+				const auto* base = effect ? effect->baseEffect : nullptr;
+				const char* name = base ? base->GetFullName() : nullptr;
+				if (name && *name && !base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kHideInUI)) {
+					enchants[Lower(name)].push_back(base);
+				}
+			}
+		}
+		for (const auto& [lower, effects] : enchants) {
+			const auto* first = *std::ranges::min_element(effects, {}, [](const RE::EffectSetting* a_effect) { return a_effect->GetFormID(); });
+			const auto  key = KeyOf(first);
+			if (key.empty()) {
+				continue;
+			}
+			for (const auto* effect : effects) {
+				gEnchantRow[effect->GetFormID()] = first->GetFormID();
+			}
+			items.push_back({ first->GetFormID(), key, first->GetFullName(), lower, "Weapon enchantments", false, false, true });
+		}
 		std::size_t external = 0;
 		{
 			std::lock_guard write(gCatalogWrite);
@@ -701,6 +781,7 @@ namespace Fade::Items
 				}
 			}
 			gAppliedGen = gen;
+			gEnchantChosen = std::ranges::any_of(gApplied, [](const auto& a_entry) { return gEnchantRow.contains(a_entry.first); });
 			std::unordered_map<RE::FormID, Choice> external;
 			std::erase_if(gApplied, [&](const auto& a_entry) {
 				if (!IsExternal(a_entry.first)) {
@@ -731,8 +812,7 @@ namespace Fade::Items
 			}
 		} else if (player) {
 			for (const bool left : { false, true }) {
-				auto* form = player->GetEquippedObject(left);
-				gInHands[left ? 0 : 1].store(form ? form->GetFormID() : 0, std::memory_order_relaxed);
+				NoteInHand(player, left, player->GetEquippedObject(left));
 			}
 		}
 		// a light no choice reached this frame goes back as its owner left it (an item set to Auto, put away, a light gone)
@@ -883,13 +963,65 @@ namespace Fade::Items
 			std::lock_guard lock(gLock);
 			choices = gChoices;
 		}
-		const std::string     needle = Lower(search);
-		const RE::FormID      hands[2]{ gInHands[0].load(std::memory_order_relaxed), gInHands[1].load(std::memory_order_relaxed) };
+		const std::string needle = Lower(search);
+		const RE::FormID  hands[4]{ gInHands[0].load(std::memory_order_relaxed), gInHands[1].load(std::memory_order_relaxed),
+			gEnchantsInHands[0].load(std::memory_order_relaxed), gEnchantsInHands[1].load(std::memory_order_relaxed) };
+		// one item's row: its light on or off, its color, its name, and Reset once it was changed
+		const auto row = [&choices](const Item& a_item) {
+			PushID(static_cast<int>(a_item.id));
+			const auto it = choices.find(a_item.id);
+			auto       c = it != choices.end() ? it->second : Choice{};
+			bool       on = !c.off;
+			if (Checkbox("##on", &on)) {
+				c.off = !on;
+				Set(a_item.id, c);
+			}
+			MenuStyle::Tip(T("Its light on or off."));
+			SameLine();
+			bool own = c.colored;
+			if (Checkbox("##own", &own)) {
+				c.colored = own;
+				Set(a_item.id, c);
+			}
+			MenuStyle::Tip(T("Its own color (off: Auto, the light's own color)."));
+			SameLine();
+			BeginDisabled(!c.colored);
+			float rgb[3]{ c.color.red, c.color.green, c.color.blue };
+			if (ColorEdit3("##color", rgb, ImGuiColorEditFlags_NoInputs)) {
+				c.color = { rgb[0], rgb[1], rgb[2] };
+				Set(a_item.id, c);
+			}
+			EndDisabled();
+			SameLine();
+			Text("%s", a_item.name.c_str());
+			if (it != choices.end()) {
+				SameLine();
+				if (SmallButton(T("Reset"))) {
+					Set(a_item.id, Choice{});
+				}
+			}
+			PopID();
+		};
+		// every weapon of an enchantment at once, closed until opened; the list below leaves these rows out while it is open
+		const bool enchants = CollapsingHeader(T("Weapon enchantments"));
+		MenuStyle::Tip(T("One color for every weapon with the same enchantment. A color picked for one weapon wins over it."));
+		if (enchants) {
+			PushID("enchantments");
+			for (const auto& item : catalog->items) {
+				if (item.enchant) {
+					row(item);
+				}
+			}
+			PopID();
+		}
 		std::string           group;
 		std::size_t           shown = 0;
 		constexpr std::size_t kMaxShown = 240;  // a search narrows it; the whole load order is thousands
 		for (const auto& item : catalog->items) {
-			const bool inHands = item.id && (item.id == hands[0] || item.id == hands[1]);
+			if (enchants && item.enchant) {
+				continue;
+			}
+			const bool inHands = item.id && std::ranges::find(hands, item.id) != std::ranges::end(hands);
 			const bool changed = choices.contains(item.id);
 			if (handsOnly ? !inHands : (needle.empty() ? !changed : item.lower.find(needle) == std::string::npos)) {
 				continue;  // with no search, the list shows the items you changed
@@ -903,38 +1035,7 @@ namespace Fade::Items
 				Spacing();
 				TextColored(ImVec4{ 1.0f, 0.86f, 0.55f, 1.0f }, "%s", T(group.c_str()));
 			}
-			PushID(static_cast<int>(item.id));
-			auto c = choices.contains(item.id) ? choices[item.id] : Choice{};
-			bool on = !c.off;
-			if (Checkbox("##on", &on)) {
-				c.off = !on;
-				Set(item.id, c);
-			}
-			MenuStyle::Tip(T("Its light on or off."));
-			SameLine();
-			bool own = c.colored;
-			if (Checkbox("##own", &own)) {
-				c.colored = own;
-				Set(item.id, c);
-			}
-			MenuStyle::Tip(T("Its own color (off: Auto, the light's own color)."));
-			SameLine();
-			BeginDisabled(!c.colored);
-			float rgb[3]{ c.color.red, c.color.green, c.color.blue };
-			if (ColorEdit3("##color", rgb, ImGuiColorEditFlags_NoInputs)) {
-				c.color = { rgb[0], rgb[1], rgb[2] };
-				Set(item.id, c);
-			}
-			EndDisabled();
-			SameLine();
-			Text("%s", item.name.c_str());
-			if (changed) {
-				SameLine();
-				if (SmallButton(T("Reset"))) {
-					Set(item.id, Choice{});
-				}
-			}
-			PopID();
+			row(item);
 		}
 		if (shown == 0) {
 			TextDisabled("%s", handsOnly      ? T("Nothing with a light in hand right now.") :

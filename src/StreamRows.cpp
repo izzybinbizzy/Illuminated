@@ -1249,8 +1249,11 @@ namespace StreamRows
 			letGo.push_back(std::move(wait.ref));
 		}
 		gCloudWait.clear();
-		for (auto& w : gParked.TakeAll()) {
-			letGo.push_back(std::move(w.ref));
+		auto parked = gParked.TakeAll();  // declared after the lock, emptied into letGo
+		for (auto& rows : parked) {
+			for (auto& w : rows) {
+				letGo.push_back(std::move(w.ref));
+			}
 		}
 		letGo.insert(letGo.end(), std::make_move_iterator(gLetGo.begin()), std::make_move_iterator(gLetGo.end()));
 		gLetGo.clear();

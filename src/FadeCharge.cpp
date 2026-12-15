@@ -76,6 +76,18 @@ namespace Fade
 		};
 	}
 
+	const RE::EnchantmentItem* HeldEnchantment(RE::Actor* a_actor, bool a_left)
+	{
+		const auto* entry = a_actor ? a_actor->GetEquippedEntryData(a_left) : nullptr;
+		const auto* weapon = entry && entry->object ? entry->object->As<RE::TESObjectWEAP>() : nullptr;
+		if (!weapon || weapon->IsStaff() || weapon->IsBound()) {
+			return nullptr;
+		}
+		const auto* instance = ListInHand(entry, a_left);
+		const auto* own = instance ? instance->GetByType<RE::ExtraEnchantment>() : nullptr;
+		return own && own->enchantment ? own->enchantment : weapon->formEnchanting;
+	}
+
 	Reading ReadHand(RE::Actor* a_actor, bool a_left)
 	{
 		Reading r;

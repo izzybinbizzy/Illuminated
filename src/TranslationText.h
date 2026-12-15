@@ -61,7 +61,8 @@ namespace TranslationText
 		kPrintf
 	};
 
-	// a_s without its percentages ("100%", "0 %."): a percent sign after a number, with no letter or sign of a conversion right behind it
+	// a_s without its percentages ("100%", "0 %.", "[100 %]"): a percent sign after a number, with no letter or sign of a conversion right
+	// behind it
 	inline std::string NoPercentages(std::string_view a_s)
 	{
 		std::string out;
@@ -69,7 +70,7 @@ namespace TranslationText
 		for (std::size_t i = 0; i < a_s.size(); ++i) {
 			const char c = a_s[i];
 			const char next = i + 1 < a_s.size() ? a_s[i + 1] : ' ';
-			if (c == '%' && number && (std::string_view(" ).,;:!?").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80)) {
+			if (c == '%' && number && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80)) {
 				number = false;
 				continue;
 			}

@@ -18,7 +18,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 54;
+	inline constexpr int kCount = 58;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -60,6 +60,12 @@ namespace SettingsFileChecks
 		// ... also in letters past ASCII, where only its mark and its end of line carry a zero byte
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0\x60\x4F\x7D\x59\n\0", 8)).text == ";\xE4\xBD\xA0\xE5\xA5\xBD\n");
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\x4F\x60\x59\x7D\0\n", 8)).text == "#\xE4\xBD\xA0\xE5\xA5\xBD\n");
+		// ... but a stray zero after a UTF-8 note's mark is no UTF-16: the file is left as it is
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0note\nBrightness=150\n", 22)).Unreadable());
+		// a file of nothing but line ends and spaces, in either byte order, is an empty one; a lone space with a stray zero is not
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\r\0\n\0", 4)).text == "\n");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0\r\0\n\0 ", 6)).text == "\n ");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(" \0", 2)).Unreadable());
 		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");

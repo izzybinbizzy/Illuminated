@@ -7,6 +7,7 @@
 // host's switches move (Wake), so a row switched off never keeps a per-frame pass awake. Game-free: RowParkChecks.h runs it.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <iterator>
 #include <type_traits>
@@ -24,7 +25,7 @@ namespace RowPark
 	template <class T, std::size_t Most = 64>
 	class Parked
 	{
-		// Wake and TakeAll move items under noexcept, after their only allocation: an item whose move could throw would end the game
+		// Wake moves items after its only allocation: an item whose move could throw would lose the rows behind it
 		static_assert(std::is_nothrow_move_constructible_v<T>, "RowPark: a parked item must move without throwing");
 
 	public:
@@ -68,24 +69,9 @@ namespace RowPark
 			std::erase_if(_held, a_gone);
 		}
 
-		// at a game load: everything, for the caller to let go
-		[[nodiscard]] std::vector<T> TakeAll() noexcept
-		{
-			// room for both first; one that cannot be made (low memory) lets every row go here, the way the caller would
-			std::vector<T> all;
-			try {
-				all.reserve(_cap.size() + _held.size());
-			} catch (...) {
-				_cap.clear();
-				_held.clear();
-				return all;
-			}
-			all.insert(all.end(), std::make_move_iterator(_cap.begin()), std::make_move_iterator(_cap.end()));
-			all.insert(all.end(), std::make_move_iterator(_held.begin()), std::make_move_iterator(_held.end()));
-			_cap.clear();
-			_held.clear();
-			return all;
-		}
+		// at a game load: everything, for the caller to let go - the two lists handed over as they are, so it needs no memory and no row is
+		// ever let go in here (under the caller's lock)
+		[[nodiscard]] std::array<std::vector<T>, 2> TakeAll() noexcept { return { std::exchange(_cap, {}), std::exchange(_held, {}) }; }
 
 		[[nodiscard]] bool        KeepsAwake() const noexcept { return !_cap.empty(); }
 		[[nodiscard]] std::size_t Size() const noexcept { return _cap.size() + _held.size(); }

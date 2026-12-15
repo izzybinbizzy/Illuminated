@@ -113,19 +113,29 @@ namespace SettingsFile
 			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
 				return Order::kBig;
 			}
-			// a short note in letters past ASCII has only its mark and its end of line in zeros: the mark as a whole first unit says UTF-16
-			if (a_bytes.size() > 2 && evenZero == 0 && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
+			// a short note in letters past ASCII has only its mark and its end of line in zeros: both as whole units say UTF-16, the mark
+			// alone does not (a stray zero after a UTF-8 note's mark)
+			if (evenZero == 0 && unitAt('\n', '\0') && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
 				return Order::kLittle;
 			}
-			if (a_bytes.size() > 2 && oddZero == 0 && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
+			if (oddZero == 0 && unitAt('\0', '\n') && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
 				return Order::kBig;
 			}
 			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a
 			// note's mark before it ("; x")
 			const std::size_t units = a_bytes.size() / 2;
 			const auto        inside = a_bytes.substr(2, units > 2 ? a_bytes.size() - 4 : 0);
-			const auto        line = [&](std::size_t a_low) {
-				return units > 1 && (a_bytes[a_low] == ';' || a_bytes[a_low] == '#' || inside.find('=') != std::string_view::npos ||
+			// ... or a file of nothing but spaces and line ends
+			const auto blank = [a_bytes](std::size_t a_low) {
+				for (std::size_t i = a_low; i < a_bytes.size(); i += 2) {
+					if (const char c = a_bytes[i]; c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+						return false;
+					}
+				}
+				return true;
+			};
+			const auto line = [&](std::size_t a_low) {
+				return units > 1 && (blank(a_low) || a_bytes[a_low] == ';' || a_bytes[a_low] == '#' || inside.find('=') != std::string_view::npos ||
 										(a_bytes[a_low] == '[' && a_bytes[a_bytes.size() - 2 + a_low] == ']'));
 			};
 			if (evenZero == 0 && oddZero == units && line(0)) {

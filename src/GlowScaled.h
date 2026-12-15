@@ -126,8 +126,15 @@ namespace Glow
 			follow *= a_ratio;
 		}
 
-		// what to put back when we let go: our base if the value still holds our write, else leave it
-		[[nodiscard]] float Restore(float a_current) const noexcept { return touched && a_current == written ? base : a_current; }
+		// what to put back when we let go: our base if the value still holds our write, else leave it. Held, with the owner's own write read
+		// last (no loop sample): that write, as a quiet end would take it
+		[[nodiscard]] float Restore(float a_current) const noexcept
+		{
+			if (!touched || a_current != written) {
+				return a_current;
+			}
+			return watch == Watch::kFrozen && !lastFeedback ? follow : base;
+		}
 
 		// the dither's signs from this seed instead of the scaler's own address (the tests run many seeds; the game's lights each
 		// keep their address's)

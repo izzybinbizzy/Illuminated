@@ -28,6 +28,23 @@ namespace ShaderText
 			return a_s;
 		}
 
+		// one pair of brackets round the whole of it: "((0))" and "(0 || 1)", never "(0) || (1)"
+		[[nodiscard]] inline bool Wrapped(std::string_view a_s) noexcept
+		{
+			std::size_t depth = 0;
+			for (std::size_t i = 0; i < a_s.size(); ++i) {
+				if (a_s[i] == '(') {
+					++depth;
+				} else if (a_s[i] == ')' && depth > 0) {
+					--depth;
+				}
+				if (depth == 0) {
+					return i > 0 && i + 1 == a_s.size();
+				}
+			}
+			return false;
+		}
+
 		enum class Cond
 		{
 			kFalse,  // a plain 0: the compiler leaves the branch out
@@ -41,9 +58,8 @@ namespace ShaderText
 			while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
 				a_expr.remove_suffix(1);
 			}
-			// a number in brackets is the number: "#if (0)" leaves its branch out as "#if 0" does (only a whole pair round all of it)
-			while (a_expr.size() >= 2 && a_expr.front() == '(' && a_expr.back() == ')' &&
-				   a_expr.find_first_of("()", 1) == a_expr.size() - 1) {
+			// a number in brackets is the number: "#if (0)" and "#if ((0))" leave their branch out as "#if 0" does
+			while (Wrapped(a_expr)) {
 				a_expr = TrimFront(a_expr.substr(1, a_expr.size() - 2));
 				while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
 					a_expr.remove_suffix(1);
