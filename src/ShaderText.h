@@ -289,7 +289,7 @@ namespace ShaderText
 
 	// Community Shaders 1.4.6 loads a feature only when its .ini in Shaders\Features names its version under [Info], one it can read
 	// and no older than the one it ships (Feature::Load, read in its source): whether this text does, any case, as its ini reader
-	// takes it
+	// (SimpleIni, one value a key) takes it - a Version given twice, in one [Info] or two, is the last one
 	[[nodiscard]] inline bool FeatureIniLoads(std::string_view a_text, const std::array<unsigned, 4>& a_minimal = kAddOnMinimal)
 	{
 		const auto trim = [](std::string_view a_s) {
@@ -307,8 +307,9 @@ namespace ShaderText
 		if (a_text.starts_with("\xEF\xBB\xBF")) {
 			a_text.remove_prefix(3);
 		}
-		bool        info = false;
-		std::size_t start = 0;
+		bool                            info = false;
+		std::optional<std::string_view> last;
+		std::size_t                     start = 0;
 		while (start <= a_text.size()) {
 			const auto end = a_text.find('\n', start);
 			const auto line = trim(a_text.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
@@ -318,9 +319,7 @@ namespace ShaderText
 			} else if (info && !line.empty() && line.front() != ';' && line.front() != '#') {
 				const auto equals = line.find('=');
 				if (equals != std::string_view::npos && same(trim(line.substr(0, equals)), "Version")) {
-					// the first Version of [Info] is the one read: a version it cannot read, or an older one, does not load
-					const auto version = FeatureVersion(trim(line.substr(equals + 1)));
-					return version && *version >= a_minimal;
+					last = trim(line.substr(equals + 1));
 				}
 			}
 			if (end == std::string_view::npos) {
@@ -328,7 +327,9 @@ namespace ShaderText
 			}
 			start = end + 1;
 		}
-		return false;
+		// the last Version is the one read: a version it cannot read, or an older one, does not load
+		const auto version = last ? FeatureVersion(*last) : std::nullopt;
+		return version && *version >= a_minimal;
 	}
 
 	// Community Shaders' own word on its inverse-square add-on this session, from its log: it loads its features at its own plugin
