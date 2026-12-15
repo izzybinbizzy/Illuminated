@@ -76,11 +76,11 @@ namespace
 		const auto loadStarted = std::chrono::steady_clock::now();
 		// the advanced settings file's own values - read with the fading module's, in Fade::OnDataLoaded
 		Fade::Tuning::Register("General", "NearbyDistance", 2800.0f, 300.0f, 30000.0f,
-			"How far from you other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", gNearby);
+			"How far from the player other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", gNearby);
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLights", 1.0f, 0.0f, 1.0f, "1 lets a hand light light the ground around it too; 0 turns that off.", gGroundLightsOn);
 		// read on every game so the one shipped file can carry it; only Skyrim VR uses it (his VR-only choice)
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLightAtVRHand", 0.0f, 0.0f, 1.0f,
-			"Skyrim VR only: 1 hangs a hand's ground light at your VR hand, 0 at your body's hand.", gGroundLightVRHand);
+			"Skyrim VR only: 1 hangs a hand's ground light at the VR hand, 0 at the body's hand.", gGroundLightVRHand);
 		Fade::Tuning::Register("Vanilla and ENB", "ArtLights", 1.0f, 0.0f, 1.0f,
 			"1 gives bound weapons, glowing spell art and enchanted weapons their light without Light Placer; 0 turns that off.", gArtLightsOn);
 		Fade::Tuning::Register("Vanilla and ENB", "VanillaColorStrength", 1.4f, 0.5f, 3.0f,
@@ -91,7 +91,7 @@ namespace
 		Fade::Tuning::Register("Streams and Rows", "RowSpacing", 70.0f, 20.0f, 400.0f,
 			"The most space between two lights in a stream's row, in game units; smaller gives more lights, closer together.", BeamRow::gTune.spacing);
 		Fade::Tuning::Register("Streams and Rows", "RowLightsWithoutShaders", 5.0f, 1.0f, 20.0f,
-			"How many lights a stream's row may have without Community Shaders; more can leave the ground lit only near your hands.", BeamRow::gTune.plainLights);
+			"How many lights a stream's row may have without Community Shaders; more can leave the ground lit only near the hands.", BeamRow::gTune.plainLights);
 		Fade::Tuning::Register("Streams and Rows", "RowStrengthVanilla", 1.1f, 0.1f, 3.0f,
 			"How bright a stream's row is on Vanilla, compared with Community Shaders.", BeamRow::gTune.vanilla);
 		Fade::Tuning::Register("Streams and Rows", "RowStrengthENB", 0.5f, 0.1f, 3.0f,
@@ -119,6 +119,7 @@ namespace
 			"How far every other spell left on the ground reaches, on top of GroundReach.", GroundElement::gTune.elementReach[0]);
 		LoadSettings();  // first: Light Placer reads the settings' globals in its conditions
 		ReadLighting();  // before pass 0: on ENB and Vanilla its lights are made plain
+		ApplyGlobals();  // again: the shadow rows' globals wait on what the lighting read found
 		// the element each model's own magic effects give it (their keywords, else their resist values): the nature switches ask it first
 		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		RegisterMenu();
@@ -295,7 +296,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// lights exist and drops every row that names one (Light Placer has no preload; SKSE's scan loads only as resources)
 	gLightPlacerFirst = REX::W32::GetModuleHandleA("po3_LightPlacer.dll") != nullptr;
 	// SKSE's post-load (OnMessage) logs whether powerofthree's Tweaks keeps the editor IDs, before the game reads its plugins
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no light is made this session");
+		} catch (...) {
+		}
+	}
 	SKSE::log::info("Illuminated {} loaded on Skyrim {} ({}); waiting for the game's data", SKSE::GetPluginVersion().string("."), REL::Module::get().version().string("."),
 		REL::Module::IsVR() ? "VR build" : "SE / AE build");
 	return true;

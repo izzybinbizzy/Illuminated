@@ -61,6 +61,25 @@ namespace TranslationText
 		kPrintf
 	};
 
+	// a_s without its percentages ("100%", "0 %."): a percent sign after a number, with no letter or sign of a conversion right behind it
+	inline std::string NoPercentages(std::string_view a_s)
+	{
+		std::string out;
+		bool        number = false;  // a digit, with nothing but spaces since
+		for (std::size_t i = 0; i < a_s.size(); ++i) {
+			const char c = a_s[i];
+			const char next = i + 1 < a_s.size() ? a_s[i + 1] : ' ';
+			if (c == '%' && number && (std::string_view(" ).,;:!?").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80)) {
+				number = false;
+				continue;
+			}
+			// a no-break space (its UTF-8 bytes) counts as a space
+			number = (c >= '0' && c <= '9') || (number && (c == ' ' || c == '\xC2' || c == '\xA0' || c == '\xE2' || c == '\x80' || c == '\xAF'));
+			out += c;
+		}
+		return out;
+	}
+
 	// a translation stands for its English line only when it says something else with the same placeholders; a line printed
 	// through printf has both sides read by printf's own rules
 	[[nodiscard]] inline bool Usable(std::string_view a_english, std::string_view a_translated, Shown a_shown = Shown::kGuess)
@@ -76,7 +95,11 @@ namespace TranslationText
 			// a plain line is shown as text, never printed through printf: only its {} fields must match. Unsure how the caller shows it
 			// (kGuess), a translation that brings a conversion of its own (%s, %d) is refused: its English may be a printf line this scan
 			// reads as plain ("% d", a space flag), and a conversion with no argument behind it reads garbage. Shown as text, a % is text
-			const auto translated = Placeholders(a_translated);
+			// an English line with a percentage is text (printed through printf it would write "%%"), so a percentage in either is text too
+			const auto plainEnglish = NoPercentages(a_english);
+			const bool percentage = plainEnglish.size() != a_english.size();
+			const auto plainTranslated = percentage ? NoPercentages(a_translated) : std::string(a_translated);
+			const auto translated = Placeholders(plainTranslated);
 			// read by printf's own rules for that refusal ("% d" is a conversion there, the space flag): as many as the English has
 			// the same conversions in the same order, not only as many: "% f" for "% d" would hand printf the wrong type
 			const auto conversions = [](std::string_view a_s) {
@@ -85,7 +108,7 @@ namespace TranslationText
 				return all;
 			};
 			if (a_shown == Shown::kGuess &&
-				(conversions(a_translated) != conversions(a_english) ||
+				(conversions(plainTranslated) != conversions(plainEnglish) ||
 					std::ranges::any_of(translated, [](const std::string& a_p) { return a_p.starts_with('%'); }))) {
 				return false;
 			}
@@ -133,6 +156,10 @@ namespace TranslationText
 	// on purpose and stays as it is
 	[[nodiscard]] inline std::string MenuName(std::string_view a_english, std::string_view a_shown)
 	{
+		// SKSE Menu Framework 2 prints the name as a printf format (3 does not): one that brings a percent sign is not used
+		if (a_shown.find('%') != std::string_view::npos && a_english.find('%') == std::string_view::npos) {
+			return MenuName(a_english, a_english);
+		}
 		if (a_english.find('/') != std::string_view::npos) {
 			// a path on purpose: its levels are the English's - a translation that would add or lose one is not used
 			// only the separators the framework splits on: a backslash makes the next character plain, so "\/" is a slash in a name

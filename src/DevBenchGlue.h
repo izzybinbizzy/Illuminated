@@ -1,6 +1,6 @@
 #pragma once
-// DevBenchGlue.h - ONE identical copy in every plugin of ours that offers itself to DevBench (master: Dynamic Wards'
-// src\DevBenchGlue.h; `PC Runner\devbench glue check.py` fails a copy that differs). GPL-3.0-or-later like the plugin.
+// DevBenchGlue.h - ONE identical copy in every plugin of ours that offers itself to DevBench (master: Tools\Shared Plugin Code).
+// GPL-3.0-or-later like the plugin.
 //
 // How our plugins meet DevBench (devbench's "Use devbench from your mod" guide):
 //   inspect kind=<mod>  a READ of what the plugin holds now (RegisterToolExtension: "inspect" already means "read state").

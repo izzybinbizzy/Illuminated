@@ -56,6 +56,7 @@ namespace GameLighting
 		bool     shaderAddOn{ false };            // the 1.4.6 add-on's shader file is in Data (logged; it counts only with the DLL)
 		bool     shaderAddOnOff{ false };         // ... it is there with code, but Community Shaders does not load it (logged)
 		bool     shaderInLightLimitFix{ false };  // Light Limit Fix's attenuation names InverseSquare (the same)
+		bool     shadowSystem{ false };           // the shader mod gives many local lights a shadow of their own (Detail::ShadowSystem)
 		bool     enb{ false };                    // a loaded module exports ENBGetSDKVersion
 		bool     enbFilesLeft{ false };           // enbseries.ini / enblocal.ini in the game folder (logged only)
 		bool     modulesListed{ true };           // false: the module list could not be read, so no ENB was assumed
@@ -157,8 +158,8 @@ namespace GameLighting
 		}
 
 		// the start of a file another program may still be writing (Community Shaders' log): its first a_most bytes, a last line cut
-		// there left out; nothing when it cannot be opened or read
-		[[nodiscard]] inline std::optional<std::string> ReadHead(const std::filesystem::path& a_file, std::size_t a_most)
+		// there left out (a_cut says so); nothing when it cannot be opened or read
+		[[nodiscard]] inline std::optional<std::string> ReadHead(const std::filesystem::path& a_file, std::size_t a_most, bool& a_cut)
 		{
 			std::ifstream in{ a_file, std::ios::binary };
 			if (!in) {
@@ -170,7 +171,8 @@ namespace GameLighting
 				return std::nullopt;
 			}
 			text.resize(static_cast<std::size_t>(in.gcount()));
-			if (text.size() == a_most) {
+			a_cut = text.size() == a_most;
+			if (a_cut) {
 				const auto lastEnd = text.rfind('\n');
 				text.resize(lastEnd == std::string::npos ? 0 : lastEnd + 1);
 			}
@@ -199,6 +201,26 @@ namespace GameLighting
 			const bool      there = std::filesystem::is_regular_file(a_file, ec);
 			a_unread = a_unread || (static_cast<bool>(ec) && ec != std::errc::no_such_file_or_directory);
 			return there;
+		}
+
+		// whether the shader mod schedules local shadows itself: Open Shaders (its demand shader, its scheduler not switched off) or
+		// Bottled Shaders with Local Light Shadows on. Elsewhere a shadow light lives off the game's four slots and one past them is
+		// drawn by nobody, so a light handed over as a shadow light would go dark
+		[[nodiscard]] inline bool ShadowSystem(const std::filesystem::path& a_root, bool& a_unread)
+		{
+			const bool demand = There(a_root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", a_unread);
+			const bool cache = There(a_root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", a_unread);
+			if ((!demand && !cache) || DisabledAtBoot(a_root, "LightLimitFix")) {
+				return false;
+			}
+			const auto part = [](const nlohmann::json& a_in, const char* a_key) { return a_in.contains(a_key) ? a_in.at(a_key) : nlohmann::json{}; };
+			const auto on = [](const nlohmann::json& a_switch, bool a_default) { return a_switch.is_boolean() ? a_switch.get<bool>() : a_default; };
+			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
+			auto       section = part(CsSettings(folder / "SettingsUser.json"), "Light Limit Fix");
+			if (section.is_null()) {
+				section = part(CsSettings(folder / "SettingsDefault.json"), "Light Limit Fix");
+			}
+			return demand ? on(part(part(section, "ShadowSettings"), "Enabled"), true) : on(part(section, "EnableLocalShadows"), false);
 		}
 
 		[[nodiscard]] inline std::optional<bool> EnbLoaded()
@@ -261,8 +283,9 @@ namespace GameLighting
 				// session says so first (ShaderText::AddOnLoadedPerLog, its first MiB: the feature lines come at its plugin load); a log that
 				// says neither leaves it to the files: the feature's .ini in Shaders\Features at a version it loads, and not switched off at boot
 				const bool  code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
-				const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20);
-				const auto  perLog = head ? ShaderText::AddOnLoadedPerLog(*head) : std::nullopt;
+				bool        cut = false;
+				const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut);
+				const auto  perLog = head ? ShaderText::AddOnLoadedPerLog(*head, cut) : std::nullopt;
 				std::string ini;
 				const auto  iniRead = Detail::ReadWhole(root / "Data/Shaders/Features/InverseSquareLighting.ini", ini);
 				shaderUnread = shaderUnread || iniRead == Detail::Read::kUnread;
@@ -276,6 +299,7 @@ namespace GameLighting
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
 			out.shaderInLightLimitFix = inLlf.value_or(false);
 			shaderUnread = shaderUnread || !inLlf.has_value();
+			out.shadowSystem = out.communityShaders && Detail::ShadowSystem(root, shaderUnread);
 			const bool series = Detail::There(root / "enbseries.ini", enbUnread);
 			const bool local = Detail::There(root / "enblocal.ini", enbUnread);
 			out.enbFilesLeft = series || local;
@@ -288,6 +312,16 @@ namespace GameLighting
 		out.enb = enb.value_or(false);
 		out.lighting = Decide(out.communityShaders, out.enb);
 		return out;
+	}
+
+	// whether the shader mod still casts local shadows itself, asked again after a loading screen (Detail::ShadowSystem off its saved
+	// settings). Only a yes is ever asked again: its shadow hooks go in at the game's start, so one switched on since counts from the next
+	[[nodiscard]] inline bool ShadowSystemStill()
+	{
+		std::error_code ec;
+		const auto      root = std::filesystem::current_path(ec);
+		bool            unread = false;
+		return !ec && Detail::ShadowSystem(root, unread);
 	}
 
 	// the files alone judge the add-on (a carrier that hands no log)
@@ -309,13 +343,13 @@ namespace GameLighting
 		Lines      out;
 		out.info = std::format(
 			"lighting: {} (found by itself - CommunityShaders.dll {}, inverse square shader {}{}, in Light Limit Fix {}{}, ENB running {}, "
-			"ENB settings in the game folder {}{}); lights drawn {}",
+			"ENB settings in the game folder {}{}); lights drawn {}, shadows for many lights {}",
 			Name(a_found.lighting), a_found.communityShaders ? "loaded" : "not loaded",
 			a_found.shaderAddOn ? "installed" :
 								  (a_found.shaderAddOnOff ? "installed but not loaded by Community Shaders (its log, or its feature file and boot switch)" : "not installed"),
 			addOnLeft ? " - left over, not used" : "", a_found.shaderInLightLimitFix ? "yes" : "no", llfLeft ? " - left over, not used" : "",
 			a_found.enb ? "yes" : "no",
-			a_found.enbFilesLeft ? "yes" : "no", enbLeft ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain");
+			a_found.enbFilesLeft ? "yes" : "no", enbLeft ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain", a_found.shadowSystem ? "yes" : "no");
 		if (!a_found.shadersRead) {
 			out.warnings.emplace_back("lighting: the game folder or a shader file in it could not be read - a file that could not be read counts as not there");
 		}

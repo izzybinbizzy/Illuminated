@@ -192,7 +192,7 @@ namespace Fade::Tuning
 			if (auto* e = EntryOf(found, k, texts); e && Take(*e, k, "the file:", v)) {
 				++taken;
 			} else if (!e && haveNew && !mainFailed && !older) {
-				SKSE::log::warn("advanced settings: [{}] {} is not in {}; its default {} is used", k.text.section, k.text.key, nameOf(from), k.text.def);
+				SKSE::log::warn("advanced settings: [{}] {} is not in {}; its default {} is used unless the Custom file sets it", k.text.section, k.text.key, nameOf(from), k.text.def);
 			}
 			fileValues.push_back(v);
 			if (auto* e = EntryOf(mine, k, texts); e && Take(*e, k, "Custom:", v)) {
@@ -223,17 +223,11 @@ namespace Fade::Tuning
 		}
 		const auto customName = std::filesystem::path(Mod::kAdvancedCustomPath).filename().string();
 		std::filesystem::create_directories(std::filesystem::path(Mod::kAdvancedPath).parent_path(), ec);
-		const std::string tmp = std::string(Mod::kAdvancedPath) + ".tmp";
 		// the bytes as they are (LF line ends); a failed step's cause goes into the log
 		const auto rendered = TuningText::Render(Mod::kName, customName, texts, fileValues);
-		if (const int cause = SettingsFile::WriteText(tmp, rendered, false); cause != 0) {
+		// a file made since the look above (there was none then) is never written over
+		if (const int cause = SettingsFile::WriteText(Mod::kAdvancedPath, rendered, false, haveNew); cause != 0) {
 			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, SettingsFile::Cause(cause));
-			std::filesystem::remove(tmp, ec);
-			return;
-		}
-		if (std::filesystem::rename(tmp, Mod::kAdvancedPath, ec); ec) {
-			SKSE::log::warn("advanced settings: {} could not be replaced ({})", Mod::kAdvancedPath, ec.message());
-			std::filesystem::remove(tmp, ec);
 			return;
 		}
 		SKSE::log::info("advanced settings: {} written ({}), its values kept", Mod::kAdvancedPath,

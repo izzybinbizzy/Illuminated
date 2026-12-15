@@ -263,11 +263,17 @@ namespace Plugin
 		std::atomic_bool gIniUnread{ false };
 		// every such read held only a few letters that are not UTF-8: its values are used
 		std::atomic_bool gIniDamaged{ false };
+		// the load's own read found no file (a first start)
+		std::atomic_bool gIniAbsent{ false };
 
-		std::map<std::string, std::map<std::string, std::string>> ReadIni()
+		// a_load: the load's own read, whose values go onto the settings (a save reads again only for the sections it does not own)
+		std::map<std::string, std::map<std::string, std::string>> ReadIni(bool a_load = false)
 		{
 			std::map<std::string, std::map<std::string, std::string>> out;
 			const auto                                                file = SettingsFile::Whole(IniPath());
+			if (a_load) {
+				gIniAbsent = file.state == SettingsFile::State::kAbsent;
+			}
 			if (file.Unreadable()) {
 				const bool before = gIniUnread.exchange(true);
 				gIniDamaged = file.Damaged() && (!before || gIniDamaged);
@@ -276,9 +282,9 @@ namespace Plugin
 						file.Damaged() ? "its values are used" : "the defaults are used");
 				}
 			}
-			std::istringstream in(file.text);
-			std::string        line, section;
-			bool               first = true;
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line, section;
+			bool        first = true;
 			while (std::getline(in, line)) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section, then be saved over
@@ -303,7 +309,7 @@ namespace Plugin
 		// the saved picks onto the settings; a setting the INI does not name keeps its default
 		void ApplyIni()
 		{
-			const auto            ini = ReadIni();
+			const auto            ini = ReadIni(true);
 			const auto            sec = ini.find(Lower(kSettingsSection));
 			std::set<std::string> detectedBefore;
 			// a list read with a damaged name (U+FFFD, SettingsFile's mark for a byte that was no UTF-8) cannot say which mods are new:
@@ -522,7 +528,11 @@ namespace Plugin
 		for (auto& s : gSettings) {
 			if (s.global) {
 				// Performance reads the hit glows as switched off; the player's own pick comes back with Quality
-				const bool out = lean && LightKit::SameText(s.id, kHitGlows);
+				// our Light Placer rows marked Shadow wait on these: with no shadow system in the shader mod they would go dark past the
+				// game's four slots, so the plain rows hold there and the carrier casts (HerShadow.cpp reads the settings, not these)
+				const bool out = (lean && LightKit::SameText(s.id, kHitGlows)) ||
+				                 (!ShadowSystem() && (LightKit::SameText(s.id, kHerShadows) ||
+														 std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); })));
 				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());
 			}
 		}
@@ -661,16 +671,12 @@ namespace Plugin
 			}
 		}
 		// a crash or a full disk mid-write leaves the old file, never half of one
-		const auto tmp = fs::path(IniPath()).concat(".tmp");
-		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+		const int cause = SettingsFile::Save(IniPath(), out.str(), gIniAbsent);
+		if (cause == EEXIST) {
+			gIniUnread = true;
+			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", Fade::PathText(IniPath()));
+		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", Fade::PathText(IniPath()), SettingsFile::Cause(cause));
-			fs::remove(tmp, ec);
-			return;
-		}
-		fs::rename(tmp, IniPath(), ec);
-		if (ec) {
-			SKSE::log::warn("settings: {} could not be replaced ({})", Fade::PathText(IniPath()), ec.message());
-			fs::remove(tmp, ec);
 		}
 	}
 

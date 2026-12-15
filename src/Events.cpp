@@ -33,6 +33,9 @@ namespace Plugin
 		// lit keeps drawing it. So each is let go on the main thread and the passes make it again (Dynamic Wards' way). A sink only queues this
 		void AfterLoadingScreen()
 		{
+			if (ReadShadowSystemAgain()) {
+				ApplyGlobals();  // the Shadow rows' globals go to 0, so their plain twins show
+			}
 			DropArtLights();
 			RenewGroundLights();
 			DropHerShadow();       // her shadow carriers too: the next player update hangs new ones

@@ -17,7 +17,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 38;
+	inline constexpr int kCount = 50;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -41,6 +41,21 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[S]\nA=1\0", 8)).Unreadable());
 		// one stray zero in a short file is no UTF-16: never read as text that a save could replace
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";ab\0", 4)).state != State::kRead);
+		// one short line as UTF-16 with no mark and no end of line, in either byte order, is read
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("A\0=\0"
+														   "1\0",
+												   6))
+							   .text == "A=1");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0A\0=\0"
+														   "1",
+												   6))
+							   .text == "A=1");
+		// a section's header alone, the same two ways
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[\0S\0]\0", 6)).text == "[S]");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0[\0S\0]", 6)).text == "[S]");
+		// ... and a note alone
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0x\0\n\0", 6)).text == ";x\n");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\0x", 4)).text == "#x");
 		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");
@@ -91,6 +106,11 @@ namespace SettingsFileChecks
 		}
 		const auto plain = SettingsFile::Whole(folder / "plain.ini");
 		SETTINGSFILE_CHECK(plain.state == State::kRead && plain.text == "[Settings]\nA=1\n");
+		{
+			// a program that still holds the file open for writing (an editor) does not keep it from being read
+			std::ofstream held(folder / "plain.ini", std::ios::binary | std::ios::app);
+			SETTINGSFILE_CHECK(held && SettingsFile::Whole(folder / "plain.ini").text == "[Settings]\nA=1\n");
+		}
 		{
 			std::ofstream out(folder / "wide.ini", std::ios::binary);
 			out.write("\xFF\xFE[\0S\0]\0", 8);
@@ -168,7 +188,20 @@ namespace SettingsFileChecks
 			SETTINGSFILE_CHECK(first && second && bytesOf(folder / "again.ini") == "B=2\n" && !scan && !leftover);
 		}
 		// a write that must not replace (a_replace false) onto a file already there fails, and the file keeps its bytes
-		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "again.ini", "C=3\n", false, false) != 0 && bytesOf(folder / "again.ini") == "B=2\n");
+		SETTINGSFILE_CHECK(SettingsFile::WriteText(folder / "again.ini", "C=3\n", false, false) == EEXIST && bytesOf(folder / "again.ini") == "B=2\n");
+		// its lines in order, and a broken stream throws (never read as the text's end)
+		{
+			auto        in = SettingsFile::Lines("A=1\nB=2");
+			std::string one, two, none;
+			const bool  read = std::getline(in, one) && std::getline(in, two) && !std::getline(in, none);
+			SETTINGSFILE_CHECK(read && one == "A=1" && two == "B=2" && in.exceptions() == std::ios::badbit);
+		}
+		// a menu's save: a file that came since a first start is kept, one the session read or wrote is replaced
+		std::atomic_bool fresh{ true };
+		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "again.ini", "D=4\n", fresh) == EEXIST && fresh);
+		SETTINGSFILE_CHECK(SettingsFile::Whole(folder / "again.ini").text == "B=2\n");
+		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "saved.ini", "D=4\n", fresh) == 0 && !fresh);
+		SETTINGSFILE_CHECK(SettingsFile::Save(folder / "saved.ini", "E=5\n", fresh) == 0 && SettingsFile::Whole(folder / "saved.ini").text == "E=5\n");
 		std::filesystem::remove_all(folder, ec);
 	}
 

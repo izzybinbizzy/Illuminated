@@ -500,7 +500,6 @@ namespace Translation
 
 	// a page or section name for SKSE Menu Framework: the line in the reader's language with a slash it brings marked
 	// (TranslationText::MenuName), so a translated name never splits into two menu levels
-	// read as plain text: a name is a label, never a format, so a translation's literal percent sign is kept
 	inline std::string MenuName(const char* a_english) { return TranslationText::MenuName(a_english, T(a_english, Shown::kText)); }
 
 	inline const char* Detail::Resolve(State& a_state, std::string_view a_key)

@@ -225,7 +225,7 @@ namespace Fade
 
 	void OfferToDevBench()
 	{
-		auto* devbench = DevBenchAPI::GetDevBenchInterface001();
+		auto* devbench = DevBenchGlue::Interface();
 		if (!devbench || devbench->GetBuildNumber() < DevBenchGlue::kNeedsBuild) {
 			return;  // DevBench is not in this load order, or too old; nothing depends on it
 		}

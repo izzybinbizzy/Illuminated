@@ -139,7 +139,7 @@ namespace AdvancedLayout
 		  << bar << "\n";
 		if (a_liveReload) {
 			t << ";  Fine values the in-game menu does not show. The game reads this file by\n"
-			  << ";  itself when it starts; the menu can read it again while you play.\n";
+			  << ";  itself when it starts; the menu can read it again during play.\n";
 		} else {
 			t << ";  Fine values the in-game menu does not show. The game reads this file once,\n"
 			  << ";  when it starts.\n";

@@ -1057,7 +1057,7 @@ namespace Plugin
 			if (REL::Module::IsVR()) {
 				return;
 			}
-			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three and the Floor Light Fix's two (trampoline check.py)
+			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three (trampoline check.py)
 			constexpr std::string_view kFlickerLost = "its flickering lights keep their made-with strength";
 			WrapCall<ExplosionUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42664, 43836), 0x11 }, "explosion update", kFlickerLost);
 			WrapCall<HazardUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42791, 43959), REL::VariantOffset(0x11, 0x1F, 0x11) }, "hazard update",

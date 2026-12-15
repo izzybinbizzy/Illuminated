@@ -251,8 +251,11 @@ namespace LightKit
 	// root's flags alone say nothing.
 	[[nodiscard]] inline bool ArtSeen(RE::NiAVObject* a_3d)
 	{
+		if (!a_3d || a_3d->GetAppCulled()) {
+			return false;
+		}
 		std::size_t depth = 0;
-		const auto* up = a_3d ? a_3d->parent : nullptr;
+		const auto* up = a_3d->parent;
 		// a chain past the bound (deeper than any skeleton, or a broken one) is counted as shown, as ShapeDraws counts a cut search:
 		// a look cut short never puts a light out
 		for (; up && depth < 256; up = up->parent, ++depth) {

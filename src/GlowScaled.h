@@ -294,14 +294,14 @@ namespace Glow
 		// most of the last 8 votes saw our dither come back inverted: the value is the owner's, not a loop's
 		[[nodiscard]] bool OwnerSeen() const noexcept { return votes >= 4 && std::popcount(ownerVotes & 0xFFu) >= (votes >= 8 ? 6 : 4); }
 
-		// the last 24 votes show a loop: at most one echo of our dither AND most saw the value come back unmoved against our write
-		// (no echo alone is no proof: an owner's uneven steps echo nothing either)
 		// the last 24 votes show an owner: more than one echo, or votes that landed neither on our echo nor on a loop's place
 		[[nodiscard]] bool OwnerShown() const noexcept
 		{
 			return std::popcount(ownerVotes & 0xFFFFFFu) > 1 || std::popcount(farVotes & 0xFFFFFFu) >= kFarVotes;
 		}
 
+		// the last 24 votes show a loop: at most one echo of our dither AND all saw the value come back unmoved against our write
+		// (no echo alone is no proof: an owner's uneven steps echo nothing either)
 		[[nodiscard]] bool LoopShown() const noexcept
 		{
 			return std::popcount(ownerVotes & 0xFFFFFFu) <= 1 && std::popcount(loopVotes & 0xFFFFFFu) >= kLoopVotes;

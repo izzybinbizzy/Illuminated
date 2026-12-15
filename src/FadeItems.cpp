@@ -107,8 +107,8 @@ namespace Fade::Items
 		// a shield of light a spell wears (the Sunlight Targe): shield ARMO -> the spell of the same name, made with the catalog
 		std::unordered_map<RE::FormID, RE::FormID> gShieldSpell;
 		// another DLL's items: ids of their own, far above any form the catalog holds, so a lookup needs no table
-		constexpr RE::FormID kExternalFirst = 0xFFFE0000;
-		void (*gExternalListener)(){ nullptr };
+		constexpr RE::FormID    kExternalFirst = 0xFFFE0000;
+		std::atomic<void (*)()> gExternalListener{ nullptr };  // set from any thread, called on the main thread
 		// the host's note that the choices moved, for the lights a choice reaches away from the hand (a spray's own light record):
 		// called inside the fading pass's lock, so it only notes and the host acts after the pass
 		void (*gChoiceListener)(){ nullptr };
@@ -128,6 +128,7 @@ namespace Fade::Items
 		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
 		// at data load only
 		std::vector<std::string> gKeptLines;
+		std::atomic<bool>        gItemsAbsent{ false };   // this session's read found no file of the new name (a first start, or only the old name's)
 		std::atomic<bool>        gItemsUnread{ false };   // the file is there and was not read whole: never written over this session
 		std::atomic<bool>        gItemsDamaged{ false };  // every such read held only a few letters that are not UTF-8: its choices are used
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
@@ -282,16 +283,15 @@ namespace Fade::Items
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
-			const std::string tmp = std::string(Mod::kItemsPath) + ".tmp";
-			// text mode (each line end two bytes, as Notepad writes); a failed step's cause goes into the log
-			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
-				SKSE::log::warn("lights by item: {} could not be written ({})", Mod::kItemsPath, SettingsFile::Cause(cause));
-				std::filesystem::remove(tmp, ec);
-				return false;
+			const int cause = SettingsFile::Save(Mod::kItemsPath, text.str(), gItemsAbsent);
+			if (cause == EEXIST) {
+				// another hand's file, held for the session: nothing to try again
+				gItemsUnread.store(true, std::memory_order_relaxed);
+				SKSE::log::warn("lights by item: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", Mod::kItemsPath);
+				return true;
 			}
-			if (std::filesystem::rename(tmp, Mod::kItemsPath, ec); ec) {
-				SKSE::log::warn("lights by item: {} could not be replaced ({})", Mod::kItemsPath, ec.message());
-				std::filesystem::remove(tmp, ec);
+			if (cause != 0) {
+				SKSE::log::warn("lights by item: {} could not be written ({})", Mod::kItemsPath, SettingsFile::Cause(cause));
 				return false;
 			}
 			return true;
@@ -554,6 +554,7 @@ namespace Fade::Items
 			// file is never written at all, so one that cannot be read leaves the new file free to be made - but not a damaged one: a new
 			// file saved from it would drop its damaged choices and be read in its place once the old one is repaired
 			const auto file = SettingsFile::Whole(from);
+			gItemsAbsent = from != Mod::kItemsPath || file.state == SettingsFile::State::kAbsent;
 			if (file.Unreadable()) {
 				// set for the session: a later read of a repaired file is never written over with what this session missed
 				if (from == Mod::kItemsPath || file.Damaged()) {
@@ -563,10 +564,10 @@ namespace Fade::Items
 				SKSE::log::warn("lights by item: {} is there but {}: {}", from, file.why,
 					file.Damaged() ? "its choices are read, and it is not written over this session" : "no choice is read from it this session");
 			}
-			std::istringstream in(file.text);
-			std::string        line;
-			std::size_t        read = 0, missing = 0;
-			const auto         catalog = CatalogNow();
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line;
+			std::size_t read = 0, missing = 0;
+			const auto  catalog = CatalogNow();
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first item, then carry the mark into every save
@@ -710,8 +711,8 @@ namespace Fade::Items
 			});
 			if (external != gExternalApplied) {
 				gExternalApplied = std::move(external);
-				if (gExternalListener) {
-					gExternalListener();
+				if (const auto listener = gExternalListener.load()) {
+					listener();
 				}
 			}
 			if (gChoiceListener) {

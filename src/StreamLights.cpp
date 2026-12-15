@@ -684,10 +684,10 @@ namespace Plugin
 			data.fade = fade;
 			// x and y are the reach; z carries the light's SIZE, not a third radius (ReLight and Light Placer both do this)
 			data.radius = { radius, radius, kLightSize };
-			// no ambient color with inverse square lighting: Community Shaders reuses those fields. Without it a new light's
-			// ambient is white, so it takes RE::Light's rule (Truman): a tenth of the diffuse (Dynamic Wards does the same)
 			// without this a light has no attenuation of its own and never brightens anything (Light Placer does it too)
 			a_light->SetLightAttenuation(radius);
+			// no ambient color with inverse square lighting: Community Shaders reuses those fields. Without it a new light's
+			// ambient is white, so it takes RE::Light's rule (Truman): a tenth of the diffuse (Dynamic Wards does the same)
 			if (!isl) {  // after SetLightAttenuation, which writes the same two words
 				data.ambient = LightKit::Tenth(a_r.color);
 			} else {
@@ -1035,9 +1035,9 @@ namespace Plugin
 		host.inverseSquare = []() { return InverseSquare(); };
 		host.lightLimitFix = []() { return LightLimitFix(); };
 		host.strength = [](std::uint32_t a_key) { return RowStrength(a_key); };
-		// on Community Shaders with Light Placer its own shadow system casts a row's shadow (HerShadow.cpp carries none there)
+		// with Light Placer the shader mod's own shadow system casts a row's shadow (HerShadow.cpp carries none there)
 		host.rowShadow = []() {
-			return LightingFound() == Lighting::kShaders && !RecordRoute() && (SpellShadowKinds() & HandMerge::kStreams) != 0;
+			return ShadowSystem() && !RecordRoute() && (SpellShadowKinds() & HandMerge::kStreams) != 0;
 		};
 		// her own rows first; a creature's casts no shadow of ours, as the carrier never gave it one (HandMerge::KindByOwner)
 		host.seatRank = [](RE::TESObjectREFR* a_ref) {

@@ -25,6 +25,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -32,6 +33,7 @@
 #include <utility>
 #ifdef _WIN32
 #	include <process.h>
+#	include <share.h>
 #else
 #	include <unistd.h>
 #endif
@@ -109,6 +111,20 @@ namespace SettingsFile
 				return Order::kLittle;
 			}
 			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
+				return Order::kBig;
+			}
+			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a
+			// note's mark before it ("; x")
+			const std::size_t units = a_bytes.size() / 2;
+			const auto        inside = a_bytes.substr(2, units > 2 ? a_bytes.size() - 4 : 0);
+			const auto        line = [&](std::size_t a_low) {
+				return units > 1 && (a_bytes[a_low] == ';' || a_bytes[a_low] == '#' || inside.find('=') != std::string_view::npos ||
+										(a_bytes[a_low] == '[' && a_bytes[a_bytes.size() - 2 + a_low] == ']'));
+			};
+			if (evenZero == 0 && oddZero == units && line(0)) {
+				return Order::kLittle;
+			}
+			if (oddZero == 0 && evenZero == units && line(1)) {
 				return Order::kBig;
 			}
 			return Order::kNone;
@@ -311,6 +327,15 @@ namespace SettingsFile
 		}
 	}
 
+	// a text to read line by line whose failures throw: getline keeps a lack of memory to itself and answers as at the text's end, and a
+	// part read so would be saved back as the whole file
+	[[nodiscard]] inline std::istringstream Lines(const std::string& a_text)
+	{
+		std::istringstream in(a_text);
+		in.exceptions(std::ios::badbit);
+		return in;
+	}
+
 	inline constexpr std::uintmax_t kMostBytes = std::uintmax_t{ 16 } << 20;
 
 	[[nodiscard]] inline Read Whole(const std::filesystem::path& a_path)
@@ -340,7 +365,9 @@ namespace SettingsFile
 		// the C runtime's own file: ferror tells a read error from the file's end, where a stream's eof answers both alike
 		std::FILE* opened = nullptr;
 #ifdef _WIN32
-		const bool openFailed = _wfopen_s(&opened, a_path.c_str(), L"rb") != 0 || !opened;
+		// shared with a program that still writes it, as a stream opens a file: _wfopen_s refuses one an editor holds open for writing
+		opened = _wfsopen(a_path.c_str(), L"rb", _SH_DENYNO);
+		const bool openFailed = !opened;
 #else
 		opened = std::fopen(a_path.c_str(), "rb");
 		const bool openFailed = !opened;
@@ -416,7 +443,10 @@ namespace SettingsFile
 			if (::link(a_from.c_str(), a_to.c_str()) != 0) {
 				return errno != 0 ? errno : EIO;
 			}
-			::unlink(a_from.c_str());
+			if (::unlink(a_from.c_str()) != 0) {
+				// the new file is in place: only its staging name is left over, so this is no failed write
+				std::fprintf(stderr, "the staging file %s could not be removed\n", a_from.c_str());
+			}
 #endif
 			return 0;
 		}
@@ -454,7 +484,8 @@ namespace SettingsFile
 			opened = Detail::OpenNew(file, temp, a_lineEnds);
 		}
 		if (opened != 0 || !file) {
-			return opened != 0 ? opened : EIO;
+			// EEXIST says a_path itself is there: every staging name taken is another cause
+			return opened == EEXIST ? EBUSY : (opened != 0 ? opened : EIO);
 		}
 		errno = 0;
 		const bool whole = std::fwrite(a_text.data(), 1, a_text.size(), file) == a_text.size();
@@ -476,6 +507,17 @@ namespace SettingsFile
 		}
 		if (cause != 0) {
 			std::filesystem::remove(temp, ec);
+		}
+		return cause;
+	}
+
+	// a menu's save of a settings file. a_fresh: this session's read found no file there (a first start), so one there by now was made by
+	// someone else since and was never read: it is kept, and the save refused with EEXIST. The first save that lands ends that
+	[[nodiscard]] inline int Save(const std::filesystem::path& a_path, std::string_view a_text, std::atomic_bool& a_fresh)
+	{
+		const int cause = WriteText(a_path, a_text, true, !a_fresh.load(std::memory_order_relaxed));
+		if (cause == 0) {
+			a_fresh.store(false, std::memory_order_relaxed);
 		}
 		return cause;
 	}

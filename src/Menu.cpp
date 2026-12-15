@@ -180,7 +180,7 @@ namespace Plugin
 				return;
 			}
 			// on Community Shaders with Light Placer its own shadows cast from each hand: Dynamic only, the style cannot change it
-			const bool csStyle = is(kHandShadowsId) && LightingFound() == Lighting::kShaders && !RecordRoute();
+			const bool csStyle = is(kHandShadowsId) && ShadowSystem() && !RecordRoute();
 			const bool greyed = (is(kYieldENBId) && !YieldUsable()) || (is(kHandShadowsId) && (!HandAndStaffShadows() || csStyle));
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
@@ -262,12 +262,15 @@ namespace Plugin
 		std::atomic_bool gPresetsUnread{ false };
 		// every such read held only a few letters that are not UTF-8: its presets are read
 		std::atomic_bool gPresetsDamaged{ false };
+		// the start's read found no file (a first preset)
+		std::atomic_bool gPresetsAbsent{ false };
 
 		// every preset in the file, by section "<lighting>|<name>", in file order
 		std::vector<std::pair<std::string, UserPreset>> ReadPresets()
 		{
 			std::vector<std::pair<std::string, UserPreset>> out;
 			const auto                                      file = SettingsFile::Whole(PresetsPath());
+			gPresetsAbsent = file.state == SettingsFile::State::kAbsent;
 			if (file.Unreadable()) {
 				const bool before = gPresetsUnread.exchange(true);
 				gPresetsDamaged = file.Damaged() && (!before || gPresetsDamaged);
@@ -276,8 +279,8 @@ namespace Plugin
 						Fade::PathText(PresetsPath()), file.why, file.Damaged() ? "its presets are read, but " : "");
 				}
 			}
-			std::istringstream in(file.text);
-			std::string        line;
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line;
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -318,16 +321,13 @@ namespace Plugin
 			}
 			std::error_code ec;
 			fs::create_directories(PresetsPath().parent_path(), ec);
-			const auto tmp = fs::path(PresetsPath()).concat(".tmp");
-			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+			// written beside the file and moved over it: a crash or a full disk mid-write leaves the old presets
+			const int cause = SettingsFile::Save(PresetsPath(), text.str(), gPresetsAbsent);
+			if (cause == EEXIST) {
+				gPresetsUnread = true;
+				SKSE::log::warn("presets: {} was made after the game started and was never read - it is left as it is, no preset is saved this session", Fade::PathText(PresetsPath()));
+			} else if (cause != 0) {
 				SKSE::log::warn("presets: {} could not be written ({})", Fade::PathText(PresetsPath()), SettingsFile::Cause(cause));
-				fs::remove(tmp, ec);
-				return;
-			}
-			fs::rename(tmp, PresetsPath(), ec);
-			if (ec) {
-				SKSE::log::warn("presets: {} could not be replaced ({})", Fade::PathText(PresetsPath()), ec.message());
-				fs::remove(tmp, ec);
 			}
 		}
 
