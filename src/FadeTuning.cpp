@@ -153,10 +153,14 @@ namespace Fade::Tuning
 
 	void Load()
 	{
-		auto&             knobs = Knobs();
-		const auto        from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
-		bool              mainFailed = false, mineFailed = false, mainDamaged = false, mineDamaged = false;
-		std::string       mainWhy, mineWhy;
+		auto&           knobs = Knobs();
+		const auto      from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
+		bool            mainFailed = false, mineFailed = false, mainDamaged = false, mineDamaged = false;
+		std::string     mainWhy, mineWhy;
+		std::error_code ec;
+		// looked for before the read: a file that comes after it was never read, so the write below must not replace it. An error looking
+		// counts as there
+		const bool        haveNew = from == Mod::kAdvancedPath && (std::filesystem::exists(Mod::kAdvancedPath, ec) || ec);
 		const std::string mainText = ReadWhole(from, mainFailed, mainDamaged, mainWhy);
 		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineDamaged, mineWhy);
 		if (mainFailed) {
@@ -184,9 +188,7 @@ namespace Fade::Tuning
 		for (const auto& k : knobs) {
 			texts.push_back(k.text);
 		}
-		std::error_code ec;
-		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec) || ec;  // an error looking: as there, never written over
-		const bool      older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
+		const bool older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
 		for (auto& k : knobs) {
 			float v = k.text.def;
 			if (auto* e = EntryOf(found, k, texts); e && Take(*e, k, "the file:", v)) {

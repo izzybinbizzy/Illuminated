@@ -17,7 +17,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 50;
+	inline constexpr int kCount = 52;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -56,6 +56,9 @@ namespace SettingsFileChecks
 		// ... and a note alone
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0x\0\n\0", 6)).text == ";x\n");
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\0x", 4)).text == "#x");
+		// ... also in letters past ASCII, where only its mark and its end of line carry a zero byte
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0\x60\x4F\x7D\x59\n\0", 8)).text == ";\xE4\xBD\xA0\xE5\xA5\xBD\n");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\x4F\x60\x59\x7D\0\n", 8)).text == "#\xE4\xBD\xA0\xE5\xA5\xBD\n");
 		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");

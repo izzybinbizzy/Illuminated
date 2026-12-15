@@ -113,6 +113,13 @@ namespace SettingsFile
 			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
 				return Order::kBig;
 			}
+			// a short note in letters past ASCII has only its mark and its end of line in zeros: the mark as a whole first unit says UTF-16
+			if (a_bytes.size() > 2 && evenZero == 0 && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
+				return Order::kLittle;
+			}
+			if (a_bytes.size() > 2 && oddZero == 0 && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
+				return Order::kBig;
+			}
 			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a
 			// note's mark before it ("; x")
 			const std::size_t units = a_bytes.size() / 2;

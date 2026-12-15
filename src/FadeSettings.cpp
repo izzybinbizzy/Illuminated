@@ -12,6 +12,7 @@
 #include "Fade.h"
 #include "SettingsFile.h"
 
+#include <mutex>
 #include <sstream>
 
 namespace Fade
@@ -108,6 +109,9 @@ namespace Fade
 
 	void SaveSettings()
 	{
+		// the menu saves on the render thread, DevBench on its own: one at a time, so the first save's new file is never read as someone else's
+		static std::mutex writing;
+		std::scoped_lock  w{ writing };
 		if (gUnread) {
 			static std::atomic<bool> told{ false };
 			if (!told.exchange(true)) {

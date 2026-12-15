@@ -26,6 +26,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cctype>
 #include <cstdint>
@@ -86,41 +87,6 @@ namespace GameLighting
 
 	namespace Detail
 	{
-		// one of Community Shaders' settings files as a JSON object; nothing when it is not there or cannot be read or parsed
-		[[nodiscard]] inline nlohmann::json CsSettings(const std::filesystem::path& a_file)
-		{
-			std::ifstream in(a_file, std::ios::binary);
-			if (!in) {
-				return {};
-			}
-			auto settings = nlohmann::json::parse(in, nullptr, false);
-			return settings.is_object() ? settings : nlohmann::json{};
-		}
-
-		// Community Shaders' own switch, as it reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
-		// file then draws nothing. Its loader starts from SettingsDefault.json and puts each top-level key of SettingsUser.json over
-		// it, so the user file's section, when it has one, replaces the default's whole. A file that is not there, or cannot be read
-		// or parsed, switches nothing off; its override files are not read here
-		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature)
-		{
-			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
-			const auto user = CsSettings(folder / "SettingsUser.json");
-			const auto settings = user.contains("Disable at Boot") ? user : CsSettings(folder / "SettingsDefault.json");
-			const auto boot = settings.find("Disable at Boot");
-			if (boot == settings.end() || !boot->is_object()) {
-				return false;
-			}
-			const auto feature = boot->find(std::string(a_feature));
-			return feature != boot->end() && feature->is_boolean() && feature->get<bool>();
-		}
-
-		// whether a shader's CODE names a_word: text in // and /* */ comments is left out, so a note such as "InverseSquare is not
-		// supported" in a linear shader never turns inverse square on. Game-free
-		[[nodiscard]] inline bool CodeHolds(std::string_view a_text, std::string_view a_word)
-		{
-			return ShaderText::Holds(a_text, a_word);
-		}
-
 		enum class Read
 		{
 			kAbsent,  // not there
@@ -155,6 +121,62 @@ namespace GameLighting
 				return Read::kUnread;
 			}
 			return Read::kWhole;
+		}
+
+		// one of Community Shaders' settings files as a JSON object; nothing when it is not there or cannot be read whole or parsed -
+		// a_unread, when asked for, is then set for one that is there
+		[[nodiscard]] inline nlohmann::json CsSettings(const std::filesystem::path& a_file, bool* a_unread = nullptr)
+		{
+			std::string text;
+			const auto  read = ReadWhole(a_file, text);
+			auto        settings = read == Read::kWhole ? nlohmann::json::parse(text, nullptr, false) : nlohmann::json{};
+			if (settings.is_object()) {
+				return settings;
+			}
+			if (a_unread && read != Read::kAbsent) {
+				*a_unread = true;
+			}
+			return {};
+		}
+
+		// a value of a settings object, null when it holds none (or is no object)
+		[[nodiscard]] inline nlohmann::json Part(const nlohmann::json& a_in, const char* a_key)
+		{
+			return a_in.contains(a_key) ? a_in.at(a_key) : nlohmann::json{};
+		}
+
+		// Community Shaders' own switch, as it reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
+		// file then draws nothing. Its loader starts from SettingsDefault.json and puts each top-level key of SettingsUser.json over
+		// it, so the user file's section, when it has one, replaces the default's whole; an override for every feature (its file
+		// <mod>_Global.json) stands between the two. A file that is not there, or cannot be read or parsed, switches nothing off
+		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature, bool* a_unread = nullptr)
+		{
+			const auto named = [a_feature](const nlohmann::json& a_settings) -> std::optional<bool> {
+				const auto boot = Part(a_settings, "Disable at Boot");
+				const auto it = boot.find(std::string(a_feature));
+				return it != boot.end() && it->is_boolean() ? std::optional<bool>(it->get<bool>()) : std::nullopt;
+			};
+			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
+			const auto user = CsSettings(folder / "SettingsUser.json", a_unread);
+			if (const auto own = named(user)) {
+				return *own;
+			}
+			std::error_code ec;
+			for (std::filesystem::directory_iterator it(folder / "Overrides", ec), end; !ec && it != end; it.increment(ec)) {
+				if (it->path().extension() == L".json" && it->path().stem().wstring().ends_with(L"_Global")) {
+					if (const auto given = named(CsSettings(it->path(), a_unread))) {
+						return *given;
+					}
+				}
+			}
+			return !user.contains("Disable at Boot") && named(CsSettings(folder / "SettingsDefault.json", a_unread)).value_or(false);
+		}
+
+		// whether a shader's CODE names a_word: text in // and /* */ comments is left out, so a note such as "InverseSquare is not
+		// supported" in a linear shader never turns inverse square on. Game-free
+		[[nodiscard]] inline bool CodeHolds(std::string_view a_text, std::string_view a_word)
+		{
+			return ShaderText::Holds(a_text, a_word);
 		}
 
 		// the start of a file another program may still be writing (Community Shaders' log): its first a_most bytes, a last line cut
@@ -203,24 +225,67 @@ namespace GameLighting
 			return there;
 		}
 
+		// the first Light Limit Fix with Open Shaders' demand shader
+		inline constexpr std::array<unsigned, 4> kDemandMinimal{ 3, 4, 0, 0 };
+
+		// whether a preset's or an override's Light Limit Fix file switches local shadows off. a_says reads the switch off a Light Limit Fix
+		// section. Which presets are in use is the shader mod's own state, so any that does counts: too few shadow lights only cost a
+		// shadow, one too many goes dark. Only files named for the feature (or an override for every feature) are opened
+		template <class Says>
+		[[nodiscard]] inline bool LayerSwitchesOff(const std::filesystem::path& a_folder, const Says& a_says, bool& a_unread)
+		{
+			using std::filesystem::directory_options;
+			for (const char* name : { "Presets", "Overrides" }) {
+				std::error_code ec;
+				for (std::filesystem::recursive_directory_iterator it(a_folder / name, directory_options::skip_permission_denied, ec), end; !ec && it != end;
+					it.increment(ec)) {
+					const auto stem = it->path().stem().wstring();
+					if (it->path().extension() != L".json" || !(stem.ends_with(L"LightLimitFix") || stem.ends_with(L"_Global"))) {
+						continue;
+					}
+					const auto file = CsSettings(it->path(), &a_unread);
+					if (a_says(stem.ends_with(L"_Global") ? Part(file, "Light Limit Fix") : file) == std::optional<bool>(false)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
 		// whether the shader mod schedules local shadows itself: Open Shaders (its demand shader, its scheduler not switched off) or
 		// Bottled Shaders with Local Light Shadows on. Elsewhere a shadow light lives off the game's four slots and one past them is
-		// drawn by nobody, so a light handed over as a shadow light would go dark
+		// drawn by nobody, so a light handed over as a shadow light would go dark. a_unread: a file this rests on could not be read
 		[[nodiscard]] inline bool ShadowSystem(const std::filesystem::path& a_root, bool& a_unread)
 		{
-			const bool demand = There(a_root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", a_unread);
+			// no shader mod ships both: with both there, one was laid over the other's files, and Open Shaders ships no cache shader to
+			// lay over
 			const bool cache = There(a_root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", a_unread);
-			if ((!demand && !cache) || DisabledAtBoot(a_root, "LightLimitFix")) {
+			const bool demand = !cache && There(a_root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", a_unread);
+			if ((!demand && !cache) || DisabledAtBoot(a_root, "LightLimitFix", &a_unread)) {
 				return false;
 			}
-			const auto part = [](const nlohmann::json& a_in, const char* a_key) { return a_in.contains(a_key) ? a_in.at(a_key) : nlohmann::json{}; };
-			const auto on = [](const nlohmann::json& a_switch, bool a_default) { return a_switch.is_boolean() ? a_switch.get<bool>() : a_default; };
-			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
-			auto       section = part(CsSettings(folder / "SettingsUser.json"), "Light Limit Fix");
-			if (section.is_null()) {
-				section = part(CsSettings(folder / "SettingsDefault.json"), "Light Limit Fix");
+			if (demand) {
+				// left behind by an Open Shaders an older Community Shaders was laid over: the Light Limit Fix there has no scheduler
+				std::string ini;
+				const auto  read = ReadWhole(a_root / "Data/Shaders/Features/LightLimitFix.ini", ini);
+				a_unread = a_unread || read == Read::kUnread;
+				if (read != Read::kWhole || !ShaderText::FeatureIniLoads(ini, kDemandMinimal)) {
+					return false;
+				}
 			}
-			return demand ? on(part(part(section, "ShadowSettings"), "Enabled"), true) : on(part(section, "EnableLocalShadows"), false);
+			// the player's own value, which the settings file holds only where it differs from the layers under it; then those layers
+			const auto says = [demand](const nlohmann::json& a_section) -> std::optional<bool> {
+				const auto value = demand ? Part(Part(a_section, "ShadowSettings"), "Enabled") : Part(a_section, "EnableLocalShadows");
+				return value.is_boolean() ? std::optional<bool>(value.get<bool>()) : std::nullopt;
+			};
+			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
+			if (const auto user = says(Part(CsSettings(folder / "SettingsUser.json", &a_unread), "Light Limit Fix"))) {
+				return *user;
+			}
+			if (LayerSwitchesOff(folder, says, a_unread)) {
+				return false;
+			}
+			return says(Part(CsSettings(folder / "SettingsDefault.json", &a_unread), "Light Limit Fix")).value_or(demand);
 		}
 
 		[[nodiscard]] inline std::optional<bool> EnbLoaded()
@@ -315,13 +380,14 @@ namespace GameLighting
 	}
 
 	// whether the shader mod still casts local shadows itself, asked again after a loading screen (Detail::ShadowSystem off its saved
-	// settings). Only a yes is ever asked again: its shadow hooks go in at the game's start, so one switched on since counts from the next
+	// settings). Only a yes is ever asked again: its shadow hooks go in at the game's start, so one switched on since counts from the next.
+	// A no is kept for the session, so a file that cannot be read this once (the shader mod saving it) is no answer: still on
 	[[nodiscard]] inline bool ShadowSystemStill()
 	{
 		std::error_code ec;
 		const auto      root = std::filesystem::current_path(ec);
-		bool            unread = false;
-		return !ec && Detail::ShadowSystem(root, unread);
+		bool            unread = static_cast<bool>(ec);
+		return unread || Detail::ShadowSystem(root, unread) || unread;
 	}
 
 	// the files alone judge the add-on (a carrier that hands no log)
