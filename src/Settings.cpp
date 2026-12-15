@@ -507,7 +507,11 @@ namespace Plugin
 			const auto& needs = gSettings[i].needs;
 			gAvailable[i] = needs.empty() || std::ranges::any_of(needs, [](const std::string& p) { return Loaded(p); });
 		}
-		ApplyIni();
+		{
+			SettingsFile::Reading reading{ gIniUnread };
+			ApplyIni();
+			reading.Done();
+		}
 		PulseCarryOver();
 		ApplyGlobals();
 		SaveSettings();  // so the file shows what the detected mods turned on

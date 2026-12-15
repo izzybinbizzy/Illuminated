@@ -633,7 +633,11 @@ namespace Fade::Items
 				if (eq == std::string_view::npos) {
 					continue;
 				}
-				const auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
+				auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
+				// a choice for a weapon enchantment is kept under one of its effects: a changed load order may have given its row to another
+				if (const auto it = gEnchantRow.find(id); it != gEnchantRow.end()) {
+					id = it->second;
+				}
 				if (!id || !catalog->ids.contains(id)) {
 					++missing;  // not in this load order, or not an item the list holds: kept for the next save, as written
 					gKeptLines.emplace_back(t);
@@ -655,8 +659,10 @@ namespace Fade::Items
 
 	void Load()
 	{
-		std::lock_guard lock(gLock);
+		std::lock_guard       lock(gLock);
+		SettingsFile::Reading reading{ gItemsUnread };
 		ReadUnderLock();
+		reading.Done();
 	}
 
 	void BuildCatalog()
@@ -1002,28 +1008,32 @@ namespace Fade::Items
 			}
 			PopID();
 		};
+		// what a search or "In hand now" asks for; both lists keep to it
+		const bool narrowed = handsOnly || !needle.empty();
+		const auto asked = [&](const Item& a_item) {
+			return handsOnly ? a_item.id && std::ranges::find(hands, a_item.id) != std::ranges::end(hands) : a_item.lower.find(needle) != std::string::npos;
+		};
+		std::size_t shown = 0;
 		// every weapon of an enchantment at once, closed until opened; the list below leaves these rows out while it is open
 		const bool enchants = CollapsingHeader(T("Weapon enchantments"));
 		MenuStyle::Tip(T("One color for every weapon with the same enchantment. A color picked for one weapon wins over it."));
 		if (enchants) {
 			PushID("enchantments");
 			for (const auto& item : catalog->items) {
-				if (item.enchant) {
+				if (item.enchant && asked(item)) {
 					row(item);
+					shown += narrowed ? 1 : 0;
 				}
 			}
 			PopID();
 		}
 		std::string           group;
-		std::size_t           shown = 0;
 		constexpr std::size_t kMaxShown = 240;  // a search narrows it; the whole load order is thousands
 		for (const auto& item : catalog->items) {
 			if (enchants && item.enchant) {
 				continue;
 			}
-			const bool inHands = item.id && std::ranges::find(hands, item.id) != std::ranges::end(hands);
-			const bool changed = choices.contains(item.id);
-			if (handsOnly ? !inHands : (needle.empty() ? !changed : item.lower.find(needle) == std::string::npos)) {
+			if (narrowed ? !asked(item) : !choices.contains(item.id)) {
 				continue;  // with no search, the list shows the items you changed
 			}
 			if (++shown > kMaxShown) {

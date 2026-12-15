@@ -114,11 +114,13 @@ namespace SettingsFile
 				return Order::kBig;
 			}
 			// a short note in letters past ASCII has only its mark and its end of line in zeros: both as whole units say UTF-16, the mark
-			// alone does not (a stray zero after a UTF-8 note's mark)
-			if (evenZero == 0 && unitAt('\n', '\0') && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
+			// alone does not (a stray zero after a UTF-8 note's mark). A file with an = byte anywhere holds a setting, and one in UTF-16 was
+			// read above: here two stray zeros of a UTF-8 file have only fallen the same way
+			const bool setting = a_bytes.find('=') != std::string_view::npos;
+			if (!setting && evenZero == 0 && unitAt('\n', '\0') && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
 				return Order::kLittle;
 			}
-			if (oddZero == 0 && unitAt('\0', '\n') && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
+			if (!setting && oddZero == 0 && unitAt('\0', '\n') && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
 				return Order::kBig;
 			}
 			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a
@@ -343,6 +345,27 @@ namespace SettingsFile
 			return { State::kUnreadable, {}, "there was not enough memory to read it" };
 		}
 	}
+
+	// held while a file's text is read into what the menu saves: a read that throws part way leaves a_unread set, so the part it read is
+	// never saved over the whole file
+	class Reading
+	{
+	public:
+		explicit Reading(std::atomic_bool& a_unread) noexcept : unread(a_unread) {}
+		Reading(const Reading&) = delete;
+		Reading& operator=(const Reading&) = delete;
+		~Reading()
+		{
+			if (!done) {
+				unread.store(true, std::memory_order_relaxed);
+			}
+		}
+		void Done() noexcept { done = true; }
+
+	private:
+		std::atomic_bool& unread;
+		bool              done{ false };
+	};
 
 	// a text to read line by line whose failures throw: getline keeps a lack of memory to itself and answers as at the text's end, and a
 	// part read so would be saved back as the whole file

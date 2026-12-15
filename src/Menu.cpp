@@ -712,8 +712,10 @@ namespace Plugin
 	{
 		SKSE::log::info("{}", Translation::Load("Illuminated"));
 		{
-			std::lock_guard lock(gPresetLock);
+			std::lock_guard       lock(gPresetLock);
+			SettingsFile::Reading reading{ gPresetsUnread };
 			gPresets = ReadPresets();  // here on the main thread, once: the menu never reads a file on its own thread
+			reading.Done();
 		}
 		// its file on the drive is not enough: a framework that did not load takes every page and shows none
 		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {

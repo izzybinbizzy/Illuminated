@@ -61,6 +61,17 @@ namespace TranslationText
 		kPrintf
 	};
 
+	// whether a digit ends at a_at: 0-9, or an Arabic, Persian, Hindi, Bengali, Thai or full-width one, by its UTF-8 bytes
+	[[nodiscard]] inline bool DigitEnds(std::string_view a_s, std::size_t a_at)
+	{
+		const auto at = [&](std::size_t a_back) { return a_at >= a_back ? static_cast<unsigned char>(a_s[a_at - a_back]) : static_cast<unsigned char>(0); };
+		const auto in = [c = at(0)](unsigned char a_lo) { return c >= a_lo && c <= a_lo + 9; };
+		const bool two = (at(1) == 0xD9 && in(0xA0)) || (at(1) == 0xDB && in(0xB0));
+		const bool three = (at(2) == 0xE0 && ((at(1) == 0xA5 && in(0xA6)) || (at(1) == 0xA7 && in(0xA6)) || (at(1) == 0xB9 && in(0x90)))) ||
+		                   (at(2) == 0xEF && at(1) == 0xBC && in(0x90));
+		return in('0') || two || three;
+	}
+
 	// a_s without its percentages ("100%", "0 %.", "[100 %]"): a percent sign after a number, with no letter or sign of a conversion right
 	// behind it
 	inline std::string NoPercentages(std::string_view a_s)
@@ -75,7 +86,7 @@ namespace TranslationText
 				continue;
 			}
 			// a no-break space (its UTF-8 bytes) counts as a space
-			number = (c >= '0' && c <= '9') || (number && (c == ' ' || c == '\xC2' || c == '\xA0' || c == '\xE2' || c == '\x80' || c == '\xAF'));
+			number = DigitEnds(a_s, i) || (number && (c == ' ' || c == '\xC2' || c == '\xA0' || c == '\xE2' || c == '\x80' || c == '\xAF'));
 			out += c;
 		}
 		return out;

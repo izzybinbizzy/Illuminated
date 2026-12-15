@@ -69,10 +69,11 @@ namespace Plugin
 	void                      ReadLighting();   // data load, before pass 0
 	[[nodiscard]] Lighting    LightingFound();  // never picked by the player
 	[[nodiscard]] const char* LightingName(Lighting a_lighting);
-	[[nodiscard]] bool        InverseSquare();          // lights are drawn inverse square (Community Shaders); off it, LightKit::PlainOf
-	[[nodiscard]] bool        LightLimitFix();          // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
-	bool                      ReadShadowSystemAgain();  // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
-	[[nodiscard]] bool        ShadowSystem();           // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
+	[[nodiscard]] bool        InverseSquare();            // lights are drawn inverse square (Community Shaders); off it, LightKit::PlainOf
+	[[nodiscard]] bool        LightLimitFix();            // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
+	bool                      ReadShadowSystemAgain();    // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
+	[[nodiscard]] bool        ShadowSystemSwitchedOff();  // a menu closed, on the main thread: the same, once the shader mod's settings were saved
+	[[nodiscard]] bool        ShadowSystem();             // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
 	[[nodiscard]] std::string LightingReport();
 
 	// ------------------------------------------------------------------ EditorIDs.cpp: editor IDs, through the fading module

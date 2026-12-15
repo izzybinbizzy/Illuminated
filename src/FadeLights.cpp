@@ -323,11 +323,12 @@ namespace Fade
 			const auto& t = a_hand.verdict.tuning;
 			const float brightness = a_hand.out.brightness * (a_light == a_hand.shareSkip ? 1.0f : a_hand.share);
 			const float before = data.fade;
-			data.fade = seen.fade.Apply(before, brightness);
+			// the frame number: each cell's pass may meet this light again in one frame, which is no quiet frame more
+			data.fade = seen.fade.Apply(before, brightness, gFrame);
 			Plugin::NoteFadeWrite(a_light, before, data.fade);
 			if (t.reachFollows > 0.0f || seen.radius.Written()) {
 				const float reachBefore = data.radius.x;
-				const float r = seen.radius.Apply(reachBefore, a_hand.out.reach);
+				const float r = seen.radius.Apply(reachBefore, a_hand.out.reach, gFrame);
 				data.radius.x = r;  // x and y are the reach, z is the size
 				data.radius.y = r;
 				Plugin::NoteReachWrite(a_light, reachBefore, r);  // the reach handshake, as the fade's (a plugin's Reach slider)
@@ -338,12 +339,12 @@ namespace Fade
 				// a light that leaves its cutoff to the shader (exactly 1) is scaled from the cutoff the shader draws it at, and keeps its
 				// 1 at full strength; a cutoff worked out stays under 1, which the shader would read as "none of its own"
 				const float q = (std::max)(a_hand.out.reach, 0.05f);
-				const float base = seen.cutoff.BaseFor(cutoffBefore);
+				const float base = seen.cutoff.BaseFor(cutoffBefore, gFrame);
 				const bool  unset = base == LightKit::Isl::kUnsetCutoff;
 				const float factor = LightKit::ReachCutoffFactor(brightness, q, seen.fade.base, LightKit::Isl::DrawnCutoff(base), data.radius.z);
 				const bool  rest = unset && factor == 1.0f;
 				const float toDrawn = unset && !rest ? LightKit::Isl::kUnsetCutoffDrawn / LightKit::Isl::kUnsetCutoff : 1.0f;
-				const float next = seen.cutoff.Apply(cutoffBefore, factor * toDrawn);
+				const float next = seen.cutoff.Apply(cutoffBefore, factor * toDrawn, gFrame);
 				LightKit::Isl::SetCutoff(a_light, rest ? base : next, LightKit::Isl::kLowestCutoff, rest ? LightKit::Isl::kUnsetCutoff : LightKit::Isl::kHighestCutoff);
 				seen.cutoff.written = LightKit::Isl::Cutoff(a_light);  // as clamped: our own write, never read back as another's
 				Plugin::NoteCutoffWrite(a_light, cutoffBefore, seen.cutoff.written);

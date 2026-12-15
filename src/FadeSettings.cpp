@@ -65,6 +65,7 @@ namespace Fade
 
 	void LoadSettings()
 	{
+		SettingsFile::Reading    reading{ gUnread };
 		Settings                 s;
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
@@ -88,6 +89,7 @@ namespace Fade
 			SKSE::log::warn("settings: {}", p);
 		}
 		SetConfig(s);
+		reading.Done();
 		if (read.moved) {
 			SKSE::log::info("settings: brought to the current fading defaults (stamp {}) and saved", s.defaults);
 			SaveSettings();

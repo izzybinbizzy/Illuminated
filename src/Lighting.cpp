@@ -52,6 +52,10 @@ namespace Plugin
 		return true;
 	}
 
+	// the same question as a menu closes, asked only once the shader mod's settings were saved since: our lights in the scene are made again
+	// at once, not only behind the next loading screen
+	bool ShadowSystemSwitchedOff() { return gShadowSystem.load() && GameLighting::SettingsSaved() && ReadShadowSystemAgain(); }
+
 	Lighting LightingFound()
 	{
 		return gFound.load();

@@ -62,6 +62,8 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\x4F\x60\x59\x7D\0\n", 8)).text == "#\xE4\xBD\xA0\xE5\xA5\xBD\n");
 		// ... but a stray zero after a UTF-8 note's mark is no UTF-16: the file is left as it is
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0note\nBrightness=150\n", 22)).Unreadable());
+		// ... nor are two of them that fall on the note's mark and its line end, in a file that still holds a setting
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0abcdefgh\n\0Brightness=150\n\n", 28)).Unreadable());
 		// a file of nothing but line ends and spaces, in either byte order, is an empty one; a lone space with a stray zero is not
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\r\0\n\0", 4)).text == "\n");
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0\r\0\n\0 ", 6)).text == "\n ");
@@ -205,6 +207,18 @@ namespace SettingsFileChecks
 			std::string one, two, none;
 			const bool  read = std::getline(in, one) && std::getline(in, two) && !std::getline(in, none);
 			SETTINGSFILE_CHECK(read && one == "A=1" && two == "B=2" && in.exceptions() == std::ios::badbit);
+		}
+		// a read that throws part way leaves its file marked unread, one that ends does not
+		{
+			std::atomic_bool cut{ false }, ended{ false };
+			try {
+				SettingsFile::Reading reading{ cut };
+				throw std::bad_alloc();
+			} catch (const std::bad_alloc&) {
+				SettingsFile::Reading reading{ ended };
+				reading.Done();
+			}
+			SETTINGSFILE_CHECK(cut && !ended);
 		}
 		// a menu's save: a file that came since a first start is kept, one the session read or wrote is replaced
 		std::atomic_bool fresh{ true };
