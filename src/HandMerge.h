@@ -956,12 +956,31 @@ namespace HandMerge
 			}
 		}
 
+		// the game draws a light's shadow maps as far as its stated radius, and what lies past that reads as in shadow. An inverse-square
+		// light shines as far as its fade and cutoff carry it, which Light Limit Fix states as its radius only later in the frame, so one whose
+		// owner states a shorter radius each frame (a pulsing hand light) lit a round patch of the floor and nothing past it. It states its
+		// whole reach before its maps are drawn
+		inline void StateReach(const RE::BSLight* a_light)
+		{
+			auto* light = netimmerse_cast<RE::NiPointLight*>(a_light->light.get());
+			if (!light || !IslOn(light)) {
+				return;
+			}
+			const float reach = ReachOf(light);
+			if (auto& radius = light->GetLightRuntimeData().radius.x; radius < reach) {
+				radius = reach;
+			}
+		}
+
 		// BSShadowLight::UpdateCamera on the omni shadow light: where a shadow light takes its node's place for its cameras. Idle: one
-		// relaxed word, then the game's own call
+		// relaxed word and each light's reach, then the game's own call
 		struct ShadowStep
 		{
 			static bool thunk(RE::BSShadowParabolicLight* a_this, const RE::NiCamera* a_camera)
 			{
+				if (gInverseSquare.load(std::memory_order_relaxed)) {
+					LightKit::Guarded("a shadow light's reach", [a_this]() { StateReach(a_this); });
+				}
 				if (!gAimArmed.load(std::memory_order_relaxed)) {
 					return func(a_this, a_camera);
 				}
