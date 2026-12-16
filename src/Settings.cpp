@@ -15,6 +15,7 @@
 #include "Plugin.h"
 #include "SettingsFile.h"
 #include "StrangeRunes.h"
+#include "VibrantLights.h"
 
 #include <array>
 #include <cstdint>
@@ -69,6 +70,10 @@ namespace Plugin
 		// our rows there wait on 0 (EnbShaderLights.h gives its light back). Read as 0 while that DLL is not loaded
 		constexpr std::string_view kEnbShaderLights = "IlluminatedENBShaderLights";
 		const std::string          kEnbShaderClause = LightKit::Lower(kEnbShaderLights);
+		// Vibrant Weapons EAE - Enchantment Lights' switch (lagen.py vibrant_switch): 1 = its own lights on Vibrant Weapons' art and our
+		// rows there wait on 0 (VibrantLights.h writes its records dark while 0). Read as 0 while its plugin is not loaded
+		constexpr std::string_view kVibrantLights = "IlluminatedVibrantLights";
+		const std::string          kVibrantClause = LightKit::Lower(kVibrantLights);
 		// the ward hand rows' switch: every ward is Dynamic Wards' when it loads, so this global reads 0 then
 		const std::string                 kWardsClause = LightKit::Lower("IlluminatedWards");
 		std::vector<RE::TESEffectShader*> gEnbOurs;  // our shaders it lit when the first game loaded (main thread)
@@ -83,6 +88,9 @@ namespace Plugin
 		// draws none of ours (the route global held at 0) and every pass treats every config as unlit (Coverage::ModelLit)
 		constexpr std::string_view kLightsOff = "IlluminatedLightsOff";
 		constexpr std::string_view kQuality = "IlluminatedQuality";  // 0 Quality, 1 Performance
+		// the glows on people a spell has hit (lagen hit_glow_switch): a light per burning or frozen person, out on Performance
+		constexpr std::string_view kHitGlows = "IlluminatedHitGlows";
+		const std::string          kHitGlowsClause = LightKit::Lower(kHitGlows);
 		// the strengths beside the main sliders (lagen.STRENGTH_IDS), 25-200 %
 		constexpr std::string_view kExplosionStrength = "IlluminatedExplosionStrength";
 		constexpr std::string_view kStreamStrength = "IlluminatedStreamStrength";
@@ -255,11 +263,17 @@ namespace Plugin
 		std::atomic_bool gIniUnread{ false };
 		// every such read held only a few letters that are not UTF-8: its values are used
 		std::atomic_bool gIniDamaged{ false };
+		// the load's own read found no file (a first start)
+		std::atomic_bool gIniAbsent{ false };
 
-		std::map<std::string, std::map<std::string, std::string>> ReadIni()
+		// a_load: the load's own read, whose values go onto the settings (a save reads again only for the sections it does not own)
+		std::map<std::string, std::map<std::string, std::string>> ReadIni(bool a_load = false)
 		{
 			std::map<std::string, std::map<std::string, std::string>> out;
 			const auto                                                file = SettingsFile::Whole(IniPath());
+			if (a_load) {
+				gIniAbsent = file.state == SettingsFile::State::kAbsent;
+			}
 			if (file.Unreadable()) {
 				const bool before = gIniUnread.exchange(true);
 				gIniDamaged = file.Damaged() && (!before || gIniDamaged);
@@ -268,9 +282,9 @@ namespace Plugin
 						file.Damaged() ? "its values are used" : "the defaults are used");
 				}
 			}
-			std::istringstream in(file.text);
-			std::string        line, section;
-			bool               first = true;
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line, section;
+			bool        first = true;
 			while (std::getline(in, line)) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section, then be saved over
@@ -295,7 +309,7 @@ namespace Plugin
 		// the saved picks onto the settings; a setting the INI does not name keeps its default
 		void ApplyIni()
 		{
-			const auto            ini = ReadIni();
+			const auto            ini = ReadIni(true);
 			const auto            sec = ini.find(Lower(kSettingsSection));
 			std::set<std::string> detectedBefore;
 			// a list read with a damaged name (U+FFFD, SettingsFile's mark for a byte that was no UTF-8) cannot say which mods are new:
@@ -400,6 +414,9 @@ namespace Plugin
 			if (a_c.global == kStrangeClause && !StrangeRunes::Loaded()) {
 				return 0 == a_c.value;
 			}
+			if (a_c.global == kVibrantClause && !VibrantLights::Loaded()) {
+				return 0 == a_c.value;
+			}
 			if (a_c.global == kEnbShaderClause && !EnbShadersHere()) {
 				return 0 == a_c.value;
 			}
@@ -408,6 +425,9 @@ namespace Plugin
 			}
 			if (a_c.global == ConfigText::kArtifactClause) {
 				return (a_artifact ? 1 : 0) == a_c.value;
+			}
+			if (a_c.global == kHitGlowsClause && PerformanceMode()) {
+				return 0 == a_c.value;
 			}
 			const auto it = gIndex.find(a_c.global);
 			return (it == gIndex.end() ? 0 : gSettings[it->second].value.load()) == a_c.value;
@@ -480,13 +500,19 @@ namespace Plugin
 				kPraedyGlobal);
 		}
 		SKSE::log::info("Strange Runes: {} hand rune light(s) found", StrangeRunes::Find());
+		SKSE::log::info("Vibrant Weapons EAE - Enchantment Lights: {} light record(s) found", VibrantLights::Find());
+		SKSE::log::info("Vibrant Weapons EAE: {} art record(s) found", VibrantLights::FindArts());
 		// the load order is fixed after data load: the menu (render thread) reads this instead of the data handler
 		gAvailable.assign(gSettings.size(), 1);
 		for (std::size_t i = 0; i < gSettings.size(); ++i) {
 			const auto& needs = gSettings[i].needs;
 			gAvailable[i] = needs.empty() || std::ranges::any_of(needs, [](const std::string& p) { return Loaded(p); });
 		}
-		ApplyIni();
+		{
+			SettingsFile::Reading reading{ gIniUnread };
+			ApplyIni();
+			reading.Done();
+		}
 		PulseCarryOver();
 		ApplyGlobals();
 		SaveSettings();  // so the file shows what the detected mods turned on
@@ -503,9 +529,17 @@ namespace Plugin
 	void ApplyGlobals()
 	{
 		std::lock_guard l{ gSettingsLock };
+		const bool      lean = PerformanceMode();
 		for (auto& s : gSettings) {
 			if (s.global) {
-				s.global->value = static_cast<float>(s.value.load());
+				// VR: a person's body is not left out of the shadow of a glow in it (ShadowCut.h), so the plain rows hold there too
+				// Performance reads the hit glows as switched off; the player's own pick comes back with Quality
+				// our Light Placer rows marked Shadow wait on these: with no shadow system in the shader mod they would go dark past the
+				// game's four slots, so the plain rows hold there and the carrier casts (HerShadow.cpp reads the settings, not these)
+				const bool out = (lean && LightKit::SameText(s.id, kHitGlows)) || (REL::Module::IsVR() && LightKit::SameText(s.id, "IlluminatedGlowShadows")) ||
+				                 (!ShadowSystem() && (LightKit::SameText(s.id, kHerShadows) ||
+														 std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); })));
+				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());
 			}
 		}
 		if (gRoute) {
@@ -520,6 +554,12 @@ namespace Plugin
 		}
 		// the runes' own light: back with the switch on, or with every light of ours off
 		StrangeRunes::Apply(strange != 0 || LightsOff());
+		const int vibrant = VibrantLights::Loaded() ? SettingValue(kVibrantLights, 0) : 0;
+		if (const auto it = gIndex.find(kVibrantClause); it != gIndex.end() && gSettings[it->second].global) {
+			gSettings[it->second].global->value = static_cast<float>(vibrant);
+		}
+		// its own lights on Vibrant Weapons' art: back with its switch on, or with every light of ours off
+		VibrantLights::Apply(vibrant != 0 || LightsOff());
 		const int enbShaders = EnbShadersHere() ? SettingValue(kEnbShaderLights, 0) : 0;
 		if (const auto it = gIndex.find(kEnbShaderClause); it != gIndex.end() && gSettings[it->second].global) {
 			gSettings[it->second].global->value = static_cast<float>(enbShaders);
@@ -637,16 +677,12 @@ namespace Plugin
 			}
 		}
 		// a crash or a full disk mid-write leaves the old file, never half of one
-		const auto tmp = fs::path(IniPath()).concat(".tmp");
-		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+		const int cause = SettingsFile::Save(IniPath(), out, gIniAbsent);
+		if (cause == EEXIST) {
+			gIniUnread = true;
+			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", Fade::PathText(IniPath()));
+		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", Fade::PathText(IniPath()), SettingsFile::Cause(cause));
-			fs::remove(tmp, ec);
-			return;
-		}
-		fs::rename(tmp, IniPath(), ec);
-		if (ec) {
-			SKSE::log::warn("settings: {} could not be replaced ({})", Fade::PathText(IniPath()), ec.message());
-			fs::remove(tmp, ec);
 		}
 	}
 

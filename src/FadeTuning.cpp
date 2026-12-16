@@ -6,8 +6,8 @@
 // category, holding the values worth tuning that the menu does NOT show - the menu's settings stay in the menu and its own files.
 // The main download ships the file, every line explained (the generators write it from the Register calls). At data load it is
 // read, then the player's own file beside it (Mod::kAdvancedCustomPath, in no download) whose lines win; a value out of range is
-// clamped and said in the log. The file is written only when it is missing, older than this layout or lacks a value (its values
-// kept); a file saved as UTF-16 (Notepad's "Unicode") is read like any other (SettingsFile.h), and a file of any size. Read once: a
+// clamped and said in the log. The file is written only when it is missing or older than this layout (its values kept); a value
+// it lacks keeps its default, named in the log. A file saved as UTF-16 (Notepad's "Unicode") is read like any other, of any size. Read once: a
 // change takes effect the next time the game starts.
 
 #include "Fade.h"
@@ -47,10 +47,11 @@ namespace Fade::Tuning
 
 		// a_failed: the file is there but could not be read whole (locked, cut short, no text, damaged) - told apart from a missing file,
 		// so a file that only failed to read is never taken for an empty one and written over; a_why says what stopped it. a_damaged: its
-		// text is still handed back (bytes that are not UTF-8 read as U+FFFD), so its values hold
-		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, bool& a_damaged, std::string& a_why)
+		// text is still handed back (bytes that are not UTF-8 read as U+FFFD), so its values hold. a_there: the read itself found a file
+		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, bool& a_damaged, std::string& a_why, bool& a_there)
 		{
 			auto file = SettingsFile::Whole(std::filesystem::path(a_path));
+			a_there = file.state != SettingsFile::State::kAbsent;
 			a_failed = file.Unreadable();
 			a_damaged = file.Damaged();
 			a_why = file.why;
@@ -157,8 +158,12 @@ namespace Fade::Tuning
 		const auto        from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
 		bool              mainFailed = false, mineFailed = false, mainDamaged = false, mineDamaged = false;
 		std::string       mainWhy, mineWhy;
-		const std::string mainText = ReadWhole(from, mainFailed, mainDamaged, mainWhy);
-		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineDamaged, mineWhy);
+		bool              mainThere = false, mineThere = false;
+		std::error_code   ec;
+		const std::string mainText = ReadWhole(from, mainFailed, mainDamaged, mainWhy, mainThere);
+		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineDamaged, mineWhy, mineThere);
+		// the read's own answer: a file that comes after it was never read, so the write below must not replace it
+		const bool haveNew = from == Mod::kAdvancedPath && mainThere;
 		if (mainFailed) {
 			SKSE::log::warn("advanced settings: {} is there but was not read whole ({}); {} and it is not written again", from, mainWhy,
 				mainDamaged ? "its values are read" : "its defaults hold");
@@ -184,11 +189,13 @@ namespace Fade::Tuning
 		for (const auto& k : knobs) {
 			texts.push_back(k.text);
 		}
-		const bool lacks = TuningText::LacksAny(found, texts);
+		const bool older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
 		for (auto& k : knobs) {
 			float v = k.text.def;
 			if (auto* e = EntryOf(found, k, texts); e && Take(*e, k, "the file:", v)) {
 				++taken;
+			} else if (!e && haveNew && !mainFailed && !older) {
+				SKSE::log::warn("advanced settings: [{}] {} is not in {}; its default {} is used unless the Custom file sets it", k.text.section, k.text.key, nameOf(from), k.text.def);
 			}
 			fileValues.push_back(v);
 			if (auto* e = EntryOf(mine, k, texts); e && Take(*e, k, "Custom:", v)) {
@@ -207,12 +214,9 @@ namespace Fade::Tuning
 			}
 		}
 		SKSE::log::info("advanced settings: {}", changed.empty() ? std::string("every value at its default") : "changed from the default: " + changed);
-		// written only when there is no file, one older than this layout or one that lacks a value (its own values kept, never the
-		// Custom file's); one that could not be read is left alone
-		std::error_code ec;
-		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec) || ec;  // an error looking: as there, never written over
-		const bool      older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
-		if (mainFailed || (haveNew && !older && !lacks)) {
+		// written only when there is no file or one older than this layout (its own values kept, never the Custom file's); one that
+		// lacks a value or could not be read is left alone
+		if (mainFailed || (haveNew && !older)) {
 			return;
 		}
 		// a file the player made read-only stays as it is: its defaults hold for what it lacks
@@ -222,22 +226,30 @@ namespace Fade::Tuning
 		}
 		const auto customName = std::filesystem::path(Mod::kAdvancedCustomPath).filename().string();
 		std::filesystem::create_directories(std::filesystem::path(Mod::kAdvancedPath).parent_path(), ec);
-		const std::string tmp = std::string(Mod::kAdvancedPath) + ".tmp";
 		// the bytes as they are (LF line ends); a failed step's cause goes into the log
-		const auto rendered = TuningText::Render(Mod::kName, customName, texts, fileValues);
-		if (const int cause = SettingsFile::WriteText(tmp, rendered, false); cause != 0) {
-			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, SettingsFile::Cause(cause));
-			std::filesystem::remove(tmp, ec);
+		// the values above are taken already: a text that cannot be made (no memory) only leaves the file unwritten
+		std::string rendered;
+		try {
+			rendered = TuningText::Render(Mod::kName, customName, texts, fileValues);
+		} catch (const std::exception& e) {
+			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, e.what());
 			return;
 		}
-		if (std::filesystem::rename(tmp, Mod::kAdvancedPath, ec); ec) {
-			SKSE::log::warn("advanced settings: {} could not be replaced ({})", Mod::kAdvancedPath, ec.message());
-			std::filesystem::remove(tmp, ec);
+		// an older file the player saved again since it was read above keeps what they saved
+		if (haveNew) {
+			bool        failed = false, damaged = false, there = false;
+			std::string why;
+			if (ReadWhole(Mod::kAdvancedPath, failed, damaged, why, there) != mainText || failed) {
+				SKSE::log::info("advanced settings: {} changed since it was read, so it is not written again", Mod::kAdvancedPath);
+				return;
+			}
+		}
+		// a file made since the look above (there was none then) is never written over
+		if (const int cause = SettingsFile::WriteText(Mod::kAdvancedPath, rendered, false, haveNew); cause != 0) {
+			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, SettingsFile::Cause(cause));
 			return;
 		}
 		SKSE::log::info("advanced settings: {} written ({}), its values kept", Mod::kAdvancedPath,
-			!haveNew ? "there was none" :
-			older    ? "an older layout" :
-					   "it lacked a value");
+			!haveNew ? "there was none" : "an older layout");
 	}
 }

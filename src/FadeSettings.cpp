@@ -12,6 +12,7 @@
 #include "Fade.h"
 #include "SettingsFile.h"
 
+#include <mutex>
 #include <sstream>
 
 namespace Fade
@@ -21,6 +22,7 @@ namespace Fade
 		std::mutex        gLock;
 		Settings          gSettings;
 		std::atomic<bool> gDebugLog{ false };
+		std::atomic<bool> gAbsent{ false };   // this session's read found no file of the new name (a first start, or only the old name's)
 		std::atomic<bool> gUnread{ false };   // the file is there and was not read whole: never written over this session
 		std::atomic<bool> gDamaged{ false };  // held unread only for a few letters that are not UTF-8: its values are used
 
@@ -63,6 +65,7 @@ namespace Fade
 
 	void LoadSettings()
 	{
+		SettingsFile::Reading    reading{ gUnread };
 		Settings                 s;
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
@@ -71,6 +74,7 @@ namespace Fade
 		// made - but not a damaged one: its values are used, and a new file saved from them would keep its damaged values' defaults
 		// and be read in its place once the old one is repaired
 		const auto file = SettingsFile::Whole(from);
+		gAbsent = from != Mod::kSettingsPath || file.state == SettingsFile::State::kAbsent;
 		if (file.Unreadable()) {
 			gUnread = from == Mod::kSettingsPath || file.Damaged();
 			gDamaged = file.Damaged();
@@ -78,13 +82,14 @@ namespace Fade
 				file.Damaged() ? "its values are used" : "the defaults are used");
 		}
 		if (file.state == SettingsFile::State::kRead || file.Damaged()) {
-			std::istringstream in(file.text);
+			auto in = SettingsFile::Lines(file.text);
 			read = SettingsText::Read(in, s, file.Damaged());
 		}
 		for (const auto& p : read.problems) {
 			SKSE::log::warn("settings: {}", p);
 		}
 		SetConfig(s);
+		reading.Done();
 		if (read.moved) {
 			SKSE::log::info("settings: brought to the current fading defaults (stamp {}) and saved", s.defaults);
 			SaveSettings();
@@ -106,6 +111,9 @@ namespace Fade
 
 	void SaveSettings()
 	{
+		// the menu saves on the render thread, DevBench on its own: one at a time, so the first save's new file is never read as someone else's
+		static std::mutex writing;
+		std::scoped_lock  w{ writing };
 		if (gUnread) {
 			static std::atomic<bool> told{ false };
 			if (!told.exchange(true)) {
@@ -115,17 +123,16 @@ namespace Fade
 		}
 		std::ostringstream text;
 		SettingsText::Write(text, Config());
-		// written beside the file, then moved over it: a crash or a full disk mid-write leaves the old settings, never half a file
-		const std::string tmp = std::string(Mod::kSettingsPath) + ".tmp";
-		std::error_code   ec;
+		std::error_code ec;
 		// the folder the installer ships; made here too, so a missing one never loses a setting
 		std::filesystem::create_directories(std::filesystem::path(Mod::kSettingsPath).parent_path(), ec);
-		// text mode: Windows line ends, as Notepad writes; a failed step's cause goes into the log
-		if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+		// written beside the file, then moved over it: a crash or a full disk mid-write leaves the old settings, never half a file
+		const int cause = SettingsFile::Save(Mod::kSettingsPath, text, gAbsent);
+		if (cause == EEXIST) {
+			gUnread = true;
+			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", Mod::kSettingsPath);
+		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", Mod::kSettingsPath, SettingsFile::Cause(cause));
-		} else if (std::filesystem::rename(tmp, Mod::kSettingsPath, ec); ec) {
-			SKSE::log::warn("settings: {} could not be replaced ({})", Mod::kSettingsPath, ec.message());
 		}
-		std::filesystem::remove(tmp, ec);  // nothing left behind when the move failed
 	}
 }

@@ -308,20 +308,27 @@ namespace Fade
 			if (added) {
 				seen.light.reset(a_light);
 			}
+			const auto turn = LightKit::Turn();  // its fields and the handshakes below in one turn (LightKit.h)
+			// scaled already this frame for this hand (the casting light also hangs under the magic node the pass walked) and the light
+			// still holds that write: a second call would only read our own write back. A value another mod wrote since (Light Placer's
+			// animation after the hand pass) is scaled again
+			if (a_found && !added && seen.frame == gFrame && seen.hand == a_hand.key && HoldsOurWrite(seen, a_hand)) {
+				return;
+			}
 			if (a_found) {
 				seen.frame = gFrame;
 			}
-			seen.hand = a_hand.key;               // a spell hand's own key: ReapplyAll must find the hand that scaled it, not the weapon hand
-			const auto  turn = LightKit::Turn();  // its fields and the handshakes below in one turn (LightKit.h)
+			seen.hand = a_hand.key;  // a spell hand's own key: ReapplyAll must find the hand that scaled it, not the weapon hand
 			auto&       data = a_light->GetLightRuntimeData();
 			const auto& t = a_hand.verdict.tuning;
 			const float brightness = a_hand.out.brightness * (a_light == a_hand.shareSkip ? 1.0f : a_hand.share);
 			const float before = data.fade;
-			data.fade = seen.fade.Apply(before, brightness);
+			// the frame number: each cell's pass may meet this light again in one frame, which is no quiet frame more
+			data.fade = seen.fade.Apply(before, brightness, gFrame);
 			Plugin::NoteFadeWrite(a_light, before, data.fade);
 			if (t.reachFollows > 0.0f || seen.radius.Written()) {
 				const float reachBefore = data.radius.x;
-				const float r = seen.radius.Apply(reachBefore, a_hand.out.reach);
+				const float r = seen.radius.Apply(reachBefore, a_hand.out.reach, gFrame);
 				data.radius.x = r;  // x and y are the reach, z is the size
 				data.radius.y = r;
 				Plugin::NoteReachWrite(a_light, reachBefore, r);  // the reach handshake, as the fade's (a plugin's Reach slider)
@@ -332,12 +339,12 @@ namespace Fade
 				// a light that leaves its cutoff to the shader (exactly 1) is scaled from the cutoff the shader draws it at, and keeps its
 				// 1 at full strength; a cutoff worked out stays under 1, which the shader would read as "none of its own"
 				const float q = (std::max)(a_hand.out.reach, 0.05f);
-				const float base = seen.cutoff.BaseFor(cutoffBefore);
+				const float base = seen.cutoff.BaseFor(cutoffBefore, gFrame);
 				const bool  unset = base == LightKit::Isl::kUnsetCutoff;
 				const float factor = LightKit::ReachCutoffFactor(brightness, q, seen.fade.base, LightKit::Isl::DrawnCutoff(base), data.radius.z);
 				const bool  rest = unset && factor == 1.0f;
 				const float toDrawn = unset && !rest ? LightKit::Isl::kUnsetCutoffDrawn / LightKit::Isl::kUnsetCutoff : 1.0f;
-				const float next = seen.cutoff.Apply(cutoffBefore, factor * toDrawn);
+				const float next = seen.cutoff.Apply(cutoffBefore, factor * toDrawn, gFrame);
 				LightKit::Isl::SetCutoff(a_light, rest ? base : next, LightKit::Isl::kLowestCutoff, rest ? LightKit::Isl::kUnsetCutoff : LightKit::Isl::kHighestCutoff);
 				seen.cutoff.written = LightKit::Isl::Cutoff(a_light);  // as clamped: our own write, never read back as another's
 				Plugin::NoteCutoffWrite(a_light, cutoffBefore, seen.cutoff.written);
@@ -416,7 +423,7 @@ namespace Fade
 						it->second.property.reset(shader);
 					}
 					it->second.frame = gFrame;
-					material->baseColorScale = it->second.scale.Apply(material->baseColorScale, k);
+					material->baseColorScale = it->second.scale.Apply(material->baseColorScale, k, gFrame);
 				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
@@ -1661,6 +1668,9 @@ namespace Fade
 		auto*       data = a_effect->effectShaderData;
 		data->fillColor.alpha = std::clamp(seen.fill.Apply(data->fillColor.alpha, k), 0.0f, 1.0f);
 		data->rimColor.alpha = std::clamp(seen.rim.Apply(data->rimColor.alpha, k), 0.0f, 1.0f);
+		// as clamped: our own write, never read back as another's (Restore then gives the base back)
+		seen.fill.written = data->fillColor.alpha;
+		seen.rim.written = data->rimColor.alpha;
 		// ENB Lights For Effect Shaders lights a glow through a particle add-on; ENB's light follows the particles' size, late
 		// and only once they are small (measured), so the size falls with the cube of the fade
 		if (!seen.enbSearched) {
@@ -1747,7 +1757,7 @@ namespace Fade
 		}
 		auto& seen = it->second;
 		seen.fromKnown = false;     // a new base: the next pass writes this light again
-		seen.fade.base *= a_ratio;  // the Brightness slider moved the light's own value, not ours
+		seen.fade.Rebase(a_ratio);  // the Brightness slider moved the light's own value, not ours (the kept bases with it)
 		seen.fade.written = a_now;
 		seen.shownFade = a_now;
 	}

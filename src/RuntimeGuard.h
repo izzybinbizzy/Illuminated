@@ -1,4 +1,4 @@
-// RuntimeGuard.h - shared word for word by our SKSE plugins (master: Soul Gem Hub's src\, as DevBenchGlue.h is Dynamic Wards').
+// RuntimeGuard.h - shared word for word by our SKSE plugins (master: Tools\Shared Plugin Code).
 // Copyright (C) 2026 izzydoingit. GPL-3.0-or-later, as the plugin that carries it.
 //
 // A DLL built for Skyrim SE / AE that Skyrim VR loads - or the VR build that SE / AE loads - reads the other game's addresses and
@@ -9,6 +9,12 @@
 #pragma once
 
 #include "REX/W32/USER32.h"
+#include "SKSE/SKSE.h"
+
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
 
 namespace RuntimeGuard
 {

@@ -206,8 +206,9 @@ namespace LightKit
 		return dh ? dh->GetFormArray<T>() : none;
 	}
 
-	// A 5-byte relative call (opcode E8) is at a_address - checked before a call site inside a game function is wrapped;
-	// when another plugin has rewritten the site, it is left alone and the caller says so in the log.
+	// A 5-byte relative call (opcode E8) is at a_address - checked before a call site inside a game function is wrapped. A site
+	// rewritten into anything but a call is left alone and the caller says so in the log; a call another plugin pointed at its own
+	// code is still a call, and write_call chains to it (its target is the original our thunk calls), so both run.
 	[[nodiscard]] inline bool IsCallAt(std::uintptr_t a_address) noexcept
 	{
 		std::uint8_t opcode = 0;
@@ -217,25 +218,31 @@ namespace LightKit
 
 	namespace Detail
 	{
-		// a shape under it the game draws: nothing culled on the way, and a particle system only while it holds live particles
+		// a shape under it the game draws: nothing culled on the way, and a particle system only while it holds live particles. A
+		// model deeper than the search's bound is not searched to its end: counted as drawn, so a search cut short never puts a light out
 		[[nodiscard]] inline bool ShapeDraws(RE::NiAVObject* a_object, std::size_t a_depth)
 		{
-			if (!a_object || a_object->GetAppCulled() || a_depth > 32) {
-				return false;
-			}
-			if (auto* node = a_object->AsNode()) {
-				for (const auto& child : node->GetChildren()) {
-					if (ShapeDraws(child.get(), a_depth + 1)) {
-						return true;
-					}
-				}
+			if (!a_object || a_object->GetAppCulled()) {
 				return false;
 			}
 			if (auto* particles = a_object->AsParticlesGeom()) {
 				const auto& data = particles->GetParticlesRuntimeData().particleData;
 				return data && data->GetActiveVertexCount() > 0;
 			}
-			return a_object->AsGeometry() != nullptr;
+			auto* node = a_object->AsNode();
+			if (!node) {
+				return a_object->AsGeometry() != nullptr;
+			}
+			// the bound cuts only a descent: the object at it was judged above like any other
+			if (a_depth >= 32) {
+				return true;
+			}
+			for (const auto& child : node->GetChildren()) {
+				if (ShapeDraws(child.get(), a_depth + 1)) {
+					return true;
+				}
+			}
+			return false;
 		}
 	}
 
@@ -244,11 +251,20 @@ namespace LightKit
 	// root's flags alone say nothing.
 	[[nodiscard]] inline bool ArtSeen(RE::NiAVObject* a_3d)
 	{
+		if (!a_3d || a_3d->GetAppCulled()) {
+			return false;
+		}
 		std::size_t depth = 0;
-		for (const auto* up = a_3d ? a_3d->parent : nullptr; up && depth < 64; up = up->parent, ++depth) {
+		const auto* up = a_3d->parent;
+		// a chain past the bound (deeper than any skeleton, or a broken one) is counted as shown, as ShapeDraws counts a cut search:
+		// a look cut short never puts a light out
+		for (; up && depth < 256; up = up->parent, ++depth) {
 			if (up->GetAppCulled()) {
 				return false;
 			}
+		}
+		if (up) {
+			return true;
 		}
 		return Detail::ShapeDraws(a_3d, 0);
 	}
@@ -463,18 +479,18 @@ namespace LightKit
 	}
 
 	// Off the scene by its NiLight, the engine's own removal: a light Open Shaders' Promote made a shadow caster stays when removed
-	// by its BSLight. One still in the add queue, which the lookup by NiLight does not search, goes by its BSLight. Main thread.
+	// by its BSLight. One still in the add queue, which the lookup by NiLight does not search, goes by its BSLight. Main thread. The
+	// scene's light-queue lock is held over the look and the removal: every writer of the scene's lists takes it first (AddLight, the
+	// light pass, the queue processing - Signatures 106326 +0x94, 106335 +0x29, 106336), it is reentrant, so the removal takes it again
+	// on this thread, and no other thread moves the light from the queue into a list between the two
 	inline void TakeOff(RE::ShadowSceneNode* a_scene, const RE::NiPointer<RE::BSLight>& a_bs)
 	{
 		if (!a_scene || !a_bs) {
 			return;
 		}
-		bool queued = false;
-		{
-			auto&                     data = a_scene->GetRuntimeData();
-			const RE::BSSpinLockGuard guard(data.lightQueueLock);
-			queued = std::ranges::any_of(data.lightQueueAdd, [&](const RE::NiPointer<RE::BSLight>& a_one) { return a_one.get() == a_bs.get(); });
-		}
+		auto&                     data = a_scene->GetRuntimeData();
+		const RE::BSSpinLockGuard guard(data.lightQueueLock);
+		const bool                queued = std::ranges::any_of(data.lightQueueAdd, [&](const RE::NiPointer<RE::BSLight>& a_one) { return a_one.get() == a_bs.get(); });
 		if (auto* light = a_bs->light.get(); light && !queued) {
 			a_scene->RemoveLight(light);
 		} else {
@@ -537,7 +553,8 @@ namespace LightKit
 				const auto isFleshFx = [](const RE::TESFile* a_file) { return a_file && SameText(a_file->GetFilename(), kPlugin); };
 				const bool edited = files && std::ranges::any_of(*files, isFleshFx);
 				bool       wins = isFleshFx(last);
-				for (std::uint32_t i = 0; !wins && last && last->masterPtrs && i < last->masterCount; ++i) {
+				// a patch counts only when FleshFX itself edits this shader too: FleshFX.esp as a master for some other record is no proof
+				for (std::uint32_t i = 0; !wins && edited && last && last->masterPtrs && i < last->masterCount; ++i) {
 					wins = isFleshFx(last->masterPtrs[i]);
 				}
 				const auto& rim = shader->data.edgeEffectColor;
@@ -587,10 +604,11 @@ namespace LightKit
 			const auto known = read.find(Lower(a_model));
 			return known != read.end() ? known->second : std::nullopt;
 		}
-		const auto [it, added] = read.try_emplace(Lower(a_model));
-		if (!added) {
-			return it->second;
+		auto key = Lower(a_model);
+		if (const auto known = read.find(key); known != read.end()) {
+			return known->second;
 		}
+		// cached only once the lookup has finished: a load or a read that fails part way is tried again next time
 		RE::NiPointer<RE::NiNode> root;
 		if (RE::BSModelDB::Demand(a_model, root, RE::BSModelDB::DBTraits::ArgsType{}) != RE::BSResource::ErrorCode::kNone || !root) {
 			return std::nullopt;
@@ -603,10 +621,12 @@ namespace LightKit
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
+		std::optional<RE::Color> color;
 		if (const auto rgb = ChromaMean(layers)) {
-			it->second = RE::Color((*rgb)[0], (*rgb)[1], (*rgb)[2], 0);
+			color = RE::Color((*rgb)[0], (*rgb)[1], (*rgb)[2], 0);
 		}
-		return it->second;
+		read.emplace(std::move(key), color);
+		return color;
 	}
 
 	// which pulse shape a spell's light takes under Realistic, read off its magic effect, so a spell nobody patched gets one too

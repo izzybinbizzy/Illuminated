@@ -67,10 +67,12 @@ namespace AdvancedLayout
 	// never changes on the next start; a count with no point
 	[[nodiscard]] inline std::string Number(float a_v, bool a_whole)
 	{
+		std::array<char, 64> buf{};
 		if (a_whole) {
-			return std::to_string(std::lround(a_v));
+			// fixed with no point: a whole value past a 32-bit long (3000000000) is written as it is
+			const auto [end, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), std::round(a_v), std::chars_format::fixed, 0);
+			return ec == std::errc{} ? std::string(buf.data(), end) : std::string("0");
 		}
-		std::array<char, 32> buf{};
 		const auto [end, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), a_v);
 		return ec == std::errc{} ? std::string(buf.data(), end) : std::string("0");
 	}
@@ -124,17 +126,26 @@ namespace AdvancedLayout
 	}
 
 	// the whole file. a_version is the file version a reader checks (it sits on the title line)
-	[[nodiscard]] inline std::string Render(std::string_view a_mod, std::string_view a_customName, int a_version, const std::vector<Row>& a_rows)
+	// a_resetNote: the mod's own lines under TO RESET A VALUE (its presets), each line as it is shown; none for most mods
+	// a_liveReload: the mod's menu can read the file again while the game runs - the header then says the start's read is the automatic one
+	[[nodiscard]] inline std::string Render(std::string_view a_mod, std::string_view a_customName, int a_version, const std::vector<Row>& a_rows,
+		std::string_view a_resetNote = {}, bool a_liveReload = false)
 	{
 		const std::string  bar = "; " + std::string(kWidth - 2, '=');
 		const std::string  rule = "; " + std::string(kWidth - 2, '-');
 		std::ostringstream t;
+		t.exceptions(std::ios::badbit);  // a lack of memory throws, never a part of the file taken for the whole
 		t << bar << "\n"
 		  << ";  " << a_mod << " - Advanced Settings (file version " << a_version << ")\n"
-		  << bar << "\n"
-		  << ";  Fine values the in-game menu does not show. The game reads this file once,\n"
-		  << ";  when it starts.\n"
-		  << ";\n"
+		  << bar << "\n";
+		if (a_liveReload) {
+			t << ";  Fine values the in-game menu does not show. The game reads this file by\n"
+			  << ";  itself when it starts; the menu can read it again during play.\n";
+		} else {
+			t << ";  Fine values the in-game menu does not show. The game reads this file once,\n"
+			  << ";  when it starts.\n";
+		}
+		t << ";\n"
 		  << ";  TO CHANGE A VALUE: change the number after the = and save, then start the\n"
 		  << ";  game. The note above each value says what it does; its default and allowed\n"
 		  << ";  range are written beside it. A value outside its range is held at the\n"
@@ -142,8 +153,17 @@ namespace AdvancedLayout
 		  << ";\n"
 		  << ";  TO RESET A VALUE: delete its line, or the whole file, and the default\n"
 		  << ";  comes back - unless the Custom file (below) sets it: take the line out\n"
-		  << ";  there too.\n"
-		  << ";\n"
+		  << ";  there too.\n";
+		for (std::string_view note = a_resetNote; !note.empty();) {
+			const auto cut = note.find('\n');
+			auto       line = note.substr(0, cut);
+			if (cut != std::string_view::npos && line.ends_with('\r')) {
+				line.remove_suffix(1);  // a line end written as CR LF is one line end
+			}
+			t << ";  " << line << "\n";
+			note = cut == std::string_view::npos ? std::string_view{} : note.substr(cut + 1);
+		}
+		t << ";\n"
 		  << ";  TO KEEP CHANGES THROUGH UPDATES: an update replaces this file. Put\n"
 		  << ";  only the changed lines, under their [Section], in a file of their own\n"
 		  << ";  beside this one:\n"

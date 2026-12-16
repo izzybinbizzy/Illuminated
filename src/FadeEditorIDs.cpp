@@ -7,7 +7,7 @@
 // holds only the names of our in-memory copies (RememberEditorID); after the data has loaded ForgetPassEditorIDs() lets go of
 // those the passes needed. Tweaks is asked through the shared Po3Tweaks.h (our mods' one way), judged once at data load
 // (Po3Tweaks::Judge, FadeMain.cpp): the game naming its own forms (Native EditorID Fix) counts too; with neither, the log says so
-// and one box names Tweaks. EditorID() hands out a copy.
+// and its error line names Tweaks. EditorID() hands out a copy.
 // Credit: powerofthree (his Tweaks; his yes to all of his work, shipping topic sp.3).
 
 #include "Fade.h"

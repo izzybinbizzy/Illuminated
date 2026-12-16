@@ -9,7 +9,8 @@
 // the carrier takes the light of her lit lights of that hand (her casting light, the mod's own hand lights, its ground twin and,
 // while the hand holds a staff, the staff's lights): their fades added, their colors mixed by fade, the largest radius, the
 // cutoff of the farthest reach, at the middle of the hand's glowing art. Those lights are dark and hidden for the frame, so she
-// lights as before and casts one shadow per carrier. Two lit hands share one carrier between them only in the Anchored style.
+// lights as before and casts one shadow per carrier. Two lit hands share one carrier between them, as strong as both light the
+// ground: one shadow of her, never two beside each other.
 // Hung on the bone, the carrier moves with the hand in the scene's own update.
 // That update moves it with the one bone it hangs on, while its place was worked out from her lights' places of the frame before:
 // at the engine's shadow step (BSShadowLight::UpdateCamera, slot 0x10 of the omni shadow light, Signatures 108625 / 1.5.97 101622),
@@ -22,8 +23,11 @@
 // at the shadow step to where they hang now. The
 // engine tests three omni shadow lights a frame (Signatures row 79), so a light per spell light would take every slot: one shadow
 // for the spells, never more. It looks only while her hands are out or she is in combat.
-// A hand carrier's shadow leaves her own hands and forearms out (HandsOut, at the light's shadow walk): a flame in her hand is wider
-// than the hand holding it and throws no shadow of it, a point light that close throws it many times its size. Not on VR.
+// Where the shader mod casts the mod's lights itself (Mod::castByShaders) each light keeps its own shadow, and only what stands side
+// by side is carried: her two lit hands, both hands' sprays, and the lights of their impacts (a fourth carrier).
+// A hand carrier's shadow leaves out the arm that holds it, from the elbow down, in any sleeve (ArmOut, at the light's shadow maps):
+// a flame in her hand is as wide as that arm and throws no shadow of it, a point light that close throws it many times its size. A
+// glow on a body leaves that body out (ShadowCut.h). Not on VR.
 // Every value written to her lights here is taken back at the start of the next player update (TakeBack), before any other pass
 // writes them: a writer that keeps its own last value (the fading module, the sliders, a steady light nobody rewrites) finds that
 // value, never ours. A value someone else wrote since ours is theirs and stays. Main thread only.
@@ -34,6 +38,7 @@
 
 #include "CreatureSpells.h"
 #include "LightKit.h"
+#include "ShadowCut.h"
 
 #include <algorithm>
 #include <array>
@@ -42,15 +47,19 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace HandMerge
 {
-	// [0] the left hand's carrier, [1] the right hand's, [2] the spell carrier
-	inline constexpr std::size_t kCarriers = 3;
+	// [0] the left hand's carrier, [1] the right hand's (and both hands' one), [2] the spell carrier, [3] the one for the lights two spells
+	// leave where they land, only where the shader mod casts (Mod::castByShaders)
+	inline constexpr std::size_t kCarriers = 4;
 
 	// the kinds of spell light a mod's spellKind answers with (0: no spell light of that mod); each is one tick on the Shadows page
 	inline constexpr std::uint32_t kStreams = 1;     // sprays, streams and bolts: a projectile's lights
@@ -65,6 +74,8 @@ namespace HandMerge
 		float                           ownFade{ 0.0f };
 		float                           ownRadius{ 0.0f };
 		bool                            ownCulled{ false };
+		const RE::TESObjectREFR*        owner{ nullptr };  // the reference it hangs under, compared only (Lend)
+		std::uint32_t                   lent{ 0 };         // the Lend that gave it its own values back, 0 for none
 	};
 
 	// the radius Light Limit Fix writes over an inverse-square light it draws at fade 0 (its CalculateRadius floor, in every
@@ -94,17 +105,21 @@ namespace HandMerge
 		RE::NiPoint3                                 written{};  // its world place after the last shift; nowhere until shifted
 		RE::NiPoint3                                 boundWritten{};
 		std::array<RE::NiPointer<RE::NiAVObject>, 2> palms;  // the magic node of each hand it carries (Detail::PalmPoint)
-		std::array<RE::NiPointer<RE::NiAVObject>, 2> cut;    // her own hands' and forearms' parts its shadow leaves out (Detail::HandsOut)
+		RE::NiPointer<RE::NiAVObject>                cut;    // the glowing body its shadow leaves out (the spell carrier, ShadowCut.h)
 		bool                                         merged{ false };
 	};
 
-	// the Anchored shadow style: her hands' one shadow is drawn from one place before her chest, so moving her arms never
-	// reshapes her whole silhouette; the light still hangs at her hands. Off: the Dynamic style, a shadow from each hand's light
+	// the Anchored shadow style: her hands' shadow is drawn from one place before her chest, so moving her arms never
+	// reshapes her whole silhouette; the light still hangs at her hands. Off: the Dynamic style, drawn from where her hands hold the light
 	inline std::atomic<bool> gAnchored{ false };
 
 	// the lighting draws inverse square (each mod's InverseSquare, set before each Carry): only then are a light's first two runtime
 	// words Light Limit Fix's flag and cutoff; on Vanilla and ENB they are its ambient color, whose red can carry the flag's bit
 	inline std::atomic<bool> gInverseSquare{ false };
+
+	// where the shader mod casts the mod's glows on people itself, each a shadow light: whether a light is such a glow. Asked at every omni
+	// shadow light's walk, so its cheapest test comes first; set at data load, null for none
+	inline bool (*gBodyGlow)(RE::NiPointLight*){ nullptr };
 
 	// the Anchored style's place in her third-person root's frame: before her chest and out past her hands, so no part of her arms
 	// stands close to it (at 40 out her forearms threw a magnified shadow onto the floor in front of her; at 60 none)
@@ -128,8 +143,7 @@ namespace HandMerge
 		std::atomic<float>         lastGap{ -1.0f };
 		std::atomic<float>         worstGap{ -1.0f };
 		std::atomic<float>         lastSeam{ -1.0f };  // degrees from the bone's front axis to her body before the turn; 90 = on the seam
-		std::atomic<std::uint32_t> cuts{ 0 };          // shadow walks that left her hands (or a glowing body) out
-		std::atomic<std::uint32_t> lastRoots{ 0 };     // how many roots the last such walk started from
+		std::atomic<std::uint32_t> folds{ 0 };         // shadow maps drawn with the arm that holds the light folded at the elbow
 	};
 	inline StepReading gReading;
 
@@ -163,9 +177,7 @@ namespace HandMerge
 		for (auto& palm : a_aim.palms) {
 			palm.reset();
 		}
-		for (auto& part : a_aim.cut) {
-			part.reset();
-		}
+		a_aim.cut.reset();
 		a_aim.merged = false;
 	}
 
@@ -208,8 +220,8 @@ namespace HandMerge
 			if (rt.radius.x == kDarkRadius && it->ownRadius != kDarkRadius) {
 				rt.radius.x = it->ownRadius;
 			}
-			// shown again whatever wrote it since: nothing hides a darkened light before this call (Light Placer culls only in the
-			// caster update, inside the player update after it; a pass of ours that runs between takes the carry back first)
+			// shown again whatever wrote it since: what hides it for good does so inside a Lend, which keeps that state, or in the caster
+			// update, inside the player update after this; a pass of ours that runs between takes the carry back first
 			if (it->light->GetAppCulled()) {
 				it->light->SetAppCulled(it->ownCulled);
 			}
@@ -219,7 +231,7 @@ namespace HandMerge
 		Disarm();
 	}
 
-	// a light whose values this frame's carry wrote: the fading module and Lights by Item leave it until TakeBack gives them back.
+	// a light whose values this frame's carry wrote: the fading module and Lights by Item leave it until TakeBack (or a Lend) gives them back.
 	// An effect update may ask from another thread: the list is read in a turn, as Carry and TakeBack write it
 	[[nodiscard]] inline bool Holds(const RE::NiLight* a_light)
 	{
@@ -227,8 +239,73 @@ namespace HandMerge
 			return false;
 		}
 		const auto turn = LightKit::Turn();
-		return std::ranges::any_of(gWritten, [a_light](const Written& a_w) { return a_w.light.get() == a_light; });
+		return std::ranges::any_of(gWritten, [a_light](const Written& a_w) { return a_w.lent == 0 && a_w.light.get() == a_light; });
 	}
+
+	// Light Placer writes the lights it hung in the updates of what they hang on (an effect, an explosion, a hazard, a cell's objects)
+	// and passes over a light it finds hidden: a light held dark would keep the strength, the flicker and the shown state it was
+	// taken with. So such an update runs inside a Lend: the lights held under a_owner (every one when it is null, and one with no
+	// reference above it always) have their own values back for it, and what they hold after it is what TakeBack gives them and the
+	// next carry takes. Idle: one atomic word
+	class Lend
+	{
+	public:
+		explicit Lend(const RE::TESObjectREFR* a_owner)
+		{
+			if (!gHolding.load(std::memory_order_acquire)) {
+				return;
+			}
+			static std::atomic<std::uint32_t> count{ 0 };
+			const auto                        turn = LightKit::Turn();
+			for (auto& held : gWritten) {
+				if (held.lent != 0 || (a_owner && held.owner && held.owner != a_owner)) {
+					continue;
+				}
+				while (id_ == 0) {
+					id_ = count.fetch_add(1, std::memory_order_relaxed) + 1;
+				}
+				auto& rt = held.light->GetLightRuntimeData();
+				if (rt.fade == 0.0f) {
+					rt.fade = held.ownFade;
+				}
+				if (rt.radius.x == kDarkRadius) {
+					rt.radius.x = held.ownRadius;
+				}
+				if (held.light->GetAppCulled() != held.ownCulled) {
+					held.light->SetAppCulled(held.ownCulled);
+				}
+				held.lent = id_;
+			}
+		}
+
+		~Lend()
+		{
+			if (id_ == 0) {
+				return;
+			}
+			const auto turn = LightKit::Turn();
+			for (auto& held : gWritten) {
+				if (held.lent != id_) {
+					continue;
+				}
+				auto& rt = held.light->GetLightRuntimeData();
+				held.ownFade = rt.fade;
+				held.ownRadius = rt.radius.x;
+				held.ownCulled = held.light->GetAppCulled();
+				held.lent = 0;
+				rt.fade = 0.0f;
+				held.light->SetAppCulled(true);
+			}
+		}
+
+		Lend(const Lend&) = delete;
+		Lend(Lend&&) = delete;
+		Lend& operator=(const Lend&) = delete;
+		Lend& operator=(Lend&&) = delete;
+
+	private:
+		std::uint32_t id_{ 0 };
+	};
 
 	// what one mod tells the carry: the carriers' name, and which lights besides her casting lights are that mod's own lights
 	struct Mod
@@ -237,6 +314,9 @@ namespace HandMerge
 		bool (*ours)(RE::NiPointLight*){ nullptr };
 		void (*mark)(RE::NiPointLight*){ nullptr };                // a carrier just made, marked as the mod marks a light of its own; may be null
 		std::uint32_t (*spellKind)(RE::NiPointLight*){ nullptr };  // a light's kind bits above, 0 when it is no spell light of the mod
+		bool (*castsOwn)(RE::NiPointLight*){ nullptr };            // the light casts its own shadow (a shadow light of the scene): carried only with another
+		bool castByShaders{ false };                               // the shader mod casts the mod's lights itself: only lights side by side are joined
+		bool onlyJoined{ false };                                  // a hand alone is left to the shader mod, its plain lights too
 	};
 
 	// the reference a_object belongs to: the first of it and its parents that carries one
@@ -320,6 +400,7 @@ namespace HandMerge
 		{
 			std::vector<RE::NiPointLight*>  lights;
 			float                           total{ 0.0f };
+			float                           shown{ 0.0f };     // the strength its carrier takes where that is not the sum (Gather); 0: the sum
 			float                           farthest{ 0.0f };  // the farthest reach of its lights (an inverse-square one's: LightMath.h DrawnReach)
 			RE::NiColor                     mixed{};
 			RE::NiPoint3                    radius{};
@@ -328,7 +409,7 @@ namespace HandMerge
 			RE::NiLight::LIGHT_RUNTIME_DATA base{};  // the strongest light's values: its words and ambient as its route wrote them
 		};
 
-		// [0] the left hand bone's, [1] the right's, [2] the spell carrier on her third-person root; main thread only
+		// [0] the left hand bone's, [1] the right's, [2] and [3] the spell carriers on her third-person root; main thread only
 		inline std::array<Carrier, kCarriers> gCarriers;
 		// a carrier that carried nothing this long goes out of the scene (kept that long, dark and hidden, so a flicker to nothing or
 		// a quick swap of spells does not take it off and add it again)
@@ -363,6 +444,7 @@ namespace HandMerge
 		{
 			a_hand.lights.clear();
 			a_hand.total = 0.0f;
+			a_hand.shown = 0.0f;
 			a_hand.farthest = 0.0f;
 			a_hand.mixed = RE::NiColor{};
 			a_hand.radius = {};
@@ -386,6 +468,20 @@ namespace HandMerge
 			const auto& rt = a_light->GetLightRuntimeData();
 			return IslOn(a_light) ? LightKit::DrawnReach(rt.fade, LightKit::Isl::DrawnCutoff(LightKit::Isl::Cutoff(a_light)), rt.radius.z) :
 			                        rt.radius.x;
+		}
+
+		// the light a ground point gets from a light of a_fade and a_reach a_away from it, a_height above it (BeamRow.h's measure)
+		// An inverse-square light (a_isl, of a_size) falls off as its shader draws it (LightMath.h)
+		[[nodiscard]] inline float GroundOf(float a_fade, float a_reach, float a_away, float a_height, bool a_isl, float a_size) noexcept
+		{
+			if (a_away >= a_reach || a_away <= 0.0f) {
+				return 0.0f;
+			}
+			if (a_isl) {
+				return LightKit::kK * a_fade / (a_away * a_away + LightKit::kReachOffset * a_size * a_size) * a_height / a_away;
+			}
+			const float f = 1.0f - a_away / a_reach;
+			return a_fade * f * f * a_height / a_away;
 		}
 
 		// a light that reaches no farther than one unit lights nothing: no member, so it neither places a carrier nor counts as a
@@ -497,14 +593,14 @@ namespace HandMerge
 			}
 			auto& rt = light->GetLightRuntimeData();
 			rt = a_hand.base;
-			rt.fade = a_hand.total;
+			rt.fade = a_hand.shown > 0.0f ? a_hand.shown : a_hand.total;
 			rt.diffuse = RE::NiColor{ a_hand.mixed.red / a_hand.total, a_hand.mixed.green / a_hand.total, a_hand.mixed.blue / a_hand.total };
 			rt.radius = a_hand.radius;
-			// the cutoff that gives the summed fade the farthest reach at the largest size, with the shader's own size term that Add measured
+			// the cutoff that gives the fade written above the farthest reach at the largest size, with the shader's own size term that Add measured
 			// each member with; written as it is: Light Limit Fix reads a light's runtime cutoff unclamped and takes exactly 1 for "the
 			// default", so the carry steps off 1 and keeps it above 0
 			if (IslOn(light) && a_hand.farthest > 0.0f) {
-				float cutoff = LightKit::kK * a_hand.total / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
+				float cutoff = LightKit::kK * rt.fade / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
 				if (cutoff == 1.0f) {
 					cutoff = std::nextafter(1.0f, 0.0f);
 				}
@@ -563,7 +659,7 @@ namespace HandMerge
 		{
 			for (auto* light : a_hand.lights) {
 				auto& rt = light->GetLightRuntimeData();
-				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled() });
+				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .owner = OwnerByParents(light), .lent = 0 });
 				rt.fade = 0.0f;
 				light->SetAppCulled(true);
 			}
@@ -616,9 +712,9 @@ namespace HandMerge
 
 		// what the shadow step needs to move a carrier again: its lights with their fades, read before Darken (in the caller's turn).
 		// a_left / a_right: the hands it carries, null for a hand it does not; a_palms: each hand's magic node in the view she is seen in;
-		// a_cut: the parts of a body its shadow leaves out (the spell carrier: a glowing body, Detail::GlowBody)
+		// a_cut: the glowing body its shadow leaves out (the spell carrier, Detail::GlowBody)
 		inline void Keep(std::size_t a_index, const Carrier& a_carrier, const Hand* a_left, const Hand* a_right, RE::NiAVObject* a_body, RE::NiAVObject* a_torso,
-			const std::array<RE::NiAVObject*, 2>& a_palms, const std::array<RE::NiAVObject*, 2>& a_cut)
+			const std::array<RE::NiAVObject*, 2>& a_palms, RE::NiAVObject* a_cut)
 		{
 			auto&                            aim = gAimed[a_index];
 			const std::array<const Hand*, 2> sides{ a_left, a_right };
@@ -636,8 +732,7 @@ namespace HandMerge
 			aim.bone = a_carrier.bone;
 			aim.body.reset(a_body);
 			aim.torso.reset(a_torso);
-			aim.cut[0].reset(a_cut[0]);
-			aim.cut[1].reset(a_cut[1]);
+			aim.cut.reset(a_cut);
 			aim.carried = a_carrier.light->local.translate;
 			aim.written = Nowhere();
 			aim.boundWritten = Nowhere();
@@ -678,6 +773,34 @@ namespace HandMerge
 			}
 			a_out = (pelvis->world.translate + neck->world.translate) * 0.5f;
 			return true;
+		}
+
+		// the one light of both her hands stands straight out in front of her, at least this far from her body's line: clear of her clothes
+		inline constexpr float kFrontClear = 34.0f;
+
+		// a_point, the middle of her two hands, brought out in front of her. It stands close to her body's line, where the nearest way out
+		// turns from one side of her to the other as her arms sway, and her shadow with it. The line runs on below her hips and above her neck
+		[[nodiscard]] inline RE::NiPoint3 OutInFront(RE::NiAVObject* a_body, const RE::NiPoint3& a_point)
+		{
+			static const RE::BSFixedString pelvisName{ "NPC Pelvis [Pelv]" };
+			static const RE::BSFixedString neckName{ "NPC Neck [Neck]" };
+			const auto*                    pelvis = a_body ? a_body->GetObjectByName(pelvisName) : nullptr;
+			const auto*                    neck = a_body ? a_body->GetObjectByName(neckName) : nullptr;
+			if (!pelvis || !neck) {
+				return a_point;
+			}
+			const auto&  r = a_body->world.rotate;
+			RE::NiPoint3 front{ r.entry[0][1], r.entry[1][1], 0.0f };
+			const auto&  low = pelvis->world.translate;
+			const auto&  high = neck->world.translate;
+			if (high.z <= low.z || front.Unitize() < 0.001f) {
+				return a_point;
+			}
+			const RE::NiPoint3 line = low + (high - low) * std::clamp((a_point.z - low.z) / (high.z - low.z), 0.0f, 1.0f);
+			const RE::NiPoint3 off{ a_point.x - line.x, a_point.y - line.y, 0.0f };
+			const RE::NiPoint3 side = off - front * off.Dot(front);
+			const float        ahead = std::sqrt(std::max(kFrontClear * kFrontClear - side.SqrLength(), 0.0f));
+			return off.SqrLength() >= kFrontClear * kFrontClear ? a_point : a_point - off + side + front * ahead;
 		}
 
 		// the carrier's world rotation with its front axis (the X column) from a_point to her body's middle: the game splits the omni
@@ -746,7 +869,7 @@ namespace HandMerge
 				}
 				RE::NiPoint3 point = aim.merged ? (middles[0] + middles[1]) * 0.5f : (found[0] ? middles[0] : middles[1]);
 				if (aim.body) {
-					point = LightKit::OutOfBody(aim.body.get(), point);
+					point = aim.merged ? OutInFront(aim.body.get(), point) : LightKit::OutOfBody(aim.body.get(), point);
 				}
 				const RE::NiPoint3 shift = point - aim.bone->world * aim.carried;
 				auto*              carrier = aim.carrier.get();
@@ -833,12 +956,24 @@ namespace HandMerge
 			}
 		}
 
+		// a light the game makes from a record in her hand is added with a depth bias of 0 (read in game; AddLight stores it as it is, Signatures
+		// 106326 +0x15B), and all that lies past such a light's stated radius then reads as in shadow: a spell in one hand lit a round patch of
+		// the floor and nothing past it. It gets the bias every light of ours is added with, before its maps are drawn
+		inline void GiveDepthBias(RE::BSShadowLight* a_light)
+		{
+			auto& bias = REL::Module::IsVR() ? a_light->GetVRRuntimeData().shadowBiasScale : a_light->GetRuntimeData().shadowBiasScale;
+			if (bias == 0.0f) {
+				bias = 1.0f;
+			}
+		}
+
 		// BSShadowLight::UpdateCamera on the omni shadow light: where a shadow light takes its node's place for its cameras. Idle: one
-		// relaxed word, then the game's own call
+		// float and one relaxed word, then the game's own call
 		struct ShadowStep
 		{
 			static bool thunk(RE::BSShadowParabolicLight* a_this, const RE::NiCamera* a_camera)
 			{
+				GiveDepthBias(a_this);
 				if (!gAimArmed.load(std::memory_order_relaxed)) {
 					return func(a_this, a_camera);
 				}
@@ -861,193 +996,219 @@ namespace HandMerge
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// HER HANDS OUT OF THEIR OWN FLAME'S SHADOW. A hand carrier stands about 4 from her hand and 13 from her forearm, so a point
-		// light there throws them onto the floor many times their size; a real flame, wider than her hand, throws none. The
-		// omni shadow light's walk (BSShadowLight::Accumulate, slot 9 - Signatures 108626 / 1.5.97 101623) starts from the light's own
-		// root list (sceneAccumArray) when it holds any, else from the fourth child of its scene's shadow scene node. For a hand
-		// carrier that list is given, for that one call, the same roots with only the branches down to her hands opened up: her hands'
-		// and forearms' parts left out, every other object pushed whole, so the rest of the scene and the rest of her body cast as
-		// before. The spell carrier of a glow on a body leaves that whole body out the same way (GlowBody). Method learned from the
-		// engine's own root list; main thread (the light's walk runs there - Signatures 107137)
-
-		// the parents of the parts left out, and the roots and saved list of the walk under way; main thread only, kept so a walk
-		// allocates nothing once they have grown
-		inline std::vector<const RE::NiAVObject*>         gChain;
-		inline std::vector<RE::NiAVObject*>               gRoots;
-		inline std::vector<RE::NiPointer<RE::NiAVObject>> gSavedRoots;
-
-		// the culling call a node makes when the walk reaches it (NiAVObject::OnVisible, slot 0x34)
-		[[nodiscard]] inline std::uintptr_t VisitOf(const RE::NiAVObject* a_object)
+		// HER ARM OUT OF ITS OWN FLAME'S SHADOW. A flame in her hand is about as wide as the arm that holds it and stands a hand's breadth
+		// from it, so the arm's shadow is washed out before it reaches the ground (the penumbra of a light of width L behind something at
+		// distance b is L (r - b) / b wide at r: for a flame 20 wide and a forearm 13 away, 118 at the floor). A point light has no
+		// width and throws that arm and its sleeve many times their size. A sleeve is part of a robe, so no part can be left out: for this
+		// light's own shadow maps the bones from the elbow down are drawn at the elbow, whatever she wears, and her body, her head, her
+		// legs and her other arm cast as before.
+		// How: the game makes a skin's matrices at its first draw of a frame from the world places of its bones (boneWorldTransforms) and
+		// binds them once for a run of draws of that skin (Signatures 77461, 108322 / 1.5.97 101335). Around BSShadowLight::Render
+		// (slot 0x0A, which draws at once, main thread) the arm's entries point at one place without size, the frame stamp is turned and
+		// the last bound skin forgotten, so the maps are drawn folded; then everything is as it was, the matrices included
+		struct Folded
 		{
-			return (*reinterpret_cast<const std::uintptr_t* const*>(a_object))[0x34];
+			RE::NiPointer<RE::NiSkinInstance>                             skin;
+			std::uint32_t                                                 frame{ 0 };
+			std::vector<std::byte>                                        now;
+			std::vector<std::byte>                                        before;
+			std::vector<std::pair<std::uint32_t, const RE::NiTransform*>> bones;
+		};
+
+		// main thread only, kept between frames so a fold allocates nothing once they have grown
+		inline std::vector<Folded> gFolded;
+		inline std::size_t         gFoldedNow{ 0 };
+		// a bone from the elbow down, with its arm (0 the left, 1 the right)
+		inline std::vector<std::pair<const RE::NiAVObject*, std::size_t>> gArm;
+		inline std::array<RE::NiTransform, 2>                             gElbow;
+		inline constexpr std::uint32_t                                    kNoFrame = 0xFFFFFFFF;  // a frame stamp no frame carries: made again at the next draw
+		inline constexpr std::ptrdiff_t                                   kBoundSkin = 0x2A00;    // the thread's last bound skin (Signatures 108322 +0x4D)
+
+		// the game builds whose skin code was read
+		[[nodiscard]] inline bool SkinCodeRead()
+		{
+			const auto version = REL::Module::get().version();
+			return !REL::Module::IsVR() &&
+			       (version == REL::Version{ 1, 5, 97, 0 } || version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 });
 		}
 
-		// a node of the chain whose own visit only visits its children, so handing the walk its children instead changes nothing:
-		// a plain node, a multibound node, and a fade node that is drawn (its visit takes its children only while its fade is above
-		// 0 - BSFadeNode::OnVisible, Signatures 105485 / 1.5.97 98848). Any other node goes to the walk whole
-		[[nodiscard]] inline bool Splittable(RE::NiAVObject* a_object)
+		inline void ForgetBoundSkin()
 		{
-			if (auto* fade = a_object->AsFadeNode()) {
-				return fade->GetRuntimeData().currentFade > 0.0f && a_object->fadeAmount != 0.0f;
+			if (auto* thread = reinterpret_cast<std::byte*>(RE::GetStaticTLSData())) {
+				*reinterpret_cast<const void**>(thread + kBoundSkin) = nullptr;
 			}
-			if (a_object->AsMultiBoundNode()) {
-				return true;
-			}
-			if (a_object->AsSwitchNode()) {
-				return false;
-			}
-			static const std::uintptr_t plain = [] {
-				REL::Relocation<std::uintptr_t> table{ RE::VTABLE_NiNode[0] };
-				return reinterpret_cast<const std::uintptr_t*>(table.address())[0x34];
-			}();
-			return VisitOf(a_object) == plain;
 		}
 
-		// a_object into gRoots, its branches down to a part opened up and the parts left out; true when a part was left out
-		[[nodiscard]] inline bool CutOut(RE::NiAVObject* a_object, const std::array<RE::NiAVObject*, 2>& a_parts)
+		inline void ArmBones(const RE::NiAVObject* a_object, std::size_t a_arm)
 		{
 			if (!a_object) {
-				return false;
-			}
-			if (a_object == a_parts[0] || a_object == a_parts[1]) {
-				return true;
-			}
-			auto* node = a_object->AsNode();
-			if (!node || std::ranges::find(gChain, a_object) == gChain.end() || a_object->GetAppCulled() || !Splittable(a_object)) {
-				gRoots.push_back(a_object);
-				return false;
-			}
-			bool cut = false;
-			for (const auto& child : node->GetChildren()) {
-				if (CutOut(child.get(), a_parts)) {
-					cut = true;
-				}
-			}
-			return cut;
-		}
-
-		// the light's root list given the roots without her hands; a_swapped is set the moment the list is changed
-		inline void Leave(RE::BSShadowLight* a_light, bool& a_swapped)
-		{
-			gChain.clear();
-			gRoots.clear();
-			gSavedRoots.clear();
-			std::array<RE::NiPointer<RE::NiAVObject>, 2> parts;
-			{
-				const auto  turn = LightKit::Turn();
-				const auto* light = static_cast<const RE::BSLight*>(a_light);
-				for (std::size_t k = 0; k < kCarriers; ++k) {
-					if (gAimAt[k].load(std::memory_order_relaxed) == light) {
-						parts = gAimed[k].cut;
-					}
-				}
-			}
-			if (!parts[0] && !parts[1]) {
 				return;
 			}
-			for (const auto& part : parts) {
-				for (const auto* at = part ? part->parent : nullptr; at; at = at->parent) {
-					if (std::ranges::find(gChain, at) == gChain.end()) {
-						gChain.push_back(at);
-					}
+			gArm.emplace_back(a_object, a_arm);
+			if (const auto* node = const_cast<RE::NiAVObject*>(a_object)->AsNode()) {
+				for (const auto& child : node->GetChildren()) {
+					ArmBones(child.get(), a_arm);
 				}
 			}
-			auto& data = a_light->GetRuntimeData();
-			for (const auto& root : data.sceneAccumArray) {
-				gSavedRoots.push_back(root);
-			}
-			const std::array<RE::NiAVObject*, 2> cut{ parts[0].get(), parts[1].get() };
-			bool                                 any = false;
-			if (gSavedRoots.empty()) {
-				// the engine's own root: the fourth child of the light's shadow scene node
-				const auto index = data.sceneGraphIndex;
-				auto*      scene = index < 4 ? RE::BSShaderManager::State::GetSingleton().shadowSceneNode[index] : nullptr;
-				if (!scene || scene->GetChildren().size() <= 3) {
-					return;
+		}
+
+		inline void Unfold()
+		{
+			for (std::size_t i = 0; i < gFoldedNow; ++i) {
+				auto& one = gFolded[i];
+				auto* skin = one.skin.get();
+				for (const auto& [bone, world] : one.bones) {
+					skin->boneWorldTransforms[bone] = world;
 				}
-				any = CutOut(scene->GetChildren()[3].get(), cut);
-			} else {
-				for (const auto& root : gSavedRoots) {
-					if (CutOut(root.get(), cut)) {
-						any = true;
-					}
+				// the matrices the main picture drew or will draw with, and the ones of the frame before: made anew when the game had none yet
+				const bool kept = !one.now.empty() && skin->boneMatrices && skin->prevBoneMatrices && skin->allocatedSize == one.now.size();
+				if (kept) {
+					std::memcpy(skin->boneMatrices, one.now.data(), one.now.size());
+					std::memcpy(skin->prevBoneMatrices, one.before.data(), one.before.size());
+				}
+				skin->frameID = kept ? one.frame : kNoFrame;
+				one.skin.reset();
+				one.bones.clear();
+			}
+			if (gFoldedNow != 0) {
+				ForgetBoundSkin();
+			}
+			gFoldedNow = 0;
+		}
+
+		// the bones of the arms that hold the light (a_arms: the left, the right), from the elbow down, drawn at their elbow from here to Unfold
+		inline void Fold(RE::NiAVObject* a_body, const std::array<bool, 2>& a_arms)
+		{
+			static const std::array<RE::BSFixedString, 2> forearms{ "NPC L Forearm [LLar]", "NPC R Forearm [RLar]" };
+			gArm.clear();
+			for (std::size_t arm = 0; arm < 2; ++arm) {
+				if (const auto* elbow = a_body && a_arms[arm] ? a_body->GetObjectByName(forearms[arm]) : nullptr) {
+					ArmBones(elbow, arm);
+					gElbow[arm] = elbow->world;
+					gElbow[arm].scale = 0.0f;
 				}
 			}
-			// an empty list would send the walk back to the whole scene, her hands with it; the saved roots are let go here, as
-			// PutBack lets them go after a swap, so no scene part is held past this walk
-			if (!any || gRoots.empty()) {
-				gSavedRoots.clear();
-				gRoots.clear();
-				gChain.clear();
+			if (gArm.empty()) {
 				return;
 			}
-			a_swapped = true;
-			data.sceneAccumArray.clear();
-			for (auto* root : gRoots) {
-				data.sceneAccumArray.push_back(RE::NiPointer<RE::NiAVObject>(root));
+			std::ranges::sort(gArm);
+			RE::BSVisit::TraverseScenegraphGeometries(a_body, [](RE::BSGeometry* a_geometry) {
+				auto& skin = a_geometry->GetGeometryRuntimeData().skinInstance;
+				if (!skin || !skin->skinData || !skin->bones || !skin->boneWorldTransforms) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				// two shapes may share one skin: folded once, so its own places are never taken for folded ones
+				for (std::size_t i = 0; i < gFoldedNow; ++i) {
+					if (gFolded[i].skin == skin) {
+						return RE::BSVisit::BSVisitControl::kContinue;
+					}
+				}
+				const auto count = skin->skinData->GetBoneCount();
+				Folded*    one = nullptr;
+				for (std::uint32_t i = 0; i < count; ++i) {
+					const auto* bone = static_cast<const RE::NiAVObject*>(skin->bones[i]);
+					const auto  at = std::ranges::lower_bound(gArm, bone, {}, &std::pair<const RE::NiAVObject*, std::size_t>::first);
+					if (!bone || at == gArm.end() || at->first != bone) {
+						continue;
+					}
+					if (!one) {
+						if (gFoldedNow == gFolded.size()) {
+							gFolded.emplace_back();
+						}
+						one = &gFolded[gFoldedNow];
+						const auto  size = skin->boneMatrices && skin->prevBoneMatrices ? skin->allocatedSize : 0;
+						const auto* now = static_cast<const std::byte*>(skin->boneMatrices);
+						const auto* before = static_cast<const std::byte*>(skin->prevBoneMatrices);
+						one->now.assign(now, now + size);
+						one->before.assign(before, before + size);
+						// counted from here: a copy that ran out of memory leaves this skin as it was
+						one->skin = skin;
+						one->frame = skin->frameID;
+						++gFoldedNow;
+						skin->frameID = kNoFrame;
+					}
+					one->bones.emplace_back(i, skin->boneWorldTransforms[i]);
+					skin->boneWorldTransforms[i] = &gElbow[at->second];
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			if (gFoldedNow != 0) {
+				ForgetBoundSkin();
+				gReading.folds.fetch_add(1, std::memory_order_relaxed);
 			}
-			gReading.cuts.fetch_add(1, std::memory_order_relaxed);
-			gReading.lastRoots.store(static_cast<std::uint32_t>(gRoots.size()), std::memory_order_relaxed);
 		}
 
-		// the light's root list as it was
-		inline void PutBack(RE::BSShadowLight* a_light)
+		// BSShadowLight::Render on the omni shadow light. Idle: one relaxed word, then the game's own call. The Anchored style draws from
+		// before her chest, clear of both arms, so it folds none
+		struct ArmOut
 		{
-			auto& list = a_light->GetRuntimeData().sceneAccumArray;
-			list.clear();
-			for (const auto& root : gSavedRoots) {
-				list.push_back(root);
-			}
-			gSavedRoots.clear();
-			gRoots.clear();
-			gChain.clear();
-		}
-
-		// BSShadowLight::Accumulate on the omni shadow light. Idle: one relaxed word, then the game's own call; a walk handed its own
-		// culling scene is left alone
-		struct HandsOut
-		{
-			static void thunk(RE::BSShadowLight* a_this, std::uint32_t& a_count, std::uint32_t a_channel, RE::NiAVObject* a_cullingScene)
+			static void thunk(RE::BSShadowLight* a_this, std::uint32_t& a_index)
 			{
-				if (!gAimArmed.load(std::memory_order_relaxed) || a_cullingScene) {
-					return func(a_this, a_count, a_channel, a_cullingScene);
+				if (!gAimArmed.load(std::memory_order_relaxed) || gAnchored.load(std::memory_order_relaxed)) {
+					return func(a_this, a_index);
 				}
 				const auto* light = static_cast<const RE::BSLight*>(a_this);
-				if (std::ranges::none_of(gAimAt, [light](const auto& a_at) { return a_at.load(std::memory_order_relaxed) == light; })) {
-					return func(a_this, a_count, a_channel, a_cullingScene);
+				for (std::size_t k = 0; k < 2; ++k) {
+					if (gAimAt[k].load(std::memory_order_relaxed) != light) {
+						continue;
+					}
+					LightKit::Guarded("her arm out of its flame's shadow", [k]() {
+						RE::NiPointer<RE::NiAVObject> body;
+						bool                          both = false;
+						{
+							const auto turn = LightKit::Turn();
+							body = gAimed[k].torso;
+							both = gAimed[k].merged;
+						}
+						Fold(body.get(), { both || k == 0, both || k == 1 });
+					});
+					func(a_this, a_index);
+					LightKit::Guarded("her arm back", []() { Unfold(); });
+					return;
 				}
-				bool swapped = false;
-				LightKit::Guarded("her hands out of their shadow", [a_this, &swapped]() { Leave(a_this, swapped); });
-				func(a_this, a_count, a_channel, a_cullingScene);
-				if (swapped) {
-					LightKit::Guarded("her hands back in the shadow walk", [a_this]() { PutBack(a_this); });
-				}
+				func(a_this, a_index);
 			}
 
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// the parts of her third-person body a hand carrier's shadow leaves out: her hands' and her forearms' armor or skin, each
-		// only when it is a part of its own (a robe or a body that takes the hands' slot too would take her whole body out)
-		[[nodiscard]] inline std::array<RE::NiAVObject*, 2> HandParts(RE::PlayerCharacter* a_player)
+		// how bright the ground under a_point is from a_hand's lights where each really hangs: the game's smooth falloff and the ground's
+		// cosine (BeamRow.h Ground, the measure a stream's row is laid by)
+		[[nodiscard]] inline float GroundUnder(const Hand& a_hand, const RE::NiPoint3& a_point, float a_floor)
 		{
-			std::array<RE::NiAVObject*, 2> parts{};
-			const auto&                    biped = a_player->GetBiped(false);
-			if (!biped) {
-				return parts;
+			float total = 0.0f;
+			for (auto* light : a_hand.lights) {
+				const auto& at = light->world.translate;
+				const float height = std::max(at.z - a_floor, 1.0f);
+				const float x = at.x - a_point.x, y = at.y - a_point.y;
+				const auto& rt = light->GetLightRuntimeData();
+				total += GroundOf(rt.fade, ReachOf(light), std::sqrt(x * x + y * y + height * height), height, IslOn(light), rt.radius.z);
 			}
-			const auto&                                          objects = biped->objects;
-			const auto&                                          body = objects[RE::BIPED_OBJECTS::kBody];
-			const std::array<RE::BIPED_OBJECTS::BIPED_OBJECT, 2> slots{ RE::BIPED_OBJECTS::kHands, RE::BIPED_OBJECTS::kForearms };
-			for (std::size_t i = 0; i < 2; ++i) {
-				const auto& object = objects[slots[i]];
-				auto*       part = object.partClone.get();
-				if (!part || part == body.partClone.get() || (object.addon && object.addon == body.addon) || part == parts[0]) {
-					continue;
-				}
-				parts[i] = part;
+			return total;
+		}
+
+		// one carrier for a row of lights: its reach takes in half of how far they stand apart, and its strength is the one that lights the
+		// ground under it as the row does. The sum of the row's strengths at one place would be many times that and bleach the floor
+		inline void Gather(Hand& a_hand, const RE::NiPoint3& a_point, float a_floor)
+		{
+			if (a_hand.lights.size() < 2 || !a_hand.strongest) {
+				return;
 			}
-			return parts;
+			// the carrier is drawn as its strongest member is: an inverse-square one by its cutoff (Carry), a plain one by its radius
+			const bool isl = IslOn(a_hand.strongest);
+			float      reach = isl ? a_hand.farthest : a_hand.radius.x;
+			for (auto* light : a_hand.lights) {
+				const float own = isl ? ReachOf(light) : light->GetLightRuntimeData().radius.x;
+				reach = std::max(reach, own + 0.5f * light->world.translate.GetDistance(a_point));
+			}
+			const float height = std::max(a_point.z - a_floor, 1.0f);
+			const float row = GroundUnder(a_hand, a_point, a_floor);
+			const float one = GroundOf(1.0f, reach, height, height, isl, a_hand.radius.z);
+			if (row > 0.0f && one > 0.0f) {
+				a_hand.radius.x = std::max(a_hand.radius.x, reach);
+				a_hand.farthest = std::max(a_hand.farthest, reach);
+				a_hand.shown = std::clamp(row / one, a_hand.base.fade, a_hand.total);
+			}
 		}
 
 		[[nodiscard]] inline bool HoldsStaff(RE::PlayerCharacter* a_player, bool a_left)
@@ -1103,7 +1264,7 @@ namespace HandMerge
 			}
 			std::ranges::sort(gCandidates, std::ranges::greater{}, &Candidate::score);
 			for (auto& c : gCandidates) {
-				c.kind = a_mod.spellKind(c.light) & a_kinds;
+				c.kind = a_mod.castsOwn && a_mod.castsOwn(c.light) ? 0 : a_mod.spellKind(c.light) & a_kinds;
 				c.asked = true;
 				if (c.kind != 0 && Reaches(ReachOf(c.light))) {
 					gLastSpell = c.light;
@@ -1112,6 +1273,47 @@ namespace HandMerge
 			}
 			gLastSpell = nullptr;
 			return nullptr;
+		}
+
+		inline constexpr float kSideBySide = 128.0f;  // two lights of one kind no farther apart than this throw one shadow
+
+		// the lights the shader mod casts of the kinds a_kinds (the mod's own shadow lights in the scene) that stand side by side, round the
+		// one of them that lights her most: into a_group when there are two or more, else it stays empty
+		inline void SideBySide(RE::ShadowSceneNode* a_scene, const Mod& a_mod, std::uint32_t a_kinds, const RE::NiPoint3& a_her, const std::array<Hand, 2>& a_hands, Hand& a_group)
+		{
+			gCandidates.clear();
+			if (a_kinds == 0) {
+				return;
+			}
+			for (const auto& bs : a_scene->GetRuntimeData().activeShadowLights) {
+				auto* light = bs ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr;
+				if (!light || light->GetAppCulled()) {
+					continue;
+				}
+				const auto& rt = light->GetLightRuntimeData();
+				const float away = light->world.translate.GetSquaredDistance(a_her);
+				if (rt.fade <= 0.0f || rt.radius.x <= 0.0f || away > kSpellReach * kSpellReach) {
+					continue;
+				}
+				const auto mine = [light](const auto& a_list) { return std::ranges::find(a_list, light) != a_list.end(); };
+				if (mine(a_hands[0].lights) || mine(a_hands[1].lights) ||
+					std::ranges::any_of(gCarriers, [light](const Carrier& a_c) { return a_c.light.get() == light; }) || (a_mod.spellKind(light) & a_kinds) == 0) {
+					continue;
+				}
+				gCandidates.push_back({ .light = light, .score = rt.fade * rt.radius.x * rt.radius.x / std::max(away, kNearest * kNearest), .kind = a_kinds, .asked = true });
+			}
+			if (gCandidates.size() < 2) {
+				return;
+			}
+			const auto* pick = std::ranges::max_element(gCandidates, {}, &Candidate::score)->light;
+			for (const auto& c : gCandidates) {
+				if (c.light->world.translate.GetSquaredDistance(pick->world.translate) <= kSideBySide * kSideBySide) {
+					Add(a_group, c.light);
+				}
+			}
+			if (a_group.lights.size() < 2) {
+				Clear(a_group);
+			}
 		}
 
 		// a glow on a person's body (a cloak, a burning body), not in a hand: that person's third-person body, which its shadow leaves
@@ -1133,6 +1335,33 @@ namespace HandMerge
 				}
 			}
 			return nullptr;
+		}
+
+		// a place under a person's neck and within the width of the body: a light there is walled in by that body. One beside it or over the
+		// shoulder (Candlelight) stands clear and casts the body's shadow
+		[[nodiscard]] inline bool InBody(RE::NiAVObject* a_body, const RE::NiPoint3& a_at)
+		{
+			static const RE::BSFixedString neckName{ "NPC Neck [Neck]" };
+			const auto*                    neck = a_body->GetObjectByName(neckName);
+			RE::NiPoint3                   middle{};
+			if (!neck || a_at.z >= neck->world.translate.z || !BodyMiddle(a_body, middle)) {
+				return false;
+			}
+			const float x = a_at.x - middle.x, y = a_at.y - middle.y;
+			return x * x + y * y < LightKit::kBodyClear * LightKit::kBodyClear;
+		}
+
+		// the body a light's shadow leaves out (a glow on a person: ShadowCut.h): the spell carrier's, or the one a glow the shader mod casts
+		// itself hangs in (gBodyGlow). None for her hands' carriers
+		[[nodiscard]] inline ShadowCut::Parts LeftOut(const RE::BSLight* a_light)
+		{
+			if (gAimArmed.load(std::memory_order_relaxed) && gAimAt[2].load(std::memory_order_relaxed) == a_light) {
+				const auto turn = LightKit::Turn();
+				return { gAimed[2].cut, {} };
+			}
+			auto* light = gBodyGlow ? netimmerse_cast<RE::NiPointLight*>(a_light->light.get()) : nullptr;
+			auto* body = light && gBodyGlow(light) ? GlowBody(light, kGlows) : nullptr;
+			return { RE::NiPointer<RE::NiAVObject>(body && InBody(body, light->world.translate) ? body : nullptr), {} };
 		}
 
 		// the root of the person a_light hangs on, for keeping the carrier out of that body; null when it hangs on no person or in
@@ -1162,13 +1391,13 @@ namespace HandMerge
 		REL::Relocation<std::uintptr_t> table{ RE::VTABLE_BSShadowParabolicLight[0] };
 		Detail::ShadowStep::func = table.write_vfunc(0x10, Detail::ShadowStep::thunk);
 		SKSE::log::info("her shadow: the shadow step hooked (the omni shadow light's UpdateCamera)");
-		// the walk's slot and root list were read in 1.5.97, 1.6.1170 and 1.7.104; VR's were not, so VR keeps her hands in the shadow
-		if (REL::Module::IsVR()) {
-			SKSE::log::info("her shadow: her hands stay in their own shadow on VR (its shadow walk was not read)");
+		ShadowCut::Install(Detail::LeftOut);
+		if (!Detail::SkinCodeRead()) {
+			SKSE::log::info("her shadow: her arm stays in its own flame's shadow (this game's skin code was not read)");
 			return;
 		}
-		Detail::HandsOut::func = table.write_vfunc(0x9, Detail::HandsOut::thunk);
-		SKSE::log::info("her shadow: her hands left out of their own shadow (the omni shadow light's Accumulate)");
+		Detail::ArmOut::func = table.write_vfunc(0xA, Detail::ArmOut::thunk);
+		SKSE::log::info("her shadow: the arm that holds a light left out of its shadow (the omni shadow light's Render)");
 	}
 
 	// the player update, after every pass wrote this frame's values of her lights (the ground twins' copy included). a_on: her
@@ -1203,6 +1432,7 @@ namespace HandMerge
 		}
 		if (!spells) {
 			TakeOff(gCarriers[2], scene);
+			TakeOff(gCarriers[3], scene);
 			if (!a_on) {
 				return;
 			}
@@ -1265,31 +1495,49 @@ namespace HandMerge
 		const auto handPoint = [&](std::size_t a_h) { return staffOnly[a_h] ? hands[a_h].middle : PalmPoint(viewMagic[a_h]); };
 		// the shadow step re-aims a palm's carrier at the palm, a staff-only one at its lights where they hang then
 		const std::array<RE::NiAVObject*, 2> palms{ staffOnly[0] ? nullptr : viewMagic[0], staffOnly[1] ? nullptr : viewMagic[1] };
-		// her hand lights are walked for the spell pick too, which leaves them to the hand carriers. The Dynamic style is a real
-		// light in each hand, so a shadow from each; the Anchored style draws both hands' shadow from one place, so one carrier
-		const bool together = a_on && gAnchored.load(std::memory_order_relaxed) && lit(hands[0]) && lit(hands[1]);
+		// her hand lights are walked for the spell pick too, which leaves them to the hand carriers. Both hands lit: one carrier at the point
+		// between them, as strong as the two light the ground, so she throws one shadow
+		const bool together = a_on && lit(hands[0]) && lit(hands[1]);
 		if (together) {
-			// both hands at one point between them: one shadow
 			Clear(both);
 			Join(both, hands[1]);
 			Join(both, hands[0]);
-			used[1] = bones[1] && Carry(gCarriers[1], bones[1], both, place((handPoint(0) + handPoint(1)) * 0.5f), a_mod, scene);
-		} else {
+			const RE::NiPoint3 middle = (handPoint(0) + handPoint(1)) * 0.5f;
+			const RE::NiPoint3 between = first ? middle : OutInFront(body, middle);
+			Gather(both, between, body->world.translate.z);
+			used[1] = bones[1] && Carry(gCarriers[1], bones[1], both, between, a_mod, scene);
+		} else if (!a_mod.onlyJoined) {
+			// a light that casts its own shadow keeps it while its hand is the only one lit
+			if (a_mod.castsOwn) {
+				static std::vector<RE::NiPointLight*> plain;  // kept between frames, as the hands are
+				for (auto& hand : hands) {
+					plain.clear();
+					std::ranges::copy_if(hand.lights, std::back_inserter(plain), [&a_mod](auto* a_light) { return !a_mod.castsOwn(a_light); });
+					if (plain.size() != hand.lights.size()) {
+						Clear(hand);
+						for (auto* light : plain) {
+							Add(hand, light);
+						}
+						if (hand.total > 0.0f) {
+							hand.middle = hand.middle * (1.0f / hand.total);
+						}
+					}
+				}
+			}
 			for (std::size_t h = 0; h < 2; ++h) {
 				used[h] = a_on && lit(hands[h]) && bones[h] && Carry(gCarriers[h], bones[h], hands[h], place(handPoint(h)), a_mod, scene);
 			}
 		}
 		if (used[0] || used[1]) {
-			const auto parts = HandParts(player);
 			const auto turn = LightKit::Turn();
 			auto*      pushedFrom = first ? nullptr : body;
 			if (together) {
-				Keep(1, gCarriers[1], &hands[0], &hands[1], pushedFrom, body, palms, parts);
+				Keep(1, gCarriers[1], &hands[0], &hands[1], pushedFrom, body, palms, nullptr);
 				Darken(both);
 			} else {
 				for (std::size_t h = 0; h < 2; ++h) {
 					if (used[h]) {
-						Keep(h, gCarriers[h], h == 0 ? &hands[0] : nullptr, h == 1 ? &hands[1] : nullptr, pushedFrom, body, palms, parts);
+						Keep(h, gCarriers[h], h == 0 ? &hands[0] : nullptr, h == 1 ? &hands[1] : nullptr, pushedFrom, body, palms, nullptr);
 						Darken(hands[h]);
 					}
 				}
@@ -1297,29 +1545,54 @@ namespace HandMerge
 			gHolding.store(!gWritten.empty(), std::memory_order_release);
 			gAimArmed.store(true, std::memory_order_relaxed);
 		}
-		// the spell carrier: the one spell light that lights her most, carried as a hand of one light, out of its person's body
-		auto* root = body->AsNode();
+		auto*        root = body->AsNode();
+		RE::NiPoint3 her = body->world.translate;
 		if (spells && armed && root) {
-			RE::NiPoint3 her{};
-			if (!BodyMiddle(body, her)) {
-				her = body->world.translate;
+			static_cast<void>(BodyMiddle(body, her));
+		}
+		// the shader mod casts every spell light itself: what stands side by side is one light for the shadow, both hands' sprays and, where
+		// they land, their bursts and fires
+		if (a_mod.castByShaders && spells && armed && root) {
+			static std::array<Hand, 2>                                     groups;
+			constexpr std::array<std::pair<std::size_t, std::uint32_t>, 2> kinds{ { { 2, kStreams }, { 3, kExplosions | kGround } } };
+			for (std::size_t g = 0; g < groups.size(); ++g) {
+				const auto [slot, kind] = kinds[g];
+				auto& group = groups[g];
+				Clear(group);
+				SideBySide(scene, a_mod, kind & a_spellKinds, her, hands, group);
+				if (!lit(group)) {
+					continue;
+				}
+				group.middle = group.middle * (1.0f / group.total);
+				Gather(group, group.middle, body->world.translate.z);
+				used[slot] = Carry(gCarriers[slot], root, group, group.middle, a_mod, scene);
+				if (used[slot]) {
+					const auto turn = LightKit::Turn();
+					Keep(slot, gCarriers[slot], &group, nullptr, nullptr, body, {}, nullptr);
+					Darken(group);
+					gHolding.store(!gWritten.empty(), std::memory_order_release);
+					gAimArmed.store(true, std::memory_order_relaxed);
+				}
 			}
-			auto*                          pick = PickSpellLight(scene, a_mod, a_spellKinds, her, hands);
-			static Hand                    spell;
-			std::array<RE::NiAVObject*, 2> glowCut{};
+		}
+		// the spell carrier: the one spell light that lights her most, carried as a hand of one light, out of its person's body
+		if (!a_mod.onlyJoined && !used[2] && spells && armed && root) {
+			auto*           pick = PickSpellLight(scene, a_mod, a_spellKinds, her, hands);
+			static Hand     spell;
+			RE::NiAVObject* glowCut = nullptr;
 			Clear(spell);
 			if (pick) {
 				Add(spell, pick);
 				// the lights of the pick's kind beside it join it, one shadow from between them as her two hands give: with both hands
 				// casting a spray, the spray light left out would light her shadow in
 				const std::uint32_t kind = std::ranges::find(gCandidates, pick, &Candidate::light)->kind;
-				glowCut[0] = GlowBody(pick, kind);
+				glowCut = GlowBody(pick, kind);
 				for (auto& other : gCandidates) {
 					if (other.light == pick || other.light->world.translate.GetSquaredDistance(pick->world.translate) > kJoin * kJoin) {
 						continue;
 					}
 					if (!other.asked) {
-						other.kind = a_mod.spellKind(other.light) & a_spellKinds;
+						other.kind = a_mod.castsOwn && a_mod.castsOwn(other.light) ? 0 : a_mod.spellKind(other.light) & a_spellKinds;
 						other.asked = true;
 					}
 					if ((other.kind & kind) != 0) {
@@ -1331,6 +1604,7 @@ namespace HandMerge
 				spell.middle = spell.middle * (1.0f / spell.total);
 				auto*              person = PersonOf(pick, first ? view : nullptr);
 				const RE::NiPoint3 point = person ? LightKit::OutOfBody(person, spell.middle) : spell.middle;
+				Gather(spell, point, body->world.translate.z);
 				used[2] = Carry(gCarriers[2], root, spell, point, a_mod, scene);
 #ifdef FADE_DEBUG_PAGE
 				// the testing DLL only: what the carry read off its lights at the player update, to set beside what devbench reads later
@@ -1357,7 +1631,7 @@ namespace HandMerge
 			}
 		}
 		// a carrier with nothing to carry this frame: dark and hidden, then out of the scene once it has been idle a while
-		const std::array<RE::NiNode*, kCarriers> hangs{ bones[0], bones[1], root };
+		const std::array<RE::NiNode*, kCarriers> hangs{ bones[0], bones[1], root, root };
 		for (std::size_t k = 0; k < kCarriers; ++k) {
 			auto& carrier = gCarriers[k];
 			if (used[k] || !carrier.light) {

@@ -19,13 +19,16 @@ namespace Plugin
 	namespace
 	{
 		std::atomic<Lighting> gFound{ Lighting::kVanilla };
-		std::atomic<bool>     gInverseSquare{ false }, gCommunityShaders{ false }, gEnb{ false }, gEnbFiles{ false };
+		std::atomic<bool>     gInverseSquare{ false }, gCommunityShaders{ false }, gShadowSystem{ false }, gEnb{ false }, gEnbFiles{ false };
 	}
 
 	void ReadLighting()
 	{
-		const auto found = GameLighting::Read();
+		// Community Shaders writes its log to the same folder as every SKSE plugin: its own word on loading the 1.4.6 add-on
+		const auto logs = SKSE::log::log_directory();
+		const auto found = GameLighting::Read(logs ? *logs / "CommunityShaders.log" : std::filesystem::path{});
 		gCommunityShaders = found.communityShaders;
+		gShadowSystem = found.shadowSystem;
 		gInverseSquare = found.inverseSquare;
 		gEnb = found.enb;
 		gEnbFiles = found.enbFilesLeft;
@@ -36,6 +39,22 @@ namespace Plugin
 			SKSE::log::warn("{}", warning);
 		}
 	}
+
+	// a player who switched the shader mod's local shadows off and saved: from here on our lights are plain ones, or those past the game's
+	// four shadow slots would go dark. Returns whether it changed
+	bool ReadShadowSystemAgain()
+	{
+		if (!gShadowSystem.load() || GameLighting::ShadowSystemStill()) {
+			return false;
+		}
+		gShadowSystem = false;
+		SKSE::log::info("lighting: the shader mod's local light shadows are switched off - our lights go without them from here on");
+		return true;
+	}
+
+	// the same question as a menu closes, asked only once the shader mod's settings were saved since: our lights in the scene are made again
+	// at once, not only behind the next loading screen
+	bool ShadowSystemSwitchedOff() { return gShadowSystem.load() && GameLighting::SettingsSaved() && ReadShadowSystemAgain(); }
 
 	Lighting LightingFound()
 	{
@@ -55,6 +74,11 @@ namespace Plugin
 	bool LightLimitFix()
 	{
 		return gCommunityShaders.load();
+	}
+
+	bool ShadowSystem()
+	{
+		return gShadowSystem.load();
 	}
 
 	std::string LightingReport()

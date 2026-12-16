@@ -13,19 +13,45 @@
 
 #include "EnbShaderLightsText.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <sstream>
+#include <string>
 #include <unordered_map>
 
 namespace EnbShaderLights
 {
 	[[nodiscard]] inline bool Installed() { return REX::W32::GetModuleHandleW(L"po3_ENBLightForEffectShaders") != nullptr; }
 
-	// the characters its ini lets it light: 2 = everyone (its default)
-	[[nodiscard]] inline int ValidActors()
+	// the characters its ini lets it light: 0 the player (its default), 1 and followers, 2 everyone
+	// (called from game work: a path, stream or allocation failure answers its default, never throws into the game)
+	[[nodiscard]] inline int ValidActors() noexcept
 	{
-		std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini");
-		return EnbShaderLightsText::ValidActors(in);
+		try {
+			const auto path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_ENBLightsForEffectShaders.ini";
+			// its ini is a few lines: at most 1 MiB and one byte is read, and a file past 1 MiB answers its own default (the player),
+			// however it grew after any earlier look at its size
+			constexpr std::size_t kMost = std::size_t{ 1 } << 20;
+			// binary, so the count is the file's own bytes (text mode folds every CR LF pair into one)
+			std::ifstream in(path, std::ios::binary);
+			std::string   text(kMost + 1, '\0');
+			in.read(text.data(), static_cast<std::streamsize>(text.size()));
+			// a read that broke off before the end gives the failure default, never a value from part of the file
+			if (in.bad() || (in.fail() && !in.eof())) {
+				return 0;
+			}
+			const auto got = static_cast<std::size_t>(in.gcount());
+			if (got > kMost) {
+				return 0;
+			}
+			text.resize(got);
+			std::istringstream ini(text);
+			return EnbShaderLightsText::ValidActors(ini);
+		} catch (...) {
+			return 0;
+		}
 	}
 
 	// a shader it gives a light, by its own test (read before its data-load pass may have run)

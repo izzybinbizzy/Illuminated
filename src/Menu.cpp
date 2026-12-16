@@ -171,14 +171,17 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			if (a_s.id == kPulseShapesId || (a_s.id == kDynamicLightingId && SettingValue(kPulseShapesId, -1) >= 0)) {
-				if (a_s.id == kDynamicLightingId) {
+			const auto is = [&a_s](std::string_view a_id) { return LightKit::SameText(a_s.id, a_id); };
+			if (is(kPulseShapesId) || (is(kDynamicLightingId) && SettingValue(kPulseShapesId, -1) >= 0)) {
+				if (is(kDynamicLightingId)) {
 					DrawDynamicLighting(a_s);
 				}
 				ImGuiMCP::PopID();
 				return;
 			}
-			const bool greyed = (a_s.id == kYieldENBId && !YieldUsable()) || (a_s.id == kHandShadowsId && !HandAndStaffShadows());
+			// on Community Shaders with Light Placer its own shadows cast from the hands: Dynamic only, the style cannot change it
+			const bool csStyle = is(kHandShadowsId) && ShadowSystem() && !RecordRoute();
+			const bool greyed = (is(kYieldENBId) && !YieldUsable()) || (is(kHandShadowsId) && (!HandAndStaffShadows() || csStyle));
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
 				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however
@@ -205,12 +208,13 @@ namespace Plugin
 						tips.push_back(T(t.c_str()));
 					}
 				}
-				int v = a_s.value.load();
+				// the style shows what is drawn there (Dynamic), not a saved pick it cannot honor
+				int v = csStyle ? 0 : a_s.value.load();
 				if (ChoiceCombo(T(a_s.label.c_str()), v, items, tips)) {
 					SetSetting(a_index, v);
 				}
 				// the choice's own tip when the settings file gives one, else the setting's
-				const auto choice = static_cast<std::size_t>((std::max)(a_s.value.load(), 0));
+				const auto choice = static_cast<std::size_t>((std::max)(csStyle ? 0 : a_s.value.load(), 0));
 				SettingTip(a_s, choice < a_s.tips.size() && !a_s.tips[choice].empty() ? choice : 0);
 			} else {
 				bool on = a_s.value != 0;
@@ -228,7 +232,7 @@ namespace Plugin
 		{
 			auto& settings = Settings();
 			for (std::size_t i = 0; i < settings.size(); ++i) {
-				if (settings[i].id == a_id && SettingAvailable(settings[i])) {
+				if (LightKit::SameText(settings[i].id, a_id) && SettingAvailable(settings[i])) {
 					if (const int v = AllowedValue(settings[i], a_value); v != settings[i].value) {
 						SetSetting(i, v);
 					}
@@ -258,12 +262,15 @@ namespace Plugin
 		std::atomic_bool gPresetsUnread{ false };
 		// every such read held only a few letters that are not UTF-8: its presets are read
 		std::atomic_bool gPresetsDamaged{ false };
+		// the start's read found no file (a first preset)
+		std::atomic_bool gPresetsAbsent{ false };
 
 		// every preset in the file, by section "<lighting>|<name>", in file order
 		std::vector<std::pair<std::string, UserPreset>> ReadPresets()
 		{
 			std::vector<std::pair<std::string, UserPreset>> out;
 			const auto                                      file = SettingsFile::Whole(PresetsPath());
+			gPresetsAbsent = file.state == SettingsFile::State::kAbsent;
 			if (file.Unreadable()) {
 				const bool before = gPresetsUnread.exchange(true);
 				gPresetsDamaged = file.Damaged() && (!before || gPresetsDamaged);
@@ -272,8 +279,8 @@ namespace Plugin
 						Fade::PathText(PresetsPath()), file.why, file.Damaged() ? "its presets are read, but " : "");
 				}
 			}
-			std::istringstream in(file.text);
-			std::string        line;
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line;
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -314,16 +321,13 @@ namespace Plugin
 			}
 			std::error_code ec;
 			fs::create_directories(PresetsPath().parent_path(), ec);
-			const auto tmp = fs::path(PresetsPath()).concat(".tmp");
-			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+			// written beside the file and moved over it: a crash or a full disk mid-write leaves the old presets
+			const int cause = SettingsFile::Save(PresetsPath(), text, gPresetsAbsent);
+			if (cause == EEXIST) {
+				gPresetsUnread = true;
+				SKSE::log::warn("presets: {} was made after the game started and was never read - it is left as it is, no preset is saved this session", Fade::PathText(PresetsPath()));
+			} else if (cause != 0) {
 				SKSE::log::warn("presets: {} could not be written ({})", Fade::PathText(PresetsPath()), SettingsFile::Cause(cause));
-				fs::remove(tmp, ec);
-				return;
-			}
-			fs::rename(tmp, PresetsPath(), ec);
-			if (ec) {
-				SKSE::log::warn("presets: {} could not be replaced ({})", Fade::PathText(PresetsPath()), ec.message());
-				fs::remove(tmp, ec);
 			}
 		}
 
@@ -483,6 +487,11 @@ namespace Plugin
 			return std::ranges::contains(kRetiredSettings, a_id);
 		}
 
+		// the test window's ask (DevBench illuminated.control settingspopup): open the popup of the n-th Settings button drawn, once
+		std::atomic_int gTestPopup{ -1 };
+		bool            gInTestWindow = false;  // the render thread's: that window is being drawn
+		int             gButtonsSeen = 0;
+
 		void DrawPage(std::size_t a_page)
 		{
 			if (a_page >= gPages.size()) {
@@ -601,7 +610,12 @@ namespace Plugin
 						}
 						ImGuiMCP::SameLine(0.0f, 24.0f);
 						ImGuiMCP::PushID(s.id.c_str());
-						if (ImGuiMCP::SmallButton(T("Settings"))) {
+						const int  wanted = gInTestWindow ? gTestPopup.load() : -1;
+						const bool asked = wanted >= 0 && gButtonsSeen++ == wanted;
+						if (ImGuiMCP::SmallButton(T("Settings")) || asked) {
+							if (asked) {
+								gTestPopup = -1;
+							}
 							ImGuiMCP::OpenPopup("sliders");
 						}
 						MenuStyle::Tip(T("Opens this option's brightness settings."));
@@ -661,11 +675,13 @@ namespace Plugin
 		void __stdcall DrawTestWindow()
 		{
 			const auto page = gTestPage.load();
+			gButtonsSeen = 0;
 			ImGuiMCP::SetNextWindowPos(ImGuiMCP::ImVec2(40.0f, 20.0f), ImGuiMCP::ImGuiCond_Always);
 			ImGuiMCP::SetNextWindowSize(ImGuiMCP::ImVec2(820.0f, 1040.0f), ImGuiMCP::ImGuiCond_Always);
 			if (ImGuiMCP::Begin("Illuminated (test)", nullptr, ImGuiMCP::ImGuiWindowFlags_NoCollapse) && page >= 0 &&
 				static_cast<std::size_t>(page) < gPages.size()) {
 				// guarded inside Begin / End, so a throw never leaves the window open on ImGui's stack
+				gInTestWindow = true;
 				LightKit::Guarded("menu: test window", [page] {
 					if (static_cast<std::size_t>(page) == gItemsAt) {
 						ItemsPage();
@@ -673,9 +689,17 @@ namespace Plugin
 						DrawPage(static_cast<std::size_t>(page));
 					}
 				});
+				gInTestWindow = false;
 			}
 			ImGuiMCP::End();
 		}
+	}
+
+	bool ShowTestPopup(int a_button)
+	{
+		const bool open = gTestWindow && gTestPage.load() >= 0;
+		gTestPopup = open && a_button >= 0 ? a_button : -1;
+		return open;
 	}
 
 	std::string ShowTestPage(int a_page)
@@ -693,8 +717,10 @@ namespace Plugin
 	{
 		SKSE::log::info("{}", Translation::Load("Illuminated"));
 		{
-			std::lock_guard lock(gPresetLock);
+			std::lock_guard       lock(gPresetLock);
+			SettingsFile::Reading reading{ gPresetsUnread };
 			gPresets = ReadPresets();  // here on the main thread, once: the menu never reads a file on its own thread
+			reading.Done();
 		}
 		// its file on the drive is not enough: a framework that did not load takes every page and shows none
 		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {

@@ -7,8 +7,10 @@
 // host's switches move (Wake), so a row switched off never keeps a per-frame pass awake. Game-free: RowParkChecks.h runs it.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <iterator>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,9 @@ namespace RowPark
 	template <class T, std::size_t Most = 64>
 	class Parked
 	{
+		// Wake moves items after its only allocation: an item whose move could throw would lose the rows behind it
+		static_assert(std::is_nothrow_move_constructible_v<T>, "RowPark: a parked item must move without throwing");
+
 	public:
 		// a_gone(item) is true once its projectile has ended: such items are let go before another is parked
 		template <class Gone>
@@ -32,7 +37,11 @@ namespace RowPark
 			if (!a_item || Size() >= Most) {
 				return;
 			}
-			(a_why == Why::kCap ? _cap : _held).push_back(std::move(a_item));
+			// no room can be made (low memory): the row waits nowhere, as at the cap - it is never thrown into the game
+			try {
+				(a_why == Why::kCap ? _cap : _held).push_back(std::move(a_item));
+			} catch (...) {
+			}
 		}
 
 		// this frame's retries: only the rows the cap held back (a row that still cannot hang is parked again by its caller)
@@ -43,6 +52,12 @@ namespace RowPark
 		void Wake(Gone a_gone)
 		{
 			Prune(a_gone);
+			// room first: one that cannot be made (low memory) leaves the held rows held for the next wake, nothing moved
+			try {
+				_cap.reserve(_cap.size() + _held.size());
+			} catch (...) {
+				return;
+			}
 			_cap.insert(_cap.end(), std::make_move_iterator(_held.begin()), std::make_move_iterator(_held.end()));
 			_held.clear();
 		}
@@ -54,14 +69,9 @@ namespace RowPark
 			std::erase_if(_held, a_gone);
 		}
 
-		// at a game load: everything, for the caller to let go
-		[[nodiscard]] std::vector<T> TakeAll()
-		{
-			auto all = std::exchange(_cap, {});
-			all.insert(all.end(), std::make_move_iterator(_held.begin()), std::make_move_iterator(_held.end()));
-			_held.clear();
-			return all;
-		}
+		// at a game load: everything, for the caller to let go - the two lists handed over as they are, so it needs no memory and no row is
+		// ever let go in here (under the caller's lock)
+		[[nodiscard]] std::array<std::vector<T>, 2> TakeAll() noexcept { return { std::exchange(_cap, {}), std::exchange(_held, {}) }; }
 
 		[[nodiscard]] bool        KeepsAwake() const noexcept { return !_cap.empty(); }
 		[[nodiscard]] std::size_t Size() const noexcept { return _cap.size() + _held.size(); }

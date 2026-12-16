@@ -33,11 +33,26 @@ namespace Plugin
 		// lit keeps drawing it. So each is let go on the main thread and the passes make it again (Dynamic Wards' way). A sink only queues this
 		void AfterLoadingScreen()
 		{
+			if (ReadShadowSystemAgain()) {
+				ApplyGlobals();  // the Shadow rows' globals go to 0, so their plain twins show
+			}
 			DropArtLights();
 			RenewGroundLights();
 			DropHerShadow();       // her shadow carriers too: the next player update hangs new ones
 			DropSheathedGlow();    // the Flame Thrall's glow while put away, hung again at the next player update
 			DropBurningBanners();  // a loading screen took them out of the scene; a banner lights again at its next stage
+		}
+
+		// a menu closed: the shader mod's shadows may have been switched off and saved meanwhile. The lights it would now leave out are made
+		// again as plain ones; the scene is as it was, so nothing else of ours goes
+		void AfterMenu()
+		{
+			if (ShadowSystemSwitchedOff()) {
+				ApplyGlobals();  // the Shadow rows' globals go to 0, so their plain twins show
+				DropArtLights();
+				DropHerShadow();
+				DropSheathedGlow();
+			}
 		}
 
 		class LoadingWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -49,6 +64,10 @@ namespace Plugin
 					if (a_event && !a_event->opening && std::string_view(a_event->menuName.c_str()) == RE::LoadingMenu::MENU_NAME) {
 						if (auto* tasks = SKSE::GetTaskInterface()) {
 							tasks->AddTask([]() { LightKit::Guarded("loading screen ended", []() { AfterLoadingScreen(); }); });
+						}
+					} else if (a_event && !a_event->opening && ShadowSystem()) {
+						if (auto* tasks = SKSE::GetTaskInterface()) {
+							tasks->AddTask([]() { LightKit::Guarded("menu closed", []() { AfterMenu(); }); });
 						}
 					}
 				});

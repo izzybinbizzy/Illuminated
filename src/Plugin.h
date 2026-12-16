@@ -69,8 +69,11 @@ namespace Plugin
 	void                      ReadLighting();   // data load, before pass 0
 	[[nodiscard]] Lighting    LightingFound();  // never picked by the player
 	[[nodiscard]] const char* LightingName(Lighting a_lighting);
-	[[nodiscard]] bool        InverseSquare();  // lights are drawn inverse square (Community Shaders); off it, LightKit::PlainOf
-	[[nodiscard]] bool        LightLimitFix();  // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
+	[[nodiscard]] bool        InverseSquare();            // lights are drawn inverse square (Community Shaders); off it, LightKit::PlainOf
+	[[nodiscard]] bool        LightLimitFix();            // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
+	bool                      ReadShadowSystemAgain();    // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
+	[[nodiscard]] bool        ShadowSystemSwitchedOff();  // a menu closed, on the main thread: the same, once the shader mod's settings were saved
+	[[nodiscard]] bool        ShadowSystem();             // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
 	[[nodiscard]] std::string LightingReport();
 
 	// ------------------------------------------------------------------ EditorIDs.cpp: editor IDs, through the fading module
@@ -210,6 +213,7 @@ namespace Plugin
 	void               NoteCutoffWrite(const RE::NiPointLight* a_light, float a_before, float a_after);  // LightCopies.cpp: the same for the cutoff (nothing to do here)
 	void               RegisterMenu();                                                                   // Menu.cpp
 	void               RegisterMenuTail();                                                               // Menu.cpp: the last page, after the fading module's pages
+	bool               ShowTestPopup(int a_button);                                                      // Menu.cpp, devbench only: open the Settings popup of the n-th switch on the test page, once
 	std::string        ShowTestPage(int a_page);                                                         // Menu.cpp, devbench only, never saved: a menu page in a window of its own (-1 closes)
 	void               OfferToDevBench();                                                                // DevBench.cpp: the settings and the light copies, for a test bench
 	void               RefreshLights();                                                                  // EffectLights.cpp: the sliders and passes 1, 2 and 6 again, for the settings as they are now
@@ -299,7 +303,7 @@ namespace Plugin
 	void NoteSheathedGlow() noexcept;      // any thread: an equip, her hands, the camera or a setting moved
 	void DropSheathedGlow();               // a game loads, a new one starts, or a loading screen ends (main thread)
 	void WatchHerHands();                  // data load: her equips, draws, sheathes and camera (SheathedGlow.cpp)
-	void WatchWeaponGlows();               // data load, Light Placer route: a weapon's draw or equip places its glow's light (HerShadow.cpp)
+	void WatchWeaponGlows();               // data load: a weapon's draw or equip places its glow's light (HerShadow.cpp)
 	void NoteWeaponGlow(RE::FormID a_id);  // any thread: this actor's weapon lights are placed at the weapon's middle again (HerShadow.cpp)
 	void RenewAfterFailedLoad();           // a save that did not load: the lights kPreLoadGame let go made again (Events.cpp)
 	// Events.cpp: SKSE's weapon draw events - the actors with drawn hands, for the record route's per-actor passes

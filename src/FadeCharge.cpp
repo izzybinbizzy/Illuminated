@@ -76,6 +76,18 @@ namespace Fade
 		};
 	}
 
+	const RE::EnchantmentItem* HeldEnchantment(RE::Actor* a_actor, bool a_left)
+	{
+		const auto* entry = a_actor ? a_actor->GetEquippedEntryData(a_left) : nullptr;
+		const auto* weapon = entry && entry->object ? entry->object->As<RE::TESObjectWEAP>() : nullptr;
+		if (!weapon || weapon->IsStaff() || weapon->IsBound()) {
+			return nullptr;
+		}
+		const auto* instance = ListInHand(entry, a_left);
+		const auto* own = instance ? instance->GetByType<RE::ExtraEnchantment>() : nullptr;
+		return own && own->enchantment ? own->enchantment : weapon->formEnchanting;
+	}
+
 	Reading ReadHand(RE::Actor* a_actor, bool a_left)
 	{
 		Reading r;
@@ -120,8 +132,11 @@ namespace Fade
 		// Another actor's value is not measured: his entry, as it always was
 		auto*       values = a_actor->IsPlayerRef() ? a_actor->AsActorValueOwner() : nullptr;
 		const auto* xCharge = values || !r.instance ? nullptr : r.instance->GetByType<RE::ExtraCharge>();
-		r.current = values ? values->GetActorValue(a_left ? RE::ActorValue::kLeftItemCharge : RE::ActorValue::kRightItemCharge) : xCharge ? xCharge->charge :
-		                                                                                                                                    r.max;
+		if (values) {
+			r.current = values->GetActorValue(a_left ? RE::ActorValue::kLeftItemCharge : RE::ActorValue::kRightItemCharge);
+		} else {
+			r.current = xCharge ? xCharge->charge : r.max;
+		}
 		// a maximum of 0 is an enchantment that never spends charge: always full
 		r.fraction = r.max > 0.0f ? Glow::Clamp01(r.current / r.max) : 1.0f;
 		return r;

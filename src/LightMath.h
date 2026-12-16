@@ -24,6 +24,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <functional>
 #include <iterator>
@@ -80,7 +81,9 @@ namespace LightKit
 	// cutoff = K * fade / (reach² + size²), kept where Community Shaders reads a cutoff
 	[[nodiscard]] inline float CutoffFor(float a_fade, float a_reach, float a_size = kLightSize) noexcept
 	{
-		return std::clamp(kK * a_fade / (a_reach * a_reach + a_size * a_size), Isl::kLowestCutoff, Isl::kHighestCutoff);
+		// in double: a huge fade or reach squared stays finite before the clamp
+		const double cutoff = static_cast<double>(kK) * a_fade / (static_cast<double>(a_reach) * a_reach + static_cast<double>(a_size) * a_size);
+		return static_cast<float>(std::clamp(cutoff, static_cast<double>(Isl::kLowestCutoff), static_cast<double>(Isl::kHighestCutoff)));
 	}
 
 	// How far an inverse-square light reaches (reach² = K x fade / cutoff - size²), and the same light drawn by the game's own
@@ -91,7 +94,7 @@ namespace LightKit
 		if (a_cutoff <= 0.0f || a_fade <= 0.0f) {
 			return 0.0f;
 		}
-		return std::sqrt((std::max)(kK * a_fade / a_cutoff - a_size * a_size, 0.0f));
+		return static_cast<float>(std::sqrt((std::max)(static_cast<double>(kK) * a_fade / a_cutoff - static_cast<double>(a_size) * a_size, 0.0)));
 	}
 	// What the shader takes off a light's fade over cutoff, per size²: reach² = K x fade / cutoff - kReachOffset x size². IslReach
 	// above keeps the plain size² its shipped cutoffs were worked out with.
@@ -103,7 +106,8 @@ namespace LightKit
 		if (a_cutoff <= 0.0f || a_fade <= 0.0f) {
 			return 0.0f;
 		}
-		return std::sqrt((std::max)(kK * a_fade / a_cutoff - kReachOffset * a_size * a_size, 0.0f));
+		return static_cast<float>(
+			std::sqrt((std::max)(static_cast<double>(kK) * a_fade / a_cutoff - static_cast<double>(kReachOffset) * a_size * a_size, 0.0)));
 	}
 
 	// The factor a light's cutoff takes while its fade takes a_brightness, so its reach (a_fade over a_cutoff, size a_size) shrinks
@@ -147,8 +151,14 @@ namespace LightKit
 		if (!std::isfinite(a_ownFade) || a_ownFade <= 0.0f) {
 			return a_raisedFade;
 		}
-		const float own = a_ownSize > 0.0f && a_raisedSize > 0.0f ? a_ownFade * (a_raisedSize * a_raisedSize) / (a_ownSize * a_ownSize) : a_ownFade;
-		return (std::max)(a_raisedFade, own);
+		// in double: the size ratio first, so a fade float can hold never overflows on the way (1e37 at equal sizes stays 1e37)
+		double own = a_ownFade;
+		if (a_ownSize > 0.0f && a_raisedSize > 0.0f) {
+			const double ratio = static_cast<double>(a_raisedSize) / static_cast<double>(a_ownSize);
+			own = static_cast<double>(a_ownFade) * ratio * ratio;
+		}
+		constexpr double kTop = static_cast<double>((std::numeric_limits<float>::max)());
+		return (std::max)(a_raisedFade, static_cast<float>((std::min)(own, kTop)));
 	}
 
 	// linear light -> the screen's color, per channel (0..1)
@@ -234,8 +244,8 @@ namespace LightKit
 		if (top <= 0.0f) {
 			return a_hue;
 		}
-		const float k = want / top;
-		return { a_hue[0] * k, a_hue[1] * k, a_hue[2] * k };
+		// each channel's share of the top first: a hue near zero (1e-40) would overflow want / top
+		return { a_hue[0] / top * want, a_hue[1] / top * want, a_hue[2] / top * want };
 	}
 
 	// an art's color off its effect shaders' emissive colors (0..1 each), for an automatic hand light (LightKit.h ArtColor): each
@@ -292,14 +302,18 @@ namespace LightKit
 		if (!a_fresh && !std::isfinite(a_ranFor)) {
 			return 1.0f;
 		}
-		const float span = a_t1 - a_t0;
-		float       k = 1.0f;
+		// in double: two finite key times far apart overflow their difference in float
+		const double span = static_cast<double>(a_t1) - static_cast<double>(a_t0);
+		float        k = 1.0f;
 		if (a_fresh) {
 			k = 0.0f;
-		} else if (span > 0.0f && std::isfinite(a_ranFor)) {
-			k = std::clamp((a_ranFor - a_t0) / span, 0.0f, 1.0f);
+		} else if (span > 0.0 && std::isfinite(a_ranFor)) {
+			k = static_cast<float>(std::clamp((static_cast<double>(a_ranFor) - static_cast<double>(a_t0)) / span, 0.0, 1.0));
 		}
-		const float v = a_v0 + (a_v1 - a_v0) * k;
+		// in double, and the last key's own value at its end: a fade from 1 to 1e-8 rounds its difference to -1 in float
+		const double dv = k >= 1.0f ? static_cast<double>(a_v1) :
+		                              static_cast<double>(a_v0) + (static_cast<double>(a_v1) - static_cast<double>(a_v0)) * static_cast<double>(k);
+		const float  v = static_cast<float>(dv);
 		return std::isfinite(v) ? std::clamp(v / top, 0.0f, 1.0f) : 1.0f;
 	}
 }

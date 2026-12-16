@@ -1,7 +1,7 @@
 -- Illuminated - SKSE plugin. GPL-3.0-or-later, see LICENSE.txt.
 set_xmakever("3.0.0")
 set_project("Illuminated")
-set_version("3.4.0")
+set_version("3.5.0")
 set_license("GPL-3.0-or-later")
 set_arch("x64")
 set_languages("c++23")
@@ -34,7 +34,7 @@ target("Illuminated", function()
     add_packages("nlohmann_json")
     add_defines("NOMINMAX")  -- windows.h min/max macros break std::min/max and numeric_limits::max
     -- GLOW_FADE_DEBUG=1 (PC Runner\pluginbuild.py, debug=True) builds the TESTING DLL with the fading module's Debug page:
-    -- it ships only in the PDB and Source download (his call 2026-10-09), never in the main one
+    -- it ships only in the PDB and Source download, never in the main one
     if os.getenv("GLOW_FADE_DEBUG") == "1" then
         add_defines("FADE_DEBUG_PAGE")
     end

@@ -51,6 +51,7 @@
 #include "Plugin.h"
 #include "Fade.h"
 #include "HandMerge.h"
+#include "VibrantLights.h"
 
 #include <algorithm>
 #include <cmath>
@@ -216,7 +217,7 @@ namespace Plugin
 
 		// the actor a weapon enchantment's effect is on, read off its controller by vtable (no RTTI cast on every effect, and no
 		// handle off the main thread); nullptr for any other effect
-		const RE::TESObjectREFR* WeaponTargetOf(RE::ReferenceEffectController* a_ctrl)
+		const RE::WeaponEnchantmentController* WeaponOf(const RE::ReferenceEffectController* a_ctrl)
 		{
 			if (!a_ctrl) {
 				return nullptr;
@@ -224,12 +225,21 @@ namespace Plugin
 			static const REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_WeaponEnchantmentController[0] };
 			std::uintptr_t                               first = 0;
 			std::memcpy(&first, static_cast<const void*>(a_ctrl), sizeof(first));
-			return first == vtbl.address() ? static_cast<RE::WeaponEnchantmentController*>(a_ctrl)->target : nullptr;
+			return first == vtbl.address() ? static_cast<const RE::WeaponEnchantmentController*>(a_ctrl) : nullptr;
+		}
+
+		const RE::TESObjectREFR* WeaponTargetOf(const RE::ReferenceEffectController* a_ctrl)
+		{
+			const auto* weapon = WeaponOf(a_ctrl);
+			return weapon ? weapon->target : nullptr;
 		}
 
 		// gFlickerLock is held by every caller
 		void Scale(Flicker& a_flicker)
 		{
+			if (HandMerge::Holds(a_flicker.light.get())) {
+				return;  // dark for the shadow carrier: that 0 is no value of Light Placer's
+			}
 			auto& fade = a_flicker.light->GetLightRuntimeData().fade;
 			if (fade != a_flicker.written) {
 				// this frame's own value from Light Placer; a ground spell's element strength too
@@ -410,6 +420,108 @@ namespace Plugin
 				std::bit_cast<std::uint32_t>(at.y), std::bit_cast<std::uint32_t>(at.z));
 		}
 
+		// A BLADE IN VIBRANT WEAPONS EAE'S ART (VibrantLights.h): Light Placer lights it by its enchantment's shader, with the row every
+		// weapon of that enchantment has, so the Vibrant Weapons EAE option's strength goes onto that light here, after Light Placer and
+		// the pass above wrote it; with the option off, or the add-on's own lights on that art, it is hidden.
+		constexpr std::string_view kVibrantOption = "IlluminatedVibrantWeaponsEAE";
+		constexpr std::string_view kVibrantStrength = "IlluminatedVibrantWeaponsEAEStrength";
+		constexpr std::string_view kVibrantTheirs = "IlluminatedVibrantLights";
+
+		// one such light and the strength it carries: a steady one is moved by the ratio when the slider moves, one Light Placer writes
+		// every update takes it on each new value
+		struct Blade
+		{
+			RE::NiPointer<RE::NiPointLight> light;
+			float                           strength{ 1.0f };
+			float                           written{ -1.0f };  // a flickering one: what it held after our last write
+			bool                            hidden{ false };   // by us: the option off, or the add-on's own light on that art
+		};
+		std::unordered_map<const RE::NiPointLight*, Blade> gBlades;  // under gFlickerLock
+
+		// a blade light only we hold (here, and as a flickering one above) is gone; under gFlickerLock
+		bool BladeGone(const std::pair<const RE::NiPointLight* const, Blade>& a_blade)
+		{
+			return a_blade.second.light->GetRefCount() <= (gFlickers.contains(a_blade.first) ? 2u : 1u);
+		}
+
+		void DressVibrantBlade(RE::ShaderReferenceEffect* a_effect)
+		{
+			const auto* weapon = RecordRoute() ? nullptr : WeaponOf(a_effect->controller);
+			if (!VibrantLights::OnBlade(weapon)) {
+				return;
+			}
+			const bool  theirs = VibrantLights::Loaded() && SettingValue(kVibrantTheirs, 0) != 0;
+			const bool  out = theirs || SettingValue(kVibrantOption, 1) == 0;
+			const float strength = static_cast<float>((std::max)(SettingValue(kVibrantStrength, 100), 1)) / 100.0f;
+			// this effect's own lights: "LP_Light[<config>|<light>](<effect ID>)#<n>"
+			std::array<char, 24>   mark{};
+			const auto             end = std::format_to_n(mark.data(), mark.size(), "]({})#", a_effect->effectID).out;
+			const std::string_view own{ mark.data(), static_cast<std::size_t>(end - mark.data()) };
+			std::vector<Moved>     moved;
+			const auto             look = [&](RE::NiPointLight* a_light) {
+				const auto* lit = std::string_view{ a_light->name.c_str() }.contains(own) ? LitOf(*a_light) : nullptr;
+				if (!lit) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				auto [it, added] = gBlades.try_emplace(a_light);
+				auto& blade = it->second;
+				if (added) {
+					blade.light.reset(a_light);
+				}
+				if (out) {
+					blade.hidden = true;
+					a_light->SetAppCulled(true);
+				} else if (std::exchange(blade.hidden, false)) {
+					a_light->SetAppCulled((HideBits(*a_light) & ConfigText::kHidden) != 0);  // as Light Placer holds it
+				}
+				if (a_light->GetAppCulled()) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				auto& fade = a_light->GetLightRuntimeData().fade;
+				if (lit->flicker) {
+					if (fade != blade.written) {
+						const float before = fade;
+						fade *= strength;
+						if (const auto f = gFlickers.find(a_light); f != gFlickers.end() && f->second.written == before) {
+							f->second.written = fade;
+						}
+					}
+					blade.written = fade;
+				} else if (blade.strength != strength) {
+					const float ratio = strength / blade.strength;
+					fade *= ratio;
+					moved.push_back({ a_light, fade, ratio });
+				}
+				blade.strength = strength;
+				// the cutoff moves with the strength, so the reach holds, as for every strength slider
+				if (lit->cutoff > 0.0f) {
+					if (const float cutoff = std::clamp(lit->cutoff * strength, kLowestCutoff, kHighestCutoff); LightKit::Isl::Cutoff(a_light) != cutoff) {
+						LightKit::Isl::SetCutoff(a_light, cutoff, kLowestCutoff, kHighestCutoff);
+					}
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			};
+			auto* root = a_effect->GetAttachRoot();
+			if (!root) {
+				return;
+			}
+			auto* body = weapon->target ? weapon->target->Get3D(false) : nullptr;
+			// in first person Light Placer hangs them on the third-person node of the same name
+			auto* same = body ? body->GetObjectByName(root->name) : nullptr;
+			{
+				const auto      turn = LightKit::Turn();  // before gFlickerLock (LightKit.h's order)
+				std::lock_guard l{ gFlickerLock };
+				std::erase_if(gBlades, BladeGone);
+				RE::BSVisit::TraverseScenegraphLights(root, look);
+				if (same && same != root) {
+					RE::BSVisit::TraverseScenegraphLights(same, look);
+				}
+			}
+			for (const auto& m : moved) {
+				Fade::Rebase(m.light, m.ratio, m.now);
+			}
+		}
+
 		// on the main thread, on the frame a setting changed
 		void SwapDynamicTwins()
 		{
@@ -534,6 +646,7 @@ namespace Plugin
 				VisitList(lights.activeLights, changed, ratio, moved);
 				VisitList(lights.activeShadowLights, changed, ratio, moved);  // a shadow caster sits here instead
 				VisitList(queued, changed, ratio, moved);                     // added before the next draw
+				std::erase_if(gBlades, BladeGone);
 				if (!Scaling()) {
 					gFlickers.clear();  // Light Placer's own values stand from here on
 					Reindex();
@@ -683,23 +796,33 @@ namespace Plugin
 		template <class T>
 		struct EffectUpdate
 		{
+			// no handle off the main thread: a weapon enchantment's owner is its controller's plain target (in first person
+			// its art hangs in the first-person skeleton, which names no reference), anything else's is found by its 3D
+			[[nodiscard]] static const RE::TESObjectREFR* Owner(T* a_this)
+			{
+				const RE::TESObjectREFR* owner = WeaponTargetOf(a_this->controller);
+				return owner ? owner : OwnerOf(a_this->Get3D());
+			}
+
 			static void thunk(T* a_this)
 			{
+				// a light the shadow carrier holds is Light Placer's again for this update
+				const HandMerge::Lend lend{ HandMerge::gHolding.load(std::memory_order_relaxed) ? Owner(a_this) : nullptr };
 				func(a_this);
 				// every effect in the loaded world comes through here, so the common case returns at once: nothing a slider moved, nothing
 				// the fading module wants and no flesh spell noted (Scaling is false on the record route, where nothing rewrites a light here)
 				constexpr bool shader = std::is_same_v<T, RE::ShaderReferenceEffect>;
-				if (!Scaling() && !Fade::EffectsWanted() && !(shader && !RecordRoute() && FleshNoted())) {
+				const bool     vibrant = shader && !VibrantLights::Arts().empty() && VibrantLights::OnBlade(WeaponOf(a_this->controller));
+				if (!Scaling() && !Fade::EffectsWanted() && !(shader && !RecordRoute() && FleshNoted()) && !vibrant) {
 					return;
 				}
 				LightKit::Guarded("effect update", [a_this]() {
-					// no handle off the main thread: a weapon enchantment's owner is its controller's plain target (in first person
-					// its art hangs in the first-person skeleton, which names no reference), anything else's is found by its 3D
-					const RE::TESObjectREFR* owner = WeaponTargetOf(a_this->controller);
-					if (!owner) {
-						owner = OwnerOf(a_this->Get3D());
+					if (Scaling()) {
+						ScaleOwned(Owner(a_this));
 					}
-					ScaleOwned(owner);
+					if constexpr (shader) {
+						DressVibrantBlade(a_this);
+					}
 					if constexpr (shader) {
 						if (!RecordRoute() && FleshNoted()) {
 							const auto      turn = LightKit::Turn();  // before gFlickerLock (LightKit.h's order)
@@ -974,7 +1097,8 @@ namespace Plugin
 		{
 			static bool thunk(RE::Explosion* a_this, float a_delta)
 			{
-				const bool result = func(a_this, a_delta);
+				const HandMerge::Lend lend{ a_this };
+				const bool            result = func(a_this, a_delta);
 				LightKit::Guarded("explosion update", [a_this]() {
 					LiftExplosionLight(a_this);
 					ScaleUnder(a_this);
@@ -1008,7 +1132,8 @@ namespace Plugin
 		{
 			static bool thunk(RE::Hazard* a_this, float a_delta)
 			{
-				const bool result = func(a_this, a_delta);
+				const HandMerge::Lend lend{ a_this };
+				const bool            result = func(a_this, a_delta);
 				LightKit::Guarded("hazard update", [a_this]() {
 					PlaceHazardLight(a_this);
 					ScaleUnder(a_this);
@@ -1023,6 +1148,7 @@ namespace Plugin
 		{
 			static void thunk(RE::TESObjectCELL* a_cell)
 			{
+				const HandMerge::Lend lend{ nullptr };
 				func(a_cell);
 				// every loaded cell comes through here: nothing a slider moved and nothing to reapply is the common case (Scaling is false on
 				// the record route, where nothing rewrites a light in this call)
@@ -1042,6 +1168,7 @@ namespace Plugin
 		void InstallHooks()
 		{
 			PlayerUpdate::Install();
+			// installed on every lighting: the route is decided after this, and with no carrier moved (HerShadow.cpp) its hooks pass through
 			HandMerge::Install();
 			CasterUpdate::Install();
 			EffectUpdate<RE::ShaderReferenceEffect>::Install();
@@ -1056,7 +1183,7 @@ namespace Plugin
 			if (REL::Module::IsVR()) {
 				return;
 			}
-			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three and the Floor Light Fix's two (trampoline check.py)
+			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three (trampoline check.py)
 			constexpr std::string_view kFlickerLost = "its flickering lights keep their made-with strength";
 			WrapCall<ExplosionUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42664, 43836), 0x11 }, "explosion update", kFlickerLost);
 			WrapCall<HazardUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42791, 43959), REL::VariantOffset(0x11, 0x1F, 0x11) }, "hazard update",
@@ -1203,6 +1330,9 @@ namespace Plugin
 		// strength - on the frame Brightness changed the fading module wrote before this pass had ever scaled them, and
 		// the note made them look done.
 		if (const auto it = gFlickers.find(a_light); it != gFlickers.end() && it->second.written == a_before) {
+			it->second.written = a_after;
+		}
+		if (const auto it = gBlades.find(a_light); it != gBlades.end() && it->second.written == a_before) {
 			it->second.written = a_after;
 		}
 	}

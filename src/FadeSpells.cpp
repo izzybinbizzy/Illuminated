@@ -131,7 +131,7 @@ namespace Fade
 			return false;
 		}
 		return std::ranges::any_of(*effects, [](const RE::ActiveEffect* a_effect) {
-			return a_effect && a_effect->GetBaseObject() == ritual && !a_effect->flags.any(RE::ActiveEffect::Flag::kInactive);
+			return a_effect && a_effect->GetBaseObject() == ritual && !a_effect->flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled);
 		});
 	}
 

@@ -1,6 +1,6 @@
 #pragma once
-// DevBenchGlue.h - ONE identical copy in every plugin of ours that offers itself to DevBench (master: Dynamic Wards'
-// src\DevBenchGlue.h; `PC Runner\devbench glue check.py` fails a copy that differs). GPL-3.0-or-later like the plugin.
+// DevBenchGlue.h - ONE identical copy in every plugin of ours that offers itself to DevBench (master: Tools\Shared Plugin Code).
+// GPL-3.0-or-later like the plugin.
 //
 // How our plugins meet DevBench (devbench's "Use devbench from your mod" guide):
 //   inspect kind=<mod>  a READ of what the plugin holds now (RegisterToolExtension: "inspect" already means "read state").
@@ -20,8 +20,10 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <mutex>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <string>
 #include <utility>
 
@@ -129,7 +131,8 @@ namespace DevBenchGlue
 				promise->set_value(fn());
 			} catch (...) {
 				try {
-					promise->set_value(Refusal("the work failed on the main thread"));  // a read (inspect) or a change
+					// a change may have been made before the throw: the caller reads the state before trying it again
+					promise->set_value(Refusal("the work failed on the main thread - a change may already have been made; read the state before trying again"));
 				} catch (...) {
 					// out of memory even for the refusal: the promise breaks and the caller reads no answer
 				}
@@ -149,16 +152,45 @@ namespace DevBenchGlue
 	}
 
 	// what a tool replies when the main thread did not run its work within the wait
-	inline json NotRunYet()
+	// a_readWith: the read that shows this work's result (none: inspect)
+	inline json NotRunYet(const char* a_readWith = nullptr)
 	{
 		return json{ { "ok", true }, { "queued", true },
-			{ "note", "the game has not run it yet (loading or paused); it runs on the next frame - read inspect to see it" } };
+			{ "note", std::string("the game has not finished it yet (loading or paused): it was not cancelled and runs on the main thread - "
+								  "read ") +
+						  (a_readWith ? a_readWith : "inspect") + " to see it before asking again" } };
 	}
 
-	// topic is "<mod>.<what>"; nothing happens without DevBench
-	inline void Emit(const char* a_topic, const json& a_payload)
+	// DevBench's interface, asked under one lock: the API's own cache is a plain pointer (its file is the author's, never changed), so two
+	// threads finding it null must not discover it at once - every glue path asks through here
+	[[nodiscard]] inline DevBenchAPI::IDevBenchInterface001* Interface()
 	{
-		if (auto* devbench = DevBenchAPI::GetDevBenchInterface001())
-			devbench->EmitEvent(a_topic, Dump(a_payload).c_str());
+		static std::mutex ask;
+		std::scoped_lock  lock(ask);
+		return DevBenchAPI::GetDevBenchInterface001();
+	}
+
+	// topic is "<mod>.<what>"; nothing happens without DevBench. A diagnostic event is called from game callbacks and SKSE tasks: a
+	// text it cannot build (no memory) drops the event, never ends the caller
+	inline void Emit(const char* a_topic, const json& a_payload) noexcept
+	{
+		try {
+			if (auto* devbench = Interface())
+				devbench->EmitEvent(a_topic, Dump(a_payload).c_str());
+		} catch (...) {
+		}
+	}
+
+	// the same with the payload made inside the guard, and only when DevBench is there: a_make returns the json, and a payload that
+	// cannot be made (no memory) drops the event, never ends the caller
+	template <class Make>
+		requires std::is_invocable_r_v<json, Make>
+	inline void Emit(const char* a_topic, Make&& a_make) noexcept
+	{
+		try {
+			if (auto* devbench = Interface())
+				devbench->EmitEvent(a_topic, Dump(std::forward<Make>(a_make)()).c_str());
+		} catch (...) {
+		}
 	}
 }

@@ -200,9 +200,12 @@ namespace Pulse
 	// 1 = the shape as designed). Hand lights and the rows along sprays, streams and bolts (BeamRow::Pulsing) are shaped today,
 	// at depth 1; the design's runes and its cloak / enchanted weapon depths have no caller yet. Doubles throughout: a float
 	// clock loses its steps
+	// a session clock past this is no clock (31 years): the shapes turn it into whole steps, which must fit their integers
+	inline constexpr double kLongestClock = 1.0e9;
+
 	[[nodiscard]] inline float Factor(Kind a_kind, double a_seconds, std::uint32_t a_seed, float a_depth = 1.0f)
 	{
-		if (!std::isfinite(a_seconds) || !(a_depth > 0.0f)) {
+		if (!std::isfinite(a_seconds) || std::abs(a_seconds) > kLongestClock || !(a_depth > 0.0f) || !std::isfinite(a_depth)) {
 			return 1.0f;
 		}
 		const double f = 1.0 + static_cast<double>(a_depth) * (Shape(a_kind, a_seconds, a_seed) - 1.0);

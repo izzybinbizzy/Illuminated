@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -42,15 +43,10 @@ namespace TranslationText
 					out.emplace_back(a_s.substr(i, j - i + 1));
 					i = j;
 				}
-			} else if (a_s[i] == '{') {
-				const auto j = a_s.find('}', i);
-				if (j == std::string_view::npos) {
-					// an unmatched brace is a marker of its own; the scan goes on, so a conversion after it is still read
-					out.emplace_back("{");
-					continue;
-				}
-				out.emplace_back(a_s.substr(i, j - i + 1));
-				i = j;
+			} else if (a_s[i] == '{' && i + 1 < a_s.size() && a_s[i + 1] == '}') {
+				// only an exact {} is a field (Fill fills nothing else); any other brace is text ("{profil}" in a translation)
+				out.emplace_back("{}");
+				++i;
 			}
 		}
 		return out;
@@ -65,6 +61,37 @@ namespace TranslationText
 		kPrintf
 	};
 
+	// whether a digit ends at a_at: 0-9, or an Arabic, Persian, Hindi, Bengali, Thai or full-width one, by its UTF-8 bytes
+	[[nodiscard]] inline bool DigitEnds(std::string_view a_s, std::size_t a_at)
+	{
+		const auto at = [&](std::size_t a_back) { return a_at >= a_back ? static_cast<unsigned char>(a_s[a_at - a_back]) : static_cast<unsigned char>(0); };
+		const auto in = [c = at(0)](unsigned char a_lo) { return c >= a_lo && c <= a_lo + 9; };
+		const bool two = (at(1) == 0xD9 && in(0xA0)) || (at(1) == 0xDB && in(0xB0));
+		const bool three = (at(2) == 0xE0 && ((at(1) == 0xA5 && in(0xA6)) || (at(1) == 0xA7 && in(0xA6)) || (at(1) == 0xB9 && in(0x90)))) ||
+		                   (at(2) == 0xEF && at(1) == 0xBC && in(0x90));
+		return in('0') || two || three;
+	}
+
+	// a_s without its percentages ("100%", "0 %.", "[100 %]"): a percent sign after a number, with no letter or sign of a conversion right
+	// behind it
+	inline std::string NoPercentages(std::string_view a_s)
+	{
+		std::string out;
+		bool        number = false;  // a digit, with nothing but spaces since
+		for (std::size_t i = 0; i < a_s.size(); ++i) {
+			const char c = a_s[i];
+			const char next = i + 1 < a_s.size() ? a_s[i + 1] : ' ';
+			if (c == '%' && number && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80)) {
+				number = false;
+				continue;
+			}
+			// a no-break space (its UTF-8 bytes) counts as a space
+			number = DigitEnds(a_s, i) || (number && (c == ' ' || c == '\xC2' || c == '\xA0' || c == '\xE2' || c == '\x80' || c == '\xAF'));
+			out += c;
+		}
+		return out;
+	}
+
 	// a translation stands for its English line only when it says something else with the same placeholders; a line printed
 	// through printf has both sides read by printf's own rules
 	[[nodiscard]] inline bool Usable(std::string_view a_english, std::string_view a_translated, Shown a_shown = Shown::kGuess)
@@ -77,11 +104,24 @@ namespace TranslationText
 		                    (a_shown == Shown::kGuess && (a_english.find("%%") != std::string_view::npos ||
 															 std::ranges::any_of(lenient, [](const std::string& a_p) { return a_p.starts_with('%'); })));
 		if (!format) {
-			// a plain line is shown as text, never printed through printf: only its {} fields must match. A translation that brings
-			// a conversion of its own (%s, %d) is refused all the same: its English may be a printf line this scan reads as plain
-			// ("% d", a space flag), and a conversion with no argument behind it reads garbage
-			const auto translated = Placeholders(a_translated);
-			if (std::ranges::any_of(translated, [](const std::string& a_p) { return a_p.starts_with('%'); })) {
+			// a plain line is shown as text, never printed through printf: only its {} fields must match. Unsure how the caller shows it
+			// (kGuess), a translation that brings a conversion of its own (%s, %d) is refused: its English may be a printf line this scan
+			// reads as plain ("% d", a space flag), and a conversion with no argument behind it reads garbage. Shown as text, a % is text
+			// an English line with a percentage is text (printed through printf it would write "%%"), so a percentage in either is text too
+			const auto plainEnglish = NoPercentages(a_english);
+			const bool percentage = plainEnglish.size() != a_english.size();
+			const auto plainTranslated = percentage ? NoPercentages(a_translated) : std::string(a_translated);
+			const auto translated = Placeholders(plainTranslated);
+			// read by printf's own rules for that refusal ("% d" is a conversion there, the space flag): as many as the English has
+			// the same conversions in the same order, not only as many: "% f" for "% d" would hand printf the wrong type
+			const auto conversions = [](std::string_view a_s) {
+				auto all = Placeholders(a_s, true);
+				std::erase_if(all, [](const std::string& a_p) { return !a_p.starts_with('%'); });
+				return all;
+			};
+			if (a_shown == Shown::kGuess &&
+				(conversions(plainTranslated) != conversions(plainEnglish) ||
+					std::ranges::any_of(translated, [](const std::string& a_p) { return a_p.starts_with('%'); }))) {
 				return false;
 			}
 			const auto fields = [](std::vector<std::string> a_all) {
@@ -128,8 +168,25 @@ namespace TranslationText
 	// on purpose and stays as it is
 	[[nodiscard]] inline std::string MenuName(std::string_view a_english, std::string_view a_shown)
 	{
+		// SKSE Menu Framework 2 prints the name as a printf format (3 does not): one that brings a percent sign is not used
+		if (a_shown.find('%') != std::string_view::npos && a_english.find('%') == std::string_view::npos) {
+			return MenuName(a_english, a_english);
+		}
 		if (a_english.find('/') != std::string_view::npos) {
-			return std::string(a_shown);
+			// a path on purpose: its levels are the English's - a translation that would add or lose one is not used
+			// only the separators the framework splits on: a backslash makes the next character plain, so "\/" is a slash in a name
+			const auto levels = [](std::string_view a_s) {
+				std::ptrdiff_t n = 0;
+				for (std::size_t i = 0; i < a_s.size(); ++i) {
+					if (a_s[i] == '\\') {
+						++i;
+					} else if (a_s[i] == '/') {
+						++n;
+					}
+				}
+				return n;
+			};
+			return std::string(levels(a_shown) == levels(a_english) ? a_shown : a_english);
 		}
 		std::string out;
 		out.reserve(a_shown.size());
