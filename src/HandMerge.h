@@ -775,25 +775,32 @@ namespace HandMerge
 			return true;
 		}
 
-		// the one light of both her hands kept out of her torso: straight out in front of her. The middle of two hands stands close to her
-		// body's line, where the nearest way out turns from one side of her to the other as her arms sway, and her shadow with it
+		// the one light of both her hands stands straight out in front of her, at least this far from her body's line: clear of her clothes
+		inline constexpr float kFrontClear = 34.0f;
+
+		// a_point, the middle of her two hands, brought out in front of her. It stands close to her body's line, where the nearest way out
+		// turns from one side of her to the other as her arms sway, and her shadow with it. The line runs on below her hips and above her neck
 		[[nodiscard]] inline RE::NiPoint3 OutInFront(RE::NiAVObject* a_body, const RE::NiPoint3& a_point)
 		{
-			const RE::NiPoint3 nearest = LightKit::OutOfBody(a_body, a_point);
-			RE::NiPoint3       out = nearest - a_point;
-			const float        pushed = out.Unitize();
-			if (pushed < 0.001f) {
+			static const RE::BSFixedString pelvisName{ "NPC Pelvis [Pelv]" };
+			static const RE::BSFixedString neckName{ "NPC Neck [Neck]" };
+			const auto*                    pelvis = a_body ? a_body->GetObjectByName(pelvisName) : nullptr;
+			const auto*                    neck = a_body ? a_body->GetObjectByName(neckName) : nullptr;
+			if (!pelvis || !neck) {
 				return a_point;
 			}
 			const auto&  r = a_body->world.rotate;
 			RE::NiPoint3 front{ r.entry[0][1], r.entry[1][1], 0.0f };
-			if (front.Unitize() < 0.001f) {
-				return nearest;
+			const auto&  low = pelvis->world.translate;
+			const auto&  high = neck->world.translate;
+			if (high.z <= low.z || front.Unitize() < 0.001f) {
+				return a_point;
 			}
-			const RE::NiPoint3 off = out * (LightKit::kBodyClear - pushed);  // a_point from her body's line
+			const RE::NiPoint3 line = low + (high - low) * std::clamp((a_point.z - low.z) / (high.z - low.z), 0.0f, 1.0f);
+			const RE::NiPoint3 off{ a_point.x - line.x, a_point.y - line.y, 0.0f };
 			const RE::NiPoint3 side = off - front * off.Dot(front);
-			const float        ahead = std::sqrt(std::max(LightKit::kBodyClear * LightKit::kBodyClear - side.SqrLength(), 0.0f));
-			return a_point - off + side + front * ahead;
+			const float        ahead = std::sqrt(std::max(kFrontClear * kFrontClear - side.SqrLength(), 0.0f));
+			return off.SqrLength() >= kFrontClear * kFrontClear ? a_point : a_point - off + side + front * ahead;
 		}
 
 		// the carrier's world rotation with its front axis (the X column) from a_point to her body's middle: the game splits the omni
