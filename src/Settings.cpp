@@ -532,10 +532,11 @@ namespace Plugin
 		const bool      lean = PerformanceMode();
 		for (auto& s : gSettings) {
 			if (s.global) {
+				// VR: a person's body is not left out of the shadow of a glow in it (ShadowCut.h), so the plain rows hold there too
 				// Performance reads the hit glows as switched off; the player's own pick comes back with Quality
 				// our Light Placer rows marked Shadow wait on these: with no shadow system in the shader mod they would go dark past the
 				// game's four slots, so the plain rows hold there and the carrier casts (HerShadow.cpp reads the settings, not these)
-				const bool out = (lean && LightKit::SameText(s.id, kHitGlows)) ||
+				const bool out = (lean && LightKit::SameText(s.id, kHitGlows)) || (REL::Module::IsVR() && LightKit::SameText(s.id, "IlluminatedGlowShadows")) ||
 				                 (!ShadowSystem() && (LightKit::SameText(s.id, kHerShadows) ||
 														 std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); })));
 				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());

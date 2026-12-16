@@ -494,7 +494,7 @@ namespace Plugin
 					wornEffects.insert(e);
 				}
 			}
-			// one dome on a shield too (checklist 67, read 2026-10-19): Artificer's Spellbreaker enchantment carries the worn ward
+			// one dome on a shield too: Artificer's Spellbreaker enchantment carries the worn ward
 			// beside two effects of its own in the vanilla ward art (Ward Power, Stamina) - those drew two idle domes and two more
 			// hand lights; like a spell's extras they lose their art and light
 			// an effect a castable spell also carries keeps its art (silencing it would take the art off that spell everywhere)

@@ -48,6 +48,13 @@ namespace Plugin
 			return HandMerge::KindByOwner(a_light, owner, ours);
 		}
 
+		// a glow of ours on a person that the shader mod casts itself (a row marked Shadow)
+		[[nodiscard]] bool CastGlow(RE::NiPointLight* a_light)
+		{
+			const char* name = a_light->name.c_str();
+			return ShadowSystem() && name && StrayLights::IsOurs(name) && !RecordRoute() && (SpellKindOf(a_light) & HandMerge::kGlows) != 0;
+		}
+
 		// Light Placer may attach a weapon glow's light some frames after the draw or equip that started its shader
 		constexpr int kGlowLooks = 60;
 
@@ -195,6 +202,7 @@ namespace Plugin
 
 	void WatchWeaponGlows()
 	{
+		HandMerge::gBodyGlow = CastGlow;
 		static GlowSinks sinks;
 		if (auto* actions = SKSE::GetActionEventSource()) {
 			actions->AddEventSink(&sinks);

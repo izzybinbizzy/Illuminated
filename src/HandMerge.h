@@ -112,6 +112,10 @@ namespace HandMerge
 	// words Light Limit Fix's flag and cutoff; on Vanilla and ENB they are its ambient color, whose red can carry the flag's bit
 	inline std::atomic<bool> gInverseSquare{ false };
 
+	// where the shader mod casts the mod's glows on people itself, each a shadow light: whether a light is such a glow. Asked at every omni
+	// shadow light's walk, so its cheapest test comes first; set at data load, null for none
+	inline bool (*gBodyGlow)(RE::NiPointLight*){ nullptr };
+
 	// the Anchored style's place in her third-person root's frame: before her chest and out past her hands, so no part of her arms
 	// stands close to it (at 40 out her forearms threw a magnified shadow onto the floor in front of her; at 60 none)
 	inline constexpr RE::NiPoint3 kAnchor{ 0.0f, 60.0f, 95.0f };
@@ -1112,16 +1116,6 @@ namespace HandMerge
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// the body a carrier's shadow leaves out (a glow on a person: ShadowCut.h), none for her hands' carriers
-		[[nodiscard]] inline ShadowCut::Parts LeftOut(const RE::BSLight* a_light)
-		{
-			if (!gAimArmed.load(std::memory_order_relaxed) || gAimAt[2].load(std::memory_order_relaxed) != a_light) {
-				return {};
-			}
-			const auto turn = LightKit::Turn();
-			return { gAimed[2].cut, {} };
-		}
-
 		// how bright the ground under a_point is from a_hand's lights where each really hangs: the game's smooth falloff and the ground's
 		// cosine (BeamRow.h Ground, the measure a stream's row is laid by)
 		[[nodiscard]] inline float GroundUnder(const Hand& a_hand, const RE::NiPoint3& a_point, float a_floor)
@@ -1244,6 +1238,33 @@ namespace HandMerge
 				}
 			}
 			return nullptr;
+		}
+
+		// a place under a person's neck and within the width of the body: a light there is walled in by that body. One beside it or over the
+		// shoulder (Candlelight) stands clear and casts the body's shadow
+		[[nodiscard]] inline bool InBody(RE::NiAVObject* a_body, const RE::NiPoint3& a_at)
+		{
+			static const RE::BSFixedString neckName{ "NPC Neck [Neck]" };
+			const auto*                    neck = a_body->GetObjectByName(neckName);
+			RE::NiPoint3                   middle{};
+			if (!neck || a_at.z >= neck->world.translate.z || !BodyMiddle(a_body, middle)) {
+				return false;
+			}
+			const float x = a_at.x - middle.x, y = a_at.y - middle.y;
+			return x * x + y * y < LightKit::kBodyClear * LightKit::kBodyClear;
+		}
+
+		// the body a light's shadow leaves out (a glow on a person: ShadowCut.h): the spell carrier's, or the one a glow the shader mod casts
+		// itself hangs in (gBodyGlow). None for her hands' carriers
+		[[nodiscard]] inline ShadowCut::Parts LeftOut(const RE::BSLight* a_light)
+		{
+			if (gAimArmed.load(std::memory_order_relaxed) && gAimAt[2].load(std::memory_order_relaxed) == a_light) {
+				const auto turn = LightKit::Turn();
+				return { gAimed[2].cut, {} };
+			}
+			auto* light = gBodyGlow ? netimmerse_cast<RE::NiPointLight*>(a_light->light.get()) : nullptr;
+			auto* body = light && gBodyGlow(light) ? GlowBody(light, kGlows) : nullptr;
+			return { RE::NiPointer<RE::NiAVObject>(body && InBody(body, light->world.translate) ? body : nullptr), {} };
 		}
 
 		// the root of the person a_light hangs on, for keeping the carrier out of that body; null when it hangs on no person or in

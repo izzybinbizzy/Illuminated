@@ -94,7 +94,8 @@ namespace ShadowCut
 			}
 			bool cut = false;
 			for (const auto& child : node->GetChildren()) {
-				if (CutOut(child.get(), a_parts)) {
+				// the walk passes over a hidden child (her first-person arms in third person); as a root of its own it would be drawn
+				if (child && !child->GetAppCulled() && CutOut(child.get(), a_parts)) {
 					cut = true;
 				}
 			}
