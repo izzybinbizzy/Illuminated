@@ -956,31 +956,24 @@ namespace HandMerge
 			}
 		}
 
-		// the game draws a light's shadow maps as far as its stated radius, and what lies past that reads as in shadow. An inverse-square
-		// light shines as far as its fade and cutoff carry it, which Light Limit Fix states as its radius only later in the frame, so one whose
-		// owner states a shorter radius each frame (a pulsing hand light) lit a round patch of the floor and nothing past it. It states its
-		// whole reach before its maps are drawn
-		inline void StateReach(const RE::BSLight* a_light)
+		// a light the game makes from a record in her hand is added with a depth bias of 0 (read in game; AddLight stores it as it is, Signatures
+		// 106326 +0x15B), and all that lies past such a light's stated radius then reads as in shadow: a spell in one hand lit a round patch of
+		// the floor and nothing past it. It gets the bias every light of ours is added with, before its maps are drawn
+		inline void GiveDepthBias(RE::BSShadowLight* a_light)
 		{
-			auto* light = netimmerse_cast<RE::NiPointLight*>(a_light->light.get());
-			if (!light || !IslOn(light)) {
-				return;
-			}
-			const float reach = ReachOf(light);
-			if (auto& radius = light->GetLightRuntimeData().radius.x; radius < reach) {
-				radius = reach;
+			auto& bias = REL::Module::IsVR() ? a_light->GetVRRuntimeData().shadowBiasScale : a_light->GetRuntimeData().shadowBiasScale;
+			if (bias == 0.0f) {
+				bias = 1.0f;
 			}
 		}
 
 		// BSShadowLight::UpdateCamera on the omni shadow light: where a shadow light takes its node's place for its cameras. Idle: one
-		// relaxed word and each light's reach, then the game's own call
+		// float and one relaxed word, then the game's own call
 		struct ShadowStep
 		{
 			static bool thunk(RE::BSShadowParabolicLight* a_this, const RE::NiCamera* a_camera)
 			{
-				if (gInverseSquare.load(std::memory_order_relaxed)) {
-					LightKit::Guarded("a shadow light's reach", [a_this]() { StateReach(a_this); });
-				}
+				GiveDepthBias(a_this);
 				if (!gAimArmed.load(std::memory_order_relaxed)) {
 					return func(a_this, a_camera);
 				}
