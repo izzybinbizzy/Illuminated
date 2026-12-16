@@ -501,6 +501,7 @@ namespace Plugin
 		}
 		SKSE::log::info("Strange Runes: {} hand rune light(s) found", StrangeRunes::Find());
 		SKSE::log::info("Vibrant Weapons EAE - Enchantment Lights: {} light record(s) found", VibrantLights::Find());
+		SKSE::log::info("Vibrant Weapons EAE: {} art record(s) found", VibrantLights::FindArts());
 		// the load order is fixed after data load: the menu (render thread) reads this instead of the data handler
 		gAvailable.assign(gSettings.size(), 1);
 		for (std::size_t i = 0; i < gSettings.size(); ++i) {

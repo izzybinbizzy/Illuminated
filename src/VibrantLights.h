@@ -6,16 +6,55 @@
 // ours light it and those records are written dark; the mod's switch gives the blades back to them (and our rows step aside there).
 // Light Placer reads a record's strength each time it hangs the light (its LightData::GetFade), so this is done on the records at
 // data load and on a setting change: no hook and no pass. A blade already drawn keeps the light it has until it is drawn again.
+//
+// Vibrant Weapons EAE's own art: Enchantment Art Extender (SeaSparrow) puts it into the weapon's enchantment controller, so a blade
+// wears it exactly while that controller's art is one of the plugin's art records (OnBlade). Light Placer and RE::Light light such a
+// blade by the enchantment's shader, as any other, and look no art up for it: each mod gives that light its Vibrant option.
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace VibrantLights
 {
 	inline constexpr const char* kPlugin = "VibrantWeaponsLightData.esp";
+	inline constexpr const char* kArtPlugin = "Vibrant weapons EAE.esp";
+
+	// Vibrant Weapons EAE's art records, sorted; made at data load and only read after it, from any thread
+	[[nodiscard]] inline std::vector<const RE::BGSArtObject*>& Arts()
+	{
+		static std::vector<const RE::BGSArtObject*> arts;
+		return arts;
+	}
+
+	// data load, main thread. -> how many
+	inline std::size_t FindArts()
+	{
+		auto& arts = Arts();
+		arts.clear();
+		auto*       data = RE::TESDataHandler::GetSingleton();
+		const auto* mod = data ? data->LookupModByName(kArtPlugin) : nullptr;
+		if (!mod) {
+			return 0;
+		}
+		for (const auto* art : data->GetFormArray<RE::BGSArtObject>()) {
+			if (art && art->GetFile(0) == mod) {
+				arts.push_back(art);
+			}
+		}
+		std::ranges::sort(arts, std::less<>{});
+		return arts.size();
+	}
+
+	// a weapon's enchantment controller whose blade wears that art
+	[[nodiscard]] inline bool OnBlade(const RE::WeaponEnchantmentController* a_weapon)
+	{
+		return a_weapon && a_weapon->art && std::ranges::binary_search(Arts(), a_weapon->art, std::less<>{});
+	}
 
 	struct Kept
 	{

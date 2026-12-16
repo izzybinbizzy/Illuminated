@@ -99,6 +99,36 @@ namespace SettingsFile
 			}
 			// a short file whose long note is in letters past ASCII (a Chinese comment) has fewer zeros than half its units: every zero
 			// on one side and an = sign as a whole unit on that side still say UTF-16 - a byte stream's stray zeros never pair so
+			// ... and that sign in a setting, not in a note: the note of a file that is not UTF-16 may hold it with zeros beside it. a_low: the
+			// letter's place in its unit (0 little-endian, 1 big)
+			const auto assigns = [a_bytes](std::size_t a_low) {
+				bool start = true, note = false;
+				for (std::size_t i = 0; i + 1 < a_bytes.size(); i += 2) {
+					const char c = a_bytes[i + 1 - a_low] == '\0' ? a_bytes[i + a_low] : '\x7F';
+					if (c == '\n' || c == '\r') {
+						start = true;
+						note = false;
+						continue;
+					}
+					if (start && c != ' ' && c != '\t') {
+						start = false;
+						note = c == ';' || c == '#';
+					}
+					if (c == '=' && !note) {
+						return true;
+					}
+				}
+				return false;
+			};
+			// an = byte that is no whole unit: the setting of a file that is not UTF-16
+			const auto looseEquals = [a_bytes](std::size_t a_low) {
+				for (std::size_t i = 0; i < a_bytes.size(); ++i) {
+					if (a_bytes[i] == '=' && (i % 2 != a_low || a_bytes[i + 1 - 2 * a_low] != '\0')) {
+						return true;
+					}
+				}
+				return false;
+			};
 			const auto unitAt = [a_bytes](char a_first, char a_second) {
 				for (std::size_t i = 0; i + 1 < a_bytes.size(); i += 2) {
 					if (a_bytes[i] == a_first && a_bytes[i + 1] == a_second) {
@@ -107,20 +137,19 @@ namespace SettingsFile
 				}
 				return false;
 			};
-			if (evenZero == 0 && oddZero >= 4 && unitAt('=', '\0')) {
+			if (evenZero == 0 && oddZero >= 4 && assigns(0)) {
 				return Order::kLittle;
 			}
-			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
+			if (oddZero == 0 && evenZero >= 4 && assigns(1)) {
 				return Order::kBig;
 			}
 			// a short note in letters past ASCII has only its mark and its end of line in zeros: both as whole units say UTF-16, the mark
-			// alone does not (a stray zero after a UTF-8 note's mark). A file with an = byte anywhere holds a setting, and one in UTF-16 was
-			// read above: here two stray zeros of a UTF-8 file have only fallen the same way
-			const bool setting = a_bytes.find('=') != std::string_view::npos;
-			if (!setting && evenZero == 0 && unitAt('\n', '\0') && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
+			// alone does not (a stray zero after a UTF-8 note's mark). An = byte that is no whole unit is a setting of a UTF-8 file, two of
+			// whose stray zeros have only fallen the same way
+			if (!looseEquals(0) && evenZero == 0 && unitAt('\n', '\0') && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
 				return Order::kLittle;
 			}
-			if (!setting && oddZero == 0 && unitAt('\0', '\n') && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
+			if (!looseEquals(1) && oddZero == 0 && unitAt('\0', '\n') && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
 				return Order::kBig;
 			}
 			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a

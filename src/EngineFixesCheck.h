@@ -1,8 +1,8 @@
 #pragma once
 
 // Engine Fixes NG 7.17.0 or newer clears a light the scene removed from the floors and walls it lit (its
-// bRemovedLightSurfaceLists); our mods require it in place of a fix of their own. Judged once at SKSE's post-load, when every
-// plugin is loaded: a missing or older one is an error line in the mod's log, never a box (plugin coding section 3).
+// bRemovedLightSurfaceLists); our mods carry no fix of their own and recommend it. Judged once at SKSE's post-load, when every
+// plugin is loaded: a missing or older one is a line in the mod's log, so a report of a light left behind shows which one was there.
 namespace EngineFixesCheck
 {
 	inline void Judge(std::string_view a_mod) noexcept
@@ -12,7 +12,7 @@ namespace EngineFixesCheck
 			const HMODULE usual = GetModuleHandleW(L"EngineFixes.dll");
 			const HMODULE module = usual ? usual : GetModuleHandleW(L"EngineFixesVR.dll");
 			if (!module) {
-				SKSE::log::error("{}: Engine Fixes NG is not loaded - install Engine Fixes NG 7.17.0 or newer (Nexus 62089); without it a light the game removes can stay on the floors and walls it lit",
+				SKSE::log::warn("{}: Engine Fixes NG is not loaded - it is not required, but without 7.17.0 or newer (Nexus 62089) a light the game removes can stay on the floors and walls it lit; problems with lights are only supported with it",
 					a_mod);
 				return;
 			}
@@ -23,7 +23,7 @@ namespace EngineFixesCheck
 			if (!version) {
 				SKSE::log::warn("{}: Engine Fixes NG is loaded, its version could not be read", a_mod);
 			} else if (*version < REL::Version(7, 17, 0, 0)) {
-				SKSE::log::error("{}: Engine Fixes NG {} is older than 7.17.0 - update it (Nexus 62089); older versions leave a removed light on the floors and walls it lit",
+				SKSE::log::warn("{}: Engine Fixes {} is loaded, not Engine Fixes NG 7.17.0 or newer (Nexus 62089) - it is not required, but an older one can leave a removed light on the floors and walls it lit; problems with lights are only supported with it",
 					a_mod, version->string("."));
 			} else {
 				SKSE::log::info("{}: Engine Fixes NG {} is loaded (only its version is looked at here: should removed lights stay on floors, see that its bRemovedLightSurfaceLists is on and what its own log says of it)",

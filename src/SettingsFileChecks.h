@@ -18,7 +18,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 58;
+	inline constexpr int kCount = 62;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -60,6 +60,12 @@ namespace SettingsFileChecks
 		// ... also in letters past ASCII, where only its mark and its end of line carry a zero byte
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0\x60\x4F\x7D\x59\n\0", 8)).text == ";\xE4\xBD\xA0\xE5\xA5\xBD\n");
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\x4F\x60\x59\x7D\0\n", 8)).text == "#\xE4\xBD\xA0\xE5\xA5\xBD\n");
+		// ... with an = in it
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0\x60\x4F=\0\x7D\x59\n\0", 10)).text == ";\xE4\xBD\xA0=\xE5\xA5\xBD\n");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0;\x4F\x60\0=\x59\x7D\0\n", 10)).text == ";\xE4\xBD\xA0=\xE5\xA5\xBD\n");
+		// ... but an = only in a note never makes the plain settings after it UTF-16
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0x\0=\0\n\0Brightness=150\n ", 24)).Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0;\0x\0=\0\nBrightness=150\n ", 24)).Unreadable());
 		// ... but a stray zero after a UTF-8 note's mark is no UTF-16: the file is left as it is
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0note\nBrightness=150\n", 22)).Unreadable());
 		// ... nor are two of them that fall on the note's mark and its line end, in a file that still holds a setting

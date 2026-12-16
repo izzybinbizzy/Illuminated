@@ -61,9 +61,11 @@ namespace Plugin
 			return &it->second;
 		}
 
+		// by alphaTimer, the clock the game draws the skin with: age is set anew each time the game sets the effect up, so a body already
+		// burned would light again
 		[[nodiscard]] float FadeNow(const BodyFade* a_fade, const RE::ShaderReferenceEffect* a_effect)
 		{
-			return a_fade && SettingValue(a_fade->pick, 0) == 0 ? ConfigText::BodyFadeAt(a_effect->age, a_fade->hold, a_fade->out) : 1.0f;
+			return a_fade && SettingValue(a_fade->pick, 0) == 0 ? ConfigText::BodyFadeAt(a_effect->alphaTimer, a_fade->hold, a_fade->out) : 1.0f;
 		}
 
 		// one noted light: the fade Light Placer gave it and the fade we wrote, so the body fade is base x factor every update

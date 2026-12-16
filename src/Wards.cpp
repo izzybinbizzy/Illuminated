@@ -490,7 +490,7 @@ namespace Plugin
 			for (const auto& r : kWorn) {
 				if (auto* e = dh->LookupForm<RE::EffectSetting>(r.id, r.plugin)) {
 					e->data.castingArt = gWornHand;
-					e->data.hitEffectArt = has360 ? dome : gWornDome;
+					e->data.hitEffectArt = has360 && dome ? dome : gWornDome;
 					wornEffects.insert(e);
 				}
 			}

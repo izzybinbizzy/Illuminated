@@ -61,6 +61,7 @@
 #include <cmath>
 #include <filesystem>
 #include <istream>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -258,6 +259,46 @@ namespace Fade
 			}
 			a_out = v;
 			return true;
+		}
+
+		// one choice of the lights by item file and DevBench: "auto", "off", "r,g,b" or "off,r,g,b" (off, keeping the color picked
+		// for when it is switched back on), each number held to 0-255
+		struct ChoiceText
+		{
+			bool               off{ false };
+			bool               colored{ false };
+			std::array<int, 3> rgb{ 255, 255, 255 };
+		};
+
+		// nullopt: not a choice; text after the third number makes it none
+		[[nodiscard]] inline std::optional<ChoiceText> ReadChoice(std::string_view a_text) noexcept
+		{
+			ChoiceText c;
+			auto       rest = Trim(a_text);
+			if (SameText(rest, "auto")) {
+				return c;
+			}
+			if (SameText(rest, "off")) {
+				c.off = true;
+				return c;
+			}
+			if (const auto comma = rest.find(','); comma != std::string_view::npos && SameText(Trim(rest.substr(0, comma)), "off")) {
+				c.off = true;
+				rest = rest.substr(comma + 1);
+			}
+			for (int& v : c.rgb) {
+				const auto comma = rest.find(',');
+				if (!ReadInt(Trim(rest.substr(0, comma)), v)) {
+					return std::nullopt;
+				}
+				v = std::clamp(v, 0, 255);
+				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			}
+			if (!Trim(rest).empty()) {
+				return std::nullopt;
+			}
+			c.colored = true;
+			return c;
 		}
 
 		// one setting by its key (any case), clamped as the menu clamps it; false for a key it does not know

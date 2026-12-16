@@ -1237,6 +1237,7 @@ namespace StreamRows
 		auto* scene = LightKit::Scene();
 		// every projectile this drops is let go after the lock: declared before it, so it goes last
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> letGo;
+		decltype(gParked.TakeAll())                   parked;
 		std::lock_guard                               l{ gLiveLock };
 		ForgetIf(scene, [](const Live&) { return true; });
 		gToHang.clear();
@@ -1249,12 +1250,7 @@ namespace StreamRows
 			letGo.push_back(std::move(wait.ref));
 		}
 		gCloudWait.clear();
-		auto parked = gParked.TakeAll();  // declared after the lock, emptied into letGo
-		for (auto& rows : parked) {
-			for (auto& w : rows) {
-				letGo.push_back(std::move(w.ref));
-			}
-		}
+		parked = gParked.TakeAll();
 		letGo.insert(letGo.end(), std::make_move_iterator(gLetGo.begin()), std::make_move_iterator(gLetGo.end()));
 		gLetGo.clear();
 		gRowLights = 0;

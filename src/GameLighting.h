@@ -56,6 +56,7 @@ namespace GameLighting
 		bool     inverseSquare{ false };          // ... and one of its shaders draws inverse square
 		bool     shaderAddOn{ false };            // the 1.4.6 add-on's shader file is in Data (logged; it counts only with the DLL)
 		bool     shaderAddOnOff{ false };         // ... it is there with code, but Community Shaders does not load it (logged)
+		bool     shaderAddOnAlone{ false };       // ... it is loaded, but Light Limit Fix, which draws with it, is not (logged)
 		bool     shaderInLightLimitFix{ false };  // Light Limit Fix's attenuation names InverseSquare (the same)
 		bool     shadowSystem{ false };           // the shader mod gives many local lights a shadow of their own (Detail::ShadowSystem)
 		bool     enb{ false };                    // a loaded module exports ENBGetSDKVersion
@@ -163,6 +164,35 @@ namespace GameLighting
 		// a hidden or temporary override file, which its loader passes over
 		[[nodiscard]] inline bool PassedOver(std::wstring_view a_stem) { return a_stem.starts_with(L'.') || a_stem.starts_with(L'~'); }
 
+		// when this game was started, in seconds since 1970; 0 when Windows does not say
+		[[nodiscard]] inline std::int64_t GameStarted() noexcept
+		{
+			FILETIME made{}, ended{}, kernel{}, user{};
+			if (!::GetProcessTimes(::GetCurrentProcess(), &made, &ended, &kernel, &user)) {
+				return 0;
+			}
+			const auto ticks = (static_cast<std::uint64_t>(made.dwHighDateTime) << 32) | made.dwLowDateTime;  // 100 ns since 1601
+			return static_cast<std::int64_t>(ticks / 10000000u) - 11644473600;
+		}
+
+		// whether 1.4.6 laid this override for every feature over the settings in an earlier session: it does so once, notes the time in
+		// AppliedOverrides.json, and passes over it from then on until the file changes
+		[[nodiscard]] inline bool AppliedBefore(const nlohmann::json& a_applied, const std::filesystem::path& a_stem, std::int64_t a_started)
+		{
+			const auto utf8 = a_stem.u8string();
+			auto       key = std::string(utf8.begin(), utf8.end());
+			if (!key.ends_with("_Global")) {
+				key += "_Global";
+			}
+			const auto it = a_applied.find(key);
+			if (a_started <= 0 || it == a_applied.end() || !it->is_object()) {
+				return false;
+			}
+			// an entry without these two is thrown away by its loader, and the override applied anew
+			const auto first = Part(*it, "firstApplied"), last = Part(*it, "lastApplied");
+			return Part(*it, "hash").is_string() && first.is_number() && (last.is_number() ? last : first).get<double>() < static_cast<double>(a_started);
+		}
+
 		// Community Shaders' own switch, as 1.4.6 reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
 		// file then draws nothing. Its loader starts from SettingsDefault.json, lays the overrides for every feature (ForEveryFeature)
 		// over it, then each top-level key of SettingsUser.json, so the user file's section, when it has one, decides alone. A file that is
@@ -181,11 +211,12 @@ namespace GameLighting
 			if (own.value_or(false) || (!a_anyLayer && user.contains("Disable at Boot"))) {
 				return own.value_or(false);
 			}
+			const auto          applied = a_anyLayer ? nlohmann::json{} : CsSettings(folder / "AppliedOverrides.json", a_unread);
 			std::optional<bool> given;  // the last override that names it, as each is laid over the one before
 			std::error_code     ec;
 			for (std::filesystem::directory_iterator it(folder / "Overrides", ec), end; !ec && it != end; it.increment(ec)) {
 				const auto stem = it->path().stem().wstring();
-				if (it->path().extension() == L".json" && !PassedOver(stem) && ForEveryFeature(stem)) {
+				if (it->path().extension() == L".json" && !PassedOver(stem) && ForEveryFeature(stem) && !AppliedBefore(applied, it->path().stem(), GameStarted())) {
 					const auto file = CsSettings(it->path(), a_unread);
 					const auto says = SwitchedOff(file) ? std::nullopt : named(file);
 					given = says ? says : given;
@@ -227,7 +258,8 @@ namespace GameLighting
 				return std::nullopt;
 			}
 			text.resize(static_cast<std::size_t>(in.gcount()));
-			a_cut = text.size() == a_most;
+			// a file that ends right there is whole
+			a_cut = text.size() == a_most && (in.peek() != std::char_traits<char>::eof() || in.bad());
 			if (a_cut) {
 				const auto lastEnd = text.rfind('\n');
 				text.resize(lastEnd == std::string::npos ? 0 : lastEnd + 1);
@@ -309,8 +341,9 @@ namespace GameLighting
 		[[nodiscard]] inline bool ShadowSystem(const std::filesystem::path& a_root, bool& a_unread)
 		{
 			// no shader mod ships both: with both there, one was laid over the other's files, and Open Shaders ships no cache shader to
-			// lay over
+			// lay over - unless an older install left it behind, so Open Shaders' own switch must not be off then either
 			const bool cache = There(a_root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", a_unread);
+			const bool both = There(a_root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", a_unread) && cache;
 			const bool demand = !cache && There(a_root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", a_unread);
 			if ((!demand && !cache) || DisabledAtBoot(a_root, "LightLimitFix", true, &a_unread)) {
 				return false;
@@ -328,6 +361,12 @@ namespace GameLighting
 				return value.is_boolean() ? std::optional<bool>(value.get<bool>()) : std::nullopt;
 			};
 			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
+			if (both) {
+				const auto off = Part(Part(Part(CsSettings(folder / "SettingsUser.json", &a_unread), "Light Limit Fix"), "ShadowSettings"), "Enabled");
+				if (off.is_boolean() && !off.get<bool>()) {
+					return false;
+				}
+			}
 			if (const auto user = says(Part(CsSettings(folder / "SettingsUser.json", &a_unread), "Light Limit Fix"))) {
 				// Community Shaders lays a mod's override for the feature over the player's own value in the session it first meets it (its
 				// State::Load); Open Shaders never does
@@ -407,7 +446,16 @@ namespace GameLighting
 			// the add-on counts only when its contents can be read (a file the shader compiler cannot open draws nothing): a file
 			// that is there and unreadable is logged as unread, never taken as inverse square
 			// either way inverse square is drawn by Light Limit Fix: switched off at boot, its shader files draw nothing
-			const bool llf = !Detail::DisabledAtBoot(root, "LightLimitFix", true, &shaderUnread);
+			// ... and not loaded at all without its feature file, or with one that holds no version. Community Shaders' log, when it says that
+			// Light Limit Fix was loaded, goes before its files; that the log does not say so proves nothing (each shader mod words it its way)
+			bool        cut = false;
+			const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut);
+			std::string llfIni;
+			const auto  llfRead = Detail::ReadWhole(root / "Data/Shaders/Features/LightLimitFix.ini", llfIni);
+			shaderUnread = shaderUnread || llfRead == Detail::Read::kUnread;
+			const bool llfThere = llfRead == Detail::Read::kUnread || (llfRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(llfIni, { 0, 0, 0, 0 }));
+			const bool llf = (head && ShaderText::AddOnLoadedPerLog(*head, cut, "LightLimitFix").value_or(false)) ||
+			                 (llfThere && !Detail::DisabledAtBoot(root, "LightLimitFix", true, &shaderUnread));
 			const auto addOn = root / "Data/Shaders/InverseSquareLighting/InverseSquareLighting.hlsli";
 			if (Detail::There(addOn, shaderUnread)) {
 				// read whole or not is what counts here: the word itself is not asked of the add-on; one gone since the look is absent
@@ -419,8 +467,6 @@ namespace GameLighting
 				// session says so first (ShaderText::AddOnLoadedPerLog, its first MiB: the feature lines come at its plugin load); a log that
 				// says neither leaves it to the files: the feature's .ini in Shaders\Features at a version it loads, and not switched off at boot
 				const bool code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
-				bool       cut = false;
-				const auto head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut);
 				const auto perLog = head ? ShaderText::AddOnLoadedPerLog(*head, cut) : std::nullopt;
 				bool       loaded = perLog.value_or(false);
 				if (!perLog) {
@@ -430,8 +476,9 @@ namespace GameLighting
 					loaded = iniRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(ini) &&
 					         !Detail::DisabledAtBoot(root, "InverseSquareLighting", false, &shaderUnread);
 				}
-				out.shaderAddOnOff = code && !(loaded && llf);
-				out.shaderAddOn = code && !out.shaderAddOnOff;
+				out.shaderAddOnOff = code && !loaded;
+				out.shaderAddOnAlone = code && loaded && !llf;
+				out.shaderAddOn = code && loaded && llf;
 				shaderUnread = shaderUnread || read == Detail::Read::kUnread;
 			}
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
@@ -490,7 +537,9 @@ namespace GameLighting
 			"ENB settings in the game folder {}{}); lights drawn {}, shadows for many lights {}",
 			Name(a_found.lighting), a_found.communityShaders ? "loaded" : "not loaded",
 			a_found.shaderAddOn ? "installed" :
-								  (a_found.shaderAddOnOff ? "installed but not loaded by Community Shaders (its log, or its feature file and boot switch)" : "not installed"),
+								  (a_found.shaderAddOnOff      ? "installed but not loaded by Community Shaders (its log, or its feature file and boot switch)" :
+									  a_found.shaderAddOnAlone ? "installed, but Light Limit Fix, which draws with it, is not loaded" :
+																 "not installed"),
 			addOnLeft ? " - left over, not used" : "", a_found.shaderInLightLimitFix ? "yes" : "no", llfLeft ? " - left over, not used" : "",
 			a_found.enb ? "yes" : "no",
 			a_found.enbFilesLeft ? "yes" : "no", enbLeft ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain", a_found.shadowSystem ? "yes" : "no");

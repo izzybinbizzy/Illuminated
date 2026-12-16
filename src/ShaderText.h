@@ -28,23 +28,6 @@ namespace ShaderText
 			return a_s;
 		}
 
-		// one pair of brackets round the whole of it: "((0))" and "(0 || 1)", never "(0) || (1)"
-		[[nodiscard]] inline bool Wrapped(std::string_view a_s) noexcept
-		{
-			std::size_t depth = 0;
-			for (std::size_t i = 0; i < a_s.size(); ++i) {
-				if (a_s[i] == '(') {
-					++depth;
-				} else if (a_s[i] == ')' && depth > 0) {
-					--depth;
-				}
-				if (depth == 0) {
-					return i > 0 && i + 1 == a_s.size();
-				}
-			}
-			return false;
-		}
-
 		enum class Cond
 		{
 			kFalse,  // a plain 0: the compiler leaves the branch out
@@ -58,12 +41,19 @@ namespace ShaderText
 			while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
 				a_expr.remove_suffix(1);
 			}
-			// a number in brackets is the number: "#if (0)" and "#if ((0))" leave their branch out as "#if 0" does
-			while (Wrapped(a_expr)) {
-				a_expr = TrimFront(a_expr.substr(1, a_expr.size() - 2));
-				while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
-					a_expr.remove_suffix(1);
-				}
+			// a number in brackets is the number: "#if (0)" and "#if ((0))" leave their branch out as "#if 0" does. As many are taken off the
+			// front as off the back, in one pass; "(0) || (1)" keeps the brackets between, and is no plain number below
+			std::size_t opened = 0, closed = 0;
+			while (!a_expr.empty() && (a_expr.front() == '(' || std::isspace(static_cast<unsigned char>(a_expr.front())))) {
+				opened += a_expr.front() == '(' ? 1u : 0u;
+				a_expr.remove_prefix(1);
+			}
+			while (!a_expr.empty() && (a_expr.back() == ')' || std::isspace(static_cast<unsigned char>(a_expr.back())))) {
+				closed += a_expr.back() == ')' ? 1u : 0u;
+				a_expr.remove_suffix(1);
+			}
+			if (opened != closed) {
+				return Cond::kMaybe;
 			}
 			if (a_expr.empty()) {
 				return Cond::kMaybe;
@@ -246,7 +236,9 @@ namespace ShaderText
 			const auto end = code.find('\n', start);
 			const auto line = Detail::TrimFront(std::string_view(code).substr(start, end == std::string::npos ? std::string::npos : end - start));
 			if (!line.empty() && line.find_first_not_of(" \t\r\f\v") != std::string_view::npos) {
-				if (line.front() != '#' || line.starts_with("#include")) {
+				constexpr std::string_view kInclude = "#include";
+				// the directive itself, never a longer word that starts with it
+				if (line.front() != '#' || (line.starts_with(kInclude) && (line.size() == kInclude.size() || !Detail::Ident(line[kInclude.size()])))) {
 					return true;
 				}
 			}
@@ -353,17 +345,18 @@ namespace ShaderText
 	// the feature without that (its file missing, too old, obsolete), or its feature lines with none for it (switched off at boot,
 	// by the player's settings or an override file). Nothing: the log says neither (not there, or kept at another level), or a_cut: only
 	// its start was read, and the feature's line may stand past it
-	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log, bool a_cut = false)
+	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log, bool a_cut = false, std::string_view a_feature = "InverseSquareLighting")
 	{
+		const auto  ini = std::string(a_feature) + ".ini";
 		bool        named = false, features = false;
 		std::size_t start = 0;
 		while (start <= a_log.size()) {
 			const auto end = a_log.find('\n', start);
 			const auto line = a_log.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
-			if (line.find("InverseSquareLighting.ini") != std::string_view::npos && line.find("successfully loaded") != std::string_view::npos) {
+			if (line.find(ini) != std::string_view::npos && line.find("successfully loaded") != std::string_view::npos) {
 				return true;
 			}
-			named = named || line.find("InverseSquareLighting") != std::string_view::npos;
+			named = named || line.find(a_feature) != std::string_view::npos;
 			features = features || line.find("Loading Feature") != std::string_view::npos;
 			if (end == std::string_view::npos) {
 				break;

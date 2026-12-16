@@ -131,8 +131,8 @@ namespace Fade::Items
 		std::atomic<std::uint32_t>             gChoiceGeneration{ 0 };
 		std::array<std::atomic<RE::FormID>, 2> gInHands{};          // the player's left / right item now, for "in hand now"
 		std::array<std::atomic<RE::FormID>, 2> gEnchantsInHands{};  // ... and the row of its enchantment
-		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice; set
-		// at data load only
+		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice, and lines
+		// that could not be read; set when the file is read
 		std::vector<std::string> gKeptLines;
 		std::atomic<bool>        gItemsAbsent{ false };   // this session's read found no file of the new name (a first start, or only the old name's)
 		bool                     gItemsLooked{ false };   // the session's first read was made: only that one says whether a file was there (gLock)
@@ -228,29 +228,16 @@ namespace Fade::Items
 		// for when it is switched back on). nullopt: not a choice
 		[[nodiscard]] std::optional<Choice> ParseChoice(std::string_view a_text)
 		{
+			const auto read = SettingsText::ReadChoice(a_text);
+			if (!read) {
+				return std::nullopt;
+			}
 			Choice c;
-			auto   rest = SettingsText::Trim(a_text);
-			if (SettingsText::SameText(rest, "auto")) {
-				return c;
+			c.off = read->off;
+			c.colored = read->colored;
+			if (c.colored) {
+				c.color = { read->rgb[0] / 255.0f, read->rgb[1] / 255.0f, read->rgb[2] / 255.0f };
 			}
-			if (SettingsText::SameText(rest, "off")) {
-				c.off = true;
-				return c;
-			}
-			if (const auto comma = rest.find(','); comma != std::string_view::npos && SettingsText::SameText(SettingsText::Trim(rest.substr(0, comma)), "off")) {
-				c.off = true;
-				rest = rest.substr(comma + 1);
-			}
-			int rgb[3]{};
-			for (int& v : rgb) {
-				const auto comma = rest.find(',');
-				if (!SettingsText::ReadInt(SettingsText::Trim(rest.substr(0, comma)), v)) {
-					return std::nullopt;
-				}
-				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
-			}
-			c.colored = true;
-			c.color = { std::clamp(rgb[0], 0, 255) / 255.0f, std::clamp(rgb[1], 0, 255) / 255.0f, std::clamp(rgb[2], 0, 255) / 255.0f };
 			return c;
 		}
 
@@ -271,12 +258,14 @@ namespace Fade::Items
 				 << ";   Plugin.esp|0x00ABCD=255,128,0     its light in this color\n"
 				 << ";   Plugin.esp|0x00ABCD=off,255,128,0 off, and in this color when it is switched on again\n[Items]\n";
 			// held by name: a temporary owner would be gone before the loop starts, and a new catalog could free this one under it
-			const auto catalog = CatalogNow();
+			const auto                    catalog = CatalogNow();
+			std::vector<std::string_view> written;
 			for (const auto& item : catalog->items) {
 				const auto it = a_choices.find(item.id);
 				if (it == a_choices.end() || it->second.Auto()) {
 					continue;
 				}
+				written.push_back(item.key);
 				const auto& c = it->second;
 				const auto  rgb = std::format("{},{},{}", std::lround(c.color.red * 255.0f), std::lround(c.color.green * 255.0f), std::lround(c.color.blue * 255.0f));
 				std::string value = rgb;
@@ -285,9 +274,13 @@ namespace Fade::Items
 				}
 				text << item.key << "=" << value << "\n";
 			}
-			// a choice for an item not in this load order (its mod off for a session) is kept word for word
+			// a choice for an item not in this load order (its mod off for a session) is kept word for word, and so is a line that could not
+			// be read until its item has a choice again
 			for (const auto& line : a_kept) {
-				text << line << "\n";
+				const auto key = SettingsText::Trim(std::string_view(line).substr(0, line.find('=')));
+				if (std::ranges::none_of(written, [key](std::string_view a_key) { return SettingsText::SameText(a_key, key); })) {
+					text << line << "\n";
+				}
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
@@ -644,7 +637,13 @@ namespace Fade::Items
 					continue;
 				}
 				const auto c = ParseChoice(t.substr(eq + 1));
-				if (!c || c->Auto()) {
+				if (!c) {
+					// kept as written, so a save does not lose what the player typed; a choice made in the menu takes its place (Save)
+					SKSE::log::warn("lights by item: \"{}\" in {} is no choice (auto, off, r,g,b or off,r,g,b): the line is kept and not used", t, from);
+					gKeptLines.emplace_back(t);
+					continue;
+				}
+				if (c->Auto()) {
 					continue;
 				}
 				gChoices[id] = *c;

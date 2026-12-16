@@ -235,6 +235,15 @@ namespace Fade::Tuning
 			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, e.what());
 			return;
 		}
+		// an older file the player saved again since it was read above keeps what they saved
+		if (haveNew) {
+			bool        failed = false, damaged = false, there = false;
+			std::string why;
+			if (ReadWhole(Mod::kAdvancedPath, failed, damaged, why, there) != mainText) {
+				SKSE::log::info("advanced settings: {} changed since it was read, so it is not written again", Mod::kAdvancedPath);
+				return;
+			}
+		}
 		// a file made since the look above (there was none then) is never written over
 		if (const int cause = SettingsFile::WriteText(Mod::kAdvancedPath, rendered, false, haveNew); cause != 0) {
 			SKSE::log::warn("advanced settings: {} could not be written ({})", Mod::kAdvancedPath, SettingsFile::Cause(cause));

@@ -132,8 +132,11 @@ namespace Fade
 		// Another actor's value is not measured: his entry, as it always was
 		auto*       values = a_actor->IsPlayerRef() ? a_actor->AsActorValueOwner() : nullptr;
 		const auto* xCharge = values || !r.instance ? nullptr : r.instance->GetByType<RE::ExtraCharge>();
-		r.current = values ? values->GetActorValue(a_left ? RE::ActorValue::kLeftItemCharge : RE::ActorValue::kRightItemCharge) : xCharge ? xCharge->charge :
-		                                                                                                                                    r.max;
+		if (values) {
+			r.current = values->GetActorValue(a_left ? RE::ActorValue::kLeftItemCharge : RE::ActorValue::kRightItemCharge);
+		} else {
+			r.current = xCharge ? xCharge->charge : r.max;
+		}
 		// a maximum of 0 is an enchantment that never spends charge: always full
 		r.fraction = r.max > 0.0f ? Glow::Clamp01(r.current / r.max) : 1.0f;
 		return r;
