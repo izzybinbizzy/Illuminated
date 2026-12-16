@@ -1,6 +1,6 @@
 // HerShadow.cpp - her hand and staff lights cast their shadow through lights of our own (the shared HandMerge.h): Dynamic, a
-// shadow from each lit hand that moves with her arms, or Anchored, one steady shadow from between them. With Light Placer and a
-// shader mod that gives many lights shadows of their own, that casts them instead, from our Light Placer rows marked Shadow.
+// shadow that moves with her arms, or Anchored, one that holds its shape. With Light Placer and a shader mod that gives many lights
+// shadows of their own, that casts them instead, from our Light Placer rows marked Shadow, and only lights side by side are joined.
 // A glowing weapon's light sits at the middle of the weapon, not in the fist at its grip: Light Placer 5.2.0 places our rows' lights
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 
@@ -232,17 +232,16 @@ namespace Plugin
 			const std::lock_guard lock(gGlowLock);
 			gGlowQueue.clear();
 		}
-		// the shader mod's own shadow system casts the shadows of the lights marked Shadow in our Light Placer files; the record route
-		// has no such rows, so the carrier stays
-		if (ShadowSystem() && !RecordRoute()) {
-			return;
-		}
+		// the shader mod's own shadow system casts the shadows of the lights marked Shadow in our Light Placer files, and the carriers take
+		// only those side by side (both hands, both sprays); the record route has no such rows, so there every light is carried
+		const bool byShaders = ShadowSystem() && !RecordRoute();
 		// after the weapon glows are placed, so a staff's light is carried from its place this frame
 		static constexpr HandMerge::Mod mod{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf };
+		static constexpr HandMerge::Mod joined{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf, .castByShaders = true, .onlyJoined = true };
 		const bool                      off = LightsOff();
-		HandMerge::gAnchored.store(HandShadowsAnchored(), std::memory_order_relaxed);
+		HandMerge::gAnchored.store(HandShadowsAnchored() && !byShaders, std::memory_order_relaxed);
 		HandMerge::gInverseSquare.store(InverseSquare(), std::memory_order_relaxed);
-		HandMerge::Carry(mod, HandAndStaffShadows() && !off, off ? 0 : SpellShadowKinds());
+		HandMerge::Carry(byShaders ? joined : mod, HandAndStaffShadows() && !off, off ? 0 : SpellShadowKinds());
 	}
 
 	void DropHerShadow()

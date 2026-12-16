@@ -438,6 +438,12 @@ namespace Plugin
 		};
 		std::unordered_map<const RE::NiPointLight*, Blade> gBlades;  // under gFlickerLock
 
+		// a blade light only we hold (here, and as a flickering one above) is gone; under gFlickerLock
+		bool BladeGone(const std::pair<const RE::NiPointLight* const, Blade>& a_blade)
+		{
+			return a_blade.second.light->GetRefCount() <= (gFlickers.contains(a_blade.first) ? 2u : 1u);
+		}
+
 		void DressVibrantBlade(RE::ShaderReferenceEffect* a_effect)
 		{
 			const auto* weapon = RecordRoute() ? nullptr : WeaponOf(a_effect->controller);
@@ -505,7 +511,7 @@ namespace Plugin
 			{
 				const auto      turn = LightKit::Turn();  // before gFlickerLock (LightKit.h's order)
 				std::lock_guard l{ gFlickerLock };
-				std::erase_if(gBlades, [](const auto& a_kv) { return a_kv.second.light->GetRefCount() <= 1; });  // only we hold it: gone
+				std::erase_if(gBlades, BladeGone);
 				RE::BSVisit::TraverseScenegraphLights(root, look);
 				if (same && same != root) {
 					RE::BSVisit::TraverseScenegraphLights(same, look);
@@ -640,6 +646,7 @@ namespace Plugin
 				VisitList(lights.activeLights, changed, ratio, moved);
 				VisitList(lights.activeShadowLights, changed, ratio, moved);  // a shadow caster sits here instead
 				VisitList(queued, changed, ratio, moved);                     // added before the next draw
+				std::erase_if(gBlades, BladeGone);
 				if (!Scaling()) {
 					gFlickers.clear();  // Light Placer's own values stand from here on
 					Reindex();

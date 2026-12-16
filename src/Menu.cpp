@@ -179,7 +179,7 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			// on Community Shaders with Light Placer its own shadows cast from each hand: Dynamic only, the style cannot change it
+			// on Community Shaders with Light Placer its own shadows cast from the hands: Dynamic only, the style cannot change it
 			const bool csStyle = is(kHandShadowsId) && ShadowSystem() && !RecordRoute();
 			const bool greyed = (is(kYieldENBId) && !YieldUsable()) || (is(kHandShadowsId) && (!HandAndStaffShadows() || csStyle));
 			ImGuiMCP::BeginDisabled(greyed);
@@ -489,6 +489,7 @@ namespace Plugin
 
 		// the test window's ask (DevBench illuminated.control settingspopup): open the popup of the n-th Settings button drawn, once
 		std::atomic_int gTestPopup{ -1 };
+		bool            gInTestWindow = false;  // the render thread's: that window is being drawn
 		int             gButtonsSeen = 0;
 
 		void DrawPage(std::size_t a_page)
@@ -609,7 +610,7 @@ namespace Plugin
 						}
 						ImGuiMCP::SameLine(0.0f, 24.0f);
 						ImGuiMCP::PushID(s.id.c_str());
-						const int  wanted = gTestPopup.load();
+						const int  wanted = gInTestWindow ? gTestPopup.load() : -1;
 						const bool asked = wanted >= 0 && gButtonsSeen++ == wanted;
 						if (ImGuiMCP::SmallButton(T("Settings")) || asked) {
 							if (asked) {
@@ -680,6 +681,7 @@ namespace Plugin
 			if (ImGuiMCP::Begin("Illuminated (test)", nullptr, ImGuiMCP::ImGuiWindowFlags_NoCollapse) && page >= 0 &&
 				static_cast<std::size_t>(page) < gPages.size()) {
 				// guarded inside Begin / End, so a throw never leaves the window open on ImGui's stack
+				gInTestWindow = true;
 				LightKit::Guarded("menu: test window", [page] {
 					if (static_cast<std::size_t>(page) == gItemsAt) {
 						ItemsPage();
@@ -687,14 +689,17 @@ namespace Plugin
 						DrawPage(static_cast<std::size_t>(page));
 					}
 				});
+				gInTestWindow = false;
 			}
 			ImGuiMCP::End();
 		}
 	}
 
-	void ShowTestPopup(int a_button)
+	bool ShowTestPopup(int a_button)
 	{
-		gTestPopup = a_button < 0 ? -1 : a_button;
+		const bool open = gTestWindow && gTestPage.load() >= 0;
+		gTestPopup = open && a_button >= 0 ? a_button : -1;
+		return open;
 	}
 
 	std::string ShowTestPage(int a_page)

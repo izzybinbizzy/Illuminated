@@ -239,7 +239,7 @@ namespace Fade::Tuning
 		if (haveNew) {
 			bool        failed = false, damaged = false, there = false;
 			std::string why;
-			if (ReadWhole(Mod::kAdvancedPath, failed, damaged, why, there) != mainText) {
+			if (ReadWhole(Mod::kAdvancedPath, failed, damaged, why, there) != mainText || failed) {
 				SKSE::log::info("advanced settings: {} changed since it was read, so it is not written again", Mod::kAdvancedPath);
 				return;
 			}

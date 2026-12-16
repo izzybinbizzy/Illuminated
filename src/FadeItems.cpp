@@ -128,9 +128,10 @@ namespace Fade::Items
 		std::atomic<bool>                              gAnyChoice{ false };
 		std::atomic<std::uint32_t>                     gGeneration{ 0 };  // bumped on every change; the main thread copies on a change
 		// the player's choices alone (an edit or a read of the file): a save's retry is let go only when these moved on
-		std::atomic<std::uint32_t>             gChoiceGeneration{ 0 };
-		std::array<std::atomic<RE::FormID>, 2> gInHands{};          // the player's left / right item now, for "in hand now"
-		std::array<std::atomic<RE::FormID>, 2> gEnchantsInHands{};  // ... and the row of its enchantment
+		std::atomic<std::uint32_t>                            gChoiceGeneration{ 0 };
+		std::array<std::atomic<RE::FormID>, 2>                gInHands{};  // the player's left / right item now, for "in hand now"
+		constexpr std::size_t                                 kRowsPerHand = 4;
+		std::array<std::atomic<RE::FormID>, 2 * kRowsPerHand> gEnchantsInHands{};  // ... and the rows its enchantment's effects answer to, costliest first
 		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice, and lines
 		// that could not be read; set when the file is read
 		std::vector<std::string> gKeptLines;
@@ -278,7 +279,9 @@ namespace Fade::Items
 			// be read until its item has a choice again
 			for (const auto& line : a_kept) {
 				const auto key = SettingsText::Trim(std::string_view(line).substr(0, line.find('=')));
-				if (std::ranges::none_of(written, [key](std::string_view a_key) { return SettingsText::SameText(a_key, key); })) {
+				// a key another mod gave is its own in every letter; a game form's is one in any case
+				const bool form = FormShaped(key);
+				if (std::ranges::none_of(written, [key, form](std::string_view a_key) { return form ? SettingsText::SameText(a_key, key) : a_key == key; })) {
 					text << line << "\n";
 				}
 			}
@@ -494,7 +497,22 @@ namespace Fade::Items
 		{
 			const auto* ench = a_form ? HeldEnchantment(a_player, a_left) : nullptr;
 			gInHands[a_left ? 0 : 1].store(a_form ? a_form->GetFormID() : 0, std::memory_order_relaxed);
-			gEnchantsInHands[a_left ? 0 : 1].store(ench ? EnchantRowOf(ench->GetCostliestEffectItem()) : 0, std::memory_order_relaxed);
+			std::array<RE::FormID, kRowsPerHand> rows{};
+			if (ench) {
+				std::size_t count = 0;
+				const auto  add = [&](const RE::Effect* a_effect) {
+					if (const auto row = EnchantRowOf(a_effect); row && count < rows.size() && std::ranges::find(rows, row) == rows.end()) {
+						rows[count++] = row;
+					}
+				};
+				add(ench->GetCostliestEffectItem());
+				for (const auto* effect : ench->effects) {
+					add(effect);
+				}
+			}
+			for (std::size_t i = 0; i < rows.size(); ++i) {
+				gEnchantsInHands[(a_left ? 0 : kRowsPerHand) + i].store(rows[i], std::memory_order_relaxed);
+			}
 		}
 
 		void VisitActor(RE::Actor* a_actor)
@@ -968,9 +986,11 @@ namespace Fade::Items
 			std::lock_guard lock(gLock);
 			choices = gChoices;
 		}
-		const std::string needle = Lower(search);
-		const RE::FormID  hands[4]{ gInHands[0].load(std::memory_order_relaxed), gInHands[1].load(std::memory_order_relaxed),
-			gEnchantsInHands[0].load(std::memory_order_relaxed), gEnchantsInHands[1].load(std::memory_order_relaxed) };
+		const std::string                            needle = Lower(search);
+		std::array<RE::FormID, 2 + 2 * kRowsPerHand> hands{ gInHands[0].load(std::memory_order_relaxed), gInHands[1].load(std::memory_order_relaxed) };
+		for (std::size_t i = 0; i < gEnchantsInHands.size(); ++i) {
+			hands[2 + i] = gEnchantsInHands[i].load(std::memory_order_relaxed);
+		}
 		// one item's row: its light on or off, its color, its name, and Reset once it was changed
 		const auto row = [&choices](const Item& a_item) {
 			PushID(static_cast<int>(a_item.id));
@@ -1046,7 +1066,7 @@ namespace Fade::Items
 			}
 			row(item);
 		}
-		if (shown == 0) {
+		if (shown == 0 && (narrowed || !enchants)) {
 			TextDisabled("%s", handsOnly      ? T("Nothing with a light in hand right now.") :
 							   needle.empty() ? T("Nothing changed yet - search above.") :
 												T("Nothing by that name."));
