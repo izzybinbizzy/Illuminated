@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 29;
+	inline constexpr int kCount = 30;
 
 	namespace fs = std::filesystem;
 
@@ -103,6 +103,14 @@ namespace GameLightingChecks
 			const Held held(root / cs / "Overrides/Other_Global.json");
 			bool       unread = false;
 			GAMELIGHTING_CHECK(ask(root, &unread) == off && unread);
+		}
+		{
+			// 496efa4908: nothing says whether the cache side is on, and an override cannot be read: no answer, never a no
+			const auto root = Game("layer unread", false, true);
+			Put(root / cs / "Overrides/Other_Global.json", "{}");
+			const Held held(root / cs / "Overrides/Other_Global.json");
+			bool       unread = false;
+			GAMELIGHTING_CHECK(ask(root, &unread) == unknown && unread);
 		}
 		{
 			// the player's file itself held: no answer

@@ -409,13 +409,16 @@ namespace GameLighting
 					// Open Shaders too): one that switches it off counts
 					return *own && !LayerSwitchesOff(folder, says, a_unread, true);
 				}
-				if (LayerSwitchesOff(folder, says, a_unread)) {
+				bool       layerUnread = false;
+				const bool switchedOff = LayerSwitchesOff(folder, says, layerUnread);
+				a_unread = a_unread || layerUnread;
+				if (switchedOff) {
 					return false;
 				}
 				bool       defaultUnread = false;
 				const auto shipped = says(Part(CsSettings(folder / "SettingsDefault.json", &defaultUnread), "Light Limit Fix"));
 				a_unread = a_unread || defaultUnread;
-				return shipped ? shipped : (defaultUnread ? std::nullopt : std::optional<bool>(a_demand));
+				return shipped ? shipped : (defaultUnread || layerUnread ? std::nullopt : std::optional<bool>(a_demand));
 			};
 			if (!a_running && both && scheduled(true) == std::optional<bool>(false)) {
 				return false;
@@ -556,10 +559,10 @@ namespace GameLighting
 			const auto inLlf = Detail::FileNames(root / "Data/Shaders/LightLimitFix/Attenuation.hlsli", "InverseSquare");
 			out.shaderInLightLimitFix = inLlf.value_or(false) && llf;
 			shaderUnread = shaderUnread || !inLlf.has_value();
-			// Intellightent beside Open Shaders: Open Shaders leaves the game's shadow lights to it and schedules none itself. A setting that
+			// the scheduler is Light Limit Fix's own: none where that is not loaded. Intellightent beside Open Shaders: Open Shaders leaves the game's shadow lights to it and schedules none itself. A setting that
 			// could not be read is no yes either: a light handed over as a shadow light nobody draws goes dark, a plain one only casts none
 			bool       shadowUnread = false;
-			const bool scheduled = out.communityShaders && !::GetModuleHandleW(L"intellightent-ng.dll") && Detail::ShadowSystem(root, shadowUnread).value_or(false);
+			const bool scheduled = out.communityShaders && llf && !::GetModuleHandleW(L"intellightent-ng.dll") && Detail::ShadowSystem(root, shadowUnread).value_or(false);
 			out.shadowSystem = scheduled && !shadowUnread;
 			if (!shadowUnread) {
 				gSettingsWritten = written;
