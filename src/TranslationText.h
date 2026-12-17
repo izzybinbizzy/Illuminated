@@ -98,7 +98,7 @@ namespace TranslationText
 		if (next == '\'') {
 			return (after >= 'a' && after <= 'z') || static_cast<unsigned char>(after) >= 0x80;
 		}
-		return (next != '.' || after == ' ' || after == '\n') && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80);
+		return (next != '.' || after == ' ' || after == '\r' || after == '\n') && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80);
 	}
 
 	// a_s without its percentages ("100%", "0 %.", "[100 %]", "%100", "100%-"): a percent sign after a number, with no letter or sign of a
@@ -111,8 +111,8 @@ namespace TranslationText
 			const char c = a_s[i];
 			const char next = i + 1 < a_s.size() ? a_s[i + 1] : ' ';
 			const char after = i + 2 < a_s.size() ? a_s[i + 2] : ' ';
-			// a dash behind it starts a conversion only when one follows ("%-5d"); at the text's end or before a space it is a dash
-			const bool ends = std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80 || (next == '-' && after == ' ');
+			// a dash behind it starts a conversion only when one follows ("%-5d"); at the end of the text or a line or before a space it is a dash
+			const bool ends = std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80 || (next == '-' && (after == ' ' || after == '\r' || after == '\n'));
 			if (c == '%' && number && ends) {
 				number = false;
 				continue;

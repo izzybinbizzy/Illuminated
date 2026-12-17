@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 31;
+	inline constexpr int kCount = 34;
 
 	namespace fs = std::filesystem;
 
@@ -94,6 +94,13 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(ask(root) == off);
 			Put(root / cs / "Overrides/Test_LightLimitFix.json", R"({"_metadata":{"enabled":false},"ShadowSettings":{"Enabled":false}})");
 			GAMELIGHTING_CHECK(ask(root) == on);
+			// 545b386eb9: the player's own values over an override, for the feature or for every one
+			Put(root / cs / "Overrides/User/LightLimitFix.user.json", R"({"ShadowSettings":{"Enabled":false}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "Overrides/User/LightLimitFix.user.json", R"({"ShadowSettings":{"Enabled":true}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			Put(root / cs / "Overrides/User/Global.user.json", demandOff);
+			GAMELIGHTING_CHECK(ask(root) == off);
 		}
 		{
 			// 4fde1c283d: the player's no counts though an override cannot be read

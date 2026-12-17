@@ -320,7 +320,7 @@ namespace GameLighting
 		// whether a preset's or an override's Light Limit Fix file switches local shadows off. a_says reads the switch off a Light Limit Fix
 		// section. Which presets are in use is the shader mod's own state, so any that does counts: too few shadow lights only cost a
 		// shadow, one too many goes dark. Only files named for the feature (or an override for every feature) are opened.
-		// a_featureOverrides: a mod's own override for the feature alone, no preset and no file of the player's
+		// a_featureOverrides: a mod's own override for the feature alone and the player's values over an override, no preset
 		template <class Says>
 		[[nodiscard]] inline bool LayerSwitchesOff(const std::filesystem::path& a_folder, const Says& a_says, bool& a_unread, bool a_featureOverrides = false)
 		{
@@ -342,7 +342,7 @@ namespace GameLighting
 					if (it->path().extension() != L".json" || !(every || stem.ends_with(L"LightLimitFix"))) {
 						continue;
 					}
-					if ((a_featureOverrides && (every || own)) || (overrides && PassedOver(stem))) {
+					if ((a_featureOverrides && every && !own) || (overrides && PassedOver(stem))) {
 						continue;
 					}
 					const auto file = CsSettings(it->path(), &a_unread);
@@ -406,7 +406,7 @@ namespace GameLighting
 				};
 				if (const auto own = says(user)) {
 					// a mod's override for the feature can be laid over the player's own value (Community Shaders in the session it first meets it,
-					// Open Shaders too): one that switches it off counts
+					// Open Shaders too), and the player's values over such an override lie over both: one that switches it off counts
 					return *own && !LayerSwitchesOff(folder, says, a_unread, true);
 				}
 				bool       layerUnread = false;
