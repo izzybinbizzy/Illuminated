@@ -350,6 +350,9 @@ namespace Fade::Items
 			MarkChanged();
 		}
 
+		// the file's write asked for, from a copy of the choices as they are now
+		void QueueSave(const SKSE::TaskInterface& a_tasks);
+
 		// main thread: the file, once the choices have not moved for kSaveQuietMs (or at once, a_now) - written by an SKSE task
 		// from a copy, never under the fading pass's per-frame lock (this is called from inside it, UpdateHands)
 		void SaveIfSettled(bool a_now)
@@ -362,6 +365,20 @@ namespace Fade::Items
 				return;  // no task to write it with: kept dirty for the next try, never written under the lock
 			}
 			gDirty.store(false, std::memory_order_relaxed);
+			// a copy or a task that could not be made (memory): marked again, and tried once the quiet time has passed
+			bool queued = false;
+			LightKit::Guarded("lights by item save asked for", [&]() {
+				QueueSave(*tasks);
+				queued = true;
+			});
+			if (!queued) {
+				gChangedAt.store(NowMs(), std::memory_order_relaxed);
+				gDirty.store(true, std::memory_order_release);
+			}
+		}
+
+		void QueueSave(const SKSE::TaskInterface& a_tasks)
+		{
 			const auto                             generation = gChoiceGeneration.load(std::memory_order_relaxed);
 			std::unordered_map<RE::FormID, Choice> copy;
 			std::vector<std::string>               kept;
@@ -376,7 +393,7 @@ namespace Fade::Items
 			// a failed write is tried again after kSaveQuietMs, up to kSaveRetries times, then at the next change. A copy that a
 			// newer choice or a read of the file has passed is not tried again: the newer choices are saved with their own tries.
 			// Another mod's auto color is never saved, so it does not count here.
-			tasks->AddTask([c = std::move(copy), k = std::move(kept), r = std::move(resets), generation]() {
+			a_tasks.AddTask([c = std::move(copy), k = std::move(kept), r = std::move(resets), generation]() {
 				bool saved = false;
 				LightKit::Guarded("lights by item save", [&c, &k, &r, &saved]() { saved = Save(c, k, r); });  // a throw is a failed write, tried again below
 				LightKit::Guarded("lights by item save retry", [saved, generation]() {

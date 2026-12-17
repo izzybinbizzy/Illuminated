@@ -510,6 +510,15 @@ namespace Plugin
 			}
 		}
 
+		// a look that found nothing to run on, or failed part way: the effect's next update may ask again
+		void BladeLookFailed(std::uint32_t a_effect)
+		{
+			std::lock_guard l{ gFlickerLock };
+			if (const auto it = gBladeRoots.find(a_effect); it != gBladeRoots.end()) {
+				it->second.asked = false;
+			}
+		}
+
 		void DressVibrantBlade(RE::ShaderReferenceEffect* a_effect)
 		{
 			const auto* weapon = RecordRoute() ? nullptr : WeaponOf(a_effect->controller);
@@ -594,10 +603,25 @@ namespace Plugin
 			if (!ask) {
 				return;
 			}
-			if (const auto* tasks = SKSE::GetTaskInterface()) {
-				tasks->AddTask([root, id = a_effect->effectID, hers = weapon->target && weapon->target->IsPlayerRef()]() {
-					LightKit::Guarded("blade lights found", [&]() { FindBladeLights(root, id, hers); });
-				});
+			const auto id = a_effect->effectID;
+			bool       queued = false;
+			LightKit::Guarded("blade lights asked for", [&]() {
+				if (const auto* tasks = SKSE::GetTaskInterface()) {
+					tasks->AddTask([root, id, hers = weapon->target && weapon->target->IsPlayerRef()]() {
+						bool looked = false;
+						LightKit::Guarded("blade lights found", [&]() {
+							FindBladeLights(root, id, hers);
+							looked = true;
+						});
+						if (!looked) {
+							BladeLookFailed(id);
+						}
+					});
+					queued = true;
+				}
+			});
+			if (!queued) {
+				BladeLookFailed(id);
 			}
 		}
 
