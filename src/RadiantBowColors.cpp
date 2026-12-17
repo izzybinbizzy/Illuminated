@@ -126,8 +126,10 @@ namespace Plugin
 		// an item's pick: its own (0 = as All, else the id + 1), else All's
 		[[nodiscard]] Pick PickOf(const std::map<std::string, std::string>& a_keys, const char* a_item, const char* a_hue)
 		{
-			const Pick global{ std::clamp(static_cast<int>(Number(a_keys, "iglobal", 0.0f)), 0, kCustom), Number(a_keys, "fglobalhue", 210.0f) };
-			const int  own = std::clamp(static_cast<int>(Number(a_keys, a_item, 0.0f)), 0, kCustom + 1);
+			// held to the choices before it is made whole: a number past an int's range has no whole value
+			const auto choice = [&](const char* a_key, int a_most) { return static_cast<int>(std::clamp(Number(a_keys, a_key, 0.0f), 0.0f, static_cast<float>(a_most))); };
+			const Pick global{ choice("iglobal", kCustom), Number(a_keys, "fglobalhue", 210.0f) };
+			const int  own = choice(a_item, kCustom + 1);
 			return own == 0 ? global : Pick{ own - 1, Number(a_keys, a_hue, 210.0f) };
 		}
 

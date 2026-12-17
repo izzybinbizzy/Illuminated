@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 namespace Fade
 {
@@ -147,7 +148,11 @@ namespace Fade
 #endif
 	void ReapplyAll();                                                   // after a cell's light animation: this frame's numbers again, every hand's
 	void Rebase(RE::NiPointLight* a_light, float a_ratio, float a_now);  // the plugin's Brightness moved a steady light
-	void ReleaseAll();                                                   // every light back as we found it
+	// the fading lock, for a pass that writes lights and rebases them in one step, so no hand pass reads a light in between. Taken
+	// before a LightKit::Turn (LightKit.h's order); RebaseHeld only while it is held
+	[[nodiscard]] std::unique_lock<std::mutex> Writing();
+	void                                       RebaseHeld(RE::NiPointLight* a_light, float a_ratio, float a_now);
+	void                                       ReleaseAll();  // every light back as we found it
 	// Lights by Item wrote this light (FadeItems.cpp, under gLock): the fading pass and Brightness keep their own base
 	void NoteItemWrite(RE::NiPointLight* a_light, float a_fadeBefore, float a_fadeAfter, const RE::NiColor& a_colorBefore,
 		const RE::NiColor& a_colorAfter);

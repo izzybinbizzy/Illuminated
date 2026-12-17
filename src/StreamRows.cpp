@@ -756,6 +756,9 @@ namespace StreamRows
 						!hung) {
 						continue;
 					}
+					if (CasterStopped(live.beam.get())) {
+						continue;  // let go since the last layout, which has not darkened it yet; lit again, it asks anew
+					}
 					if (const int rank = SeatRank(live); rank >= 0) {
 						wanting.emplace_back(rank, &live);
 					}

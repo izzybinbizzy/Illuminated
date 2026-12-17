@@ -708,6 +708,7 @@ namespace Plugin
 			return {};
 		}
 		const bool open = a_page >= 0 && static_cast<std::size_t>(a_page) < gPages.size();
+		gTestPopup = -1;  // one asked for on the page before is never opened on this one
 		gTestPage = open ? a_page : -1;
 		gTestWindow->IsOpen = open;
 		return open ? gPages[static_cast<std::size_t>(a_page)] : std::string("closed");

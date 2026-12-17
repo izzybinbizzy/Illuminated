@@ -46,7 +46,7 @@
 // Placer: the fading module reports every fade it writes (NoteFadeWrite - taken only when it started from a value this
 // pass had scaled, or a light never scaled yet would look done), and a slider change tells it how far a
 // steady light moved (Fade::Rebase). Lock order is always the fading module's lock, then gFlickerLock - never the
-// other way round (Fade::Rebase is called after gFlickerLock is let go).
+// other way round (Frame and DressVibrantBlade take Fade::Writing before gFlickerLock and tell it by Fade::RebaseHeld).
 
 #include "Plugin.h"
 #include "Fade.h"
@@ -444,6 +444,24 @@ namespace Plugin
 			return a_blade.second.light->GetRefCount() <= (gFlickers.contains(a_blade.first) ? 2u : 1u);
 		}
 
+		// an enchantment's shader leaves its weapon: the blade lights it had are let go here, the flickering note of each with it - two lists
+		// held one, so neither would ever read it as gone. Light Placer takes them off the scene itself. Any thread
+		void ForgetBlade(const RE::ShaderReferenceEffect* a_effect)
+		{
+			std::array<char, 24>   mark{};
+			const auto             end = std::format_to_n(mark.data(), mark.size(), "]({})#", a_effect->effectID).out;
+			const std::string_view own{ mark.data(), static_cast<std::size_t>(end - mark.data()) };
+			std::vector<Blade>     gone;  // let go after the lock
+			std::lock_guard        l{ gFlickerLock };
+			std::erase_if(gBlades, [&](auto& a_kv) {
+				if (!std::string_view{ a_kv.second.light->name.c_str() }.contains(own)) {
+					return false;
+				}
+				gone.push_back(std::move(a_kv.second));
+				return true;
+			});
+		}
+
 		void DressVibrantBlade(RE::ShaderReferenceEffect* a_effect)
 		{
 			const auto* weapon = RecordRoute() ? nullptr : WeaponOf(a_effect->controller);
@@ -505,20 +523,21 @@ namespace Plugin
 			if (!root) {
 				return;
 			}
-			auto* body = weapon->target ? weapon->target->Get3D(false) : nullptr;
-			// in first person Light Placer hangs them on the third-person node of the same name
-			auto* same = body ? body->GetObjectByName(root->name) : nullptr;
-			{
-				const auto      turn = LightKit::Turn();  // before gFlickerLock (LightKit.h's order)
-				std::lock_guard l{ gFlickerLock };
-				std::erase_if(gBlades, BladeGone);
-				RE::BSVisit::TraverseScenegraphLights(root, look);
-				if (same && same != root) {
-					RE::BSVisit::TraverseScenegraphLights(same, look);
-				}
+			// in first person Light Placer hangs hers on the third-person node of the same name. Anyone else's art hangs on the one body he
+			// has, so his is never looked through here: this runs off the main thread, where that body may be changing
+			const bool                          hers = weapon->target && weapon->target->IsPlayerRef();
+			const RE::NiPointer<RE::NiAVObject> body(hers ? weapon->target->Get3D(false) : nullptr);
+			auto*                               same = body ? body->GetObjectByName(root->name) : nullptr;
+			const auto                          fading = Fade::Writing();  // before the turn, and that before gFlickerLock (LightKit.h's order)
+			const auto                          turn = LightKit::Turn();
+			std::lock_guard                     l{ gFlickerLock };
+			std::erase_if(gBlades, BladeGone);
+			RE::BSVisit::TraverseScenegraphLights(root, look);
+			if (same && same != root) {
+				RE::BSVisit::TraverseScenegraphLights(same, look);
 			}
 			for (const auto& m : moved) {
-				Fade::Rebase(m.light, m.ratio, m.now);
+				Fade::RebaseHeld(m.light, m.ratio, m.now);
 			}
 		}
 
@@ -641,7 +660,8 @@ namespace Plugin
 			// copied under the game's queue lock BEFORE the turn: inside a turn nothing waits on a game lock (LightKit.h)
 			const auto queued = QueuedLights(scene);
 			{
-				const auto      turn = LightKit::Turn();  // let go at the brace, before Fade::Rebase (the fading lock comes before the turn)
+				const auto      fading = Fade::Writing();  // before the turn (LightKit.h's order), so the hand pass reads no light moved and not yet rebased
+				const auto      turn = LightKit::Turn();
 				std::lock_guard l{ gFlickerLock };
 				VisitList(lights.activeLights, changed, ratio, moved);
 				VisitList(lights.activeShadowLights, changed, ratio, moved);  // a shadow caster sits here instead
@@ -653,9 +673,9 @@ namespace Plugin
 				} else if (std::erase_if(gFlickers, [](const auto& a_kv) { return a_kv.second.light->GetRefCount() <= 1; }) > 0) {  // only we hold it: gone
 					Reindex();                                                                                                      // the gone entries' pointers leave the two maps
 				}
-			}
-			for (const auto& m : moved) {
-				Fade::Rebase(m.light, m.ratio, m.now);  // the scene's lists hold each light, so it is alive this frame
+				for (const auto& m : moved) {
+					Fade::RebaseHeld(m.light, m.ratio, m.now);  // the scene's lists hold each light, so it is alive this frame
+				}
 			}
 		}
 
@@ -715,6 +735,7 @@ namespace Plugin
 					NoteFleshStarted(a_this);
 					// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
 					LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
+					LightKit::Guarded("blade lights let go", [a_this]() { ForgetBlade(a_this); });
 				}
 				NoteArtLook();  // a shader taken off the game's list by this call is never marked finished: its body light goes at the walk
 				func(a_this);

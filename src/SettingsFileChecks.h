@@ -12,13 +12,26 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 62;
+	inline constexpr int kCount = 82;
+
+	// text as UTF-16 with no mark, in either byte order
+	[[nodiscard]] inline std::string Wide(std::u16string_view a_text, bool a_big)
+	{
+		std::string out;
+		for (const char16_t c : a_text) {
+			const char lo = static_cast<char>(c & 0xFF), hi = static_cast<char>(c >> 8);
+			out += a_big ? hi : lo;
+			out += a_big ? lo : hi;
+		}
+		return out;
+	}
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -213,6 +226,22 @@ namespace SettingsFileChecks
 			std::string one, two, none;
 			const bool  read = std::getline(in, one) && std::getline(in, two) && !std::getline(in, none);
 			SETTINGSFILE_CHECK(read && one == "A=1" && two == "B=2" && in.exceptions() == std::ios::badbit);
+		}
+		for (const bool bigEnd : { false, true }) {
+			// UTF-16 with no mark and plain settings after it: two files joined, left as they are
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"A=1\n", bigEnd) + "[Settings]\nBrightness=150\n").Unreadable());
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"; \u4f60\u597d\nA=1\n", bigEnd) + "Brightness=150\n").Unreadable());
+			// ... as short as they come, and the plain one first
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"A=1\n", bigEnd) + "B=2\n").Unreadable());
+			SETTINGSFILE_CHECK(SettingsFile::Judge("B=2\n" + Wide(u"A=1\n", bigEnd)).Unreadable());
+			// a note whose letters hold the bytes of a line end and of an = sign is still a note
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u";\u4f60\u597d\u4f60\u597d\u4f60\u597d\u4e0a\u4e3d\u4e0a\nA=1\n", bigEnd)).text ==
+							   ";\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x8A\xE4\xB8\xBD\xE4\xB8\x8A\nA=1\n");
+			// a note alone whose letter holds the byte of an = sign, and one behind a space or a tab
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u";\u4e3d\n", bigEnd)).state == State::kRead);
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u" ;x", bigEnd)).text == " ;x");
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"\t# x", bigEnd)).text == "\t# x");
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"[Settings]\nBrightness=150\n", bigEnd)).text == "[Settings]\nBrightness=150\n");
 		}
 		// a read that throws part way leaves its file marked unread, one that ends does not
 		{

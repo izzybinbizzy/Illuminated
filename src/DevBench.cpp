@@ -78,6 +78,7 @@ namespace Plugin
 				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
 				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
 				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "armsFolded", step.folds.load(std::memory_order_relaxed) },
+				{ "leftLit", step.leftLit.load(std::memory_order_relaxed) },
 				{ "bodiesCut", ShadowCut::gCuts.load(std::memory_order_relaxed) },
 				{ "lastRoots", ShadowCut::gLastRoots.load(std::memory_order_relaxed) } };
 			return out;
@@ -188,7 +189,8 @@ namespace Plugin
 					const auto now = SettingJson(settings[i]);
 					DevBenchGlue::Emit("illuminated.settingChanged",
 						[&] { return json{ { "id", settings[i].id }, { "ini", settings[i].ini }, { "value", settings[i].value.load() } }; });
-					return json{ { "ok", true }, { "setting", now }, { "note", "applied to the lights at the next frame" } };
+					return json{ { "ok", true }, { "setting", now }, { "saved", IniUnread() ? "no: the settings file was not read whole, so nothing is saved this session" : "queued with the change" },
+						{ "note", "applied to the lights at the next frame" } };
 				}
 			}
 			json ids = json::array();

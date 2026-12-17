@@ -120,6 +120,10 @@ namespace Glow
 		// never gives back the old brightness
 		void Rebase(float a_ratio) noexcept
 		{
+			// a base past the float range is never kept (Restore would hand it to the light): the next read takes the live value as the base
+			if (!std::isfinite(base * a_ratio) || !std::isfinite(driftFrom * a_ratio) || !std::isfinite(restoreTo * a_ratio) || !std::isfinite(follow * a_ratio)) {
+				return;
+			}
 			base *= a_ratio;
 			driftFrom *= a_ratio;
 			restoreTo *= a_ratio;
@@ -179,6 +183,7 @@ namespace Glow
 						newRatio = r;
 						newRatioVotes = votes;
 						haveNewRatio = true;
+						newRatioSigns = 0;
 					} else if (votes - newRatioVotes >= kLoopVotes && LoopShown()) {
 						loopLo = loopHi = r;
 						haveNewRatio = false;
@@ -186,7 +191,12 @@ namespace Glow
 				} else if (inBand) {
 					haveNewRatio = false;
 				}
-				lastFeedback = watch == Watch::kFrozen && (inBand || (loopLo == r && loopHi == r));
+				// a new ratio kept while our writes went both ways of the dither follows them already: the loop's, though its run is not full yet
+				// (an owner's own value keeps no ratio across a sign: the two writes lie a whole percent apart)
+				if (haveNewRatio) {
+					newRatioSigns = static_cast<std::uint8_t>(newRatioSigns | (prevSign > 0.0f ? 1 : 2));
+				}
+				lastFeedback = watch == Watch::kFrozen && (inBand || (loopLo == r && loopHi == r) || (haveNewRatio && newRatioSigns == 3));
 			}
 			follow = a_current;  // what came back this time, for the next frozen vote
 			switch (watch) {
@@ -370,6 +380,7 @@ namespace Glow
 		float         lastRaw{ 0.0f };     // the raw read-back ratio's log, last vote frame
 		float         newRatio{ 0.0f };    // held: a ratio the reads moved to, out of the loop's band, while the votes judge it
 		int           newRatioVotes{ 0 };  // the vote count when that ratio first showed
+		std::uint8_t  newRatioSigns{ 0 };  // the signs of our dither a new ratio was read across (1 up, 2 down)
 		bool          haveNewRatio{ false };
 		float         lastToWrite{ 1.0f };    // following: the last read's ratio to our write
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)

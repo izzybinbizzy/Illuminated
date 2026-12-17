@@ -172,8 +172,10 @@ namespace Po3Tweaks
 		switch (a_key.kind) {
 		case Po3TweaksText::Key::kFormID:
 			{
-				auto* dh = RE::TESDataHandler::GetSingleton();
-				return dh ? dh->LookupForm(a_key.local, a_key.plugin) : nullptr;
+				// LookupForm adds the number to the file's index, so it must be the plugin's own part only
+				auto*       dh = RE::TESDataHandler::GetSingleton();
+				const auto* file = dh ? dh->LookupModByName(a_key.plugin) : nullptr;
+				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, file->IsLight()), a_key.plugin) : nullptr;
 			}
 		case Po3TweaksText::Key::kEditorID:
 			// its own copy: a trimmed key is a view into a longer line, and the lookup reads to a NUL

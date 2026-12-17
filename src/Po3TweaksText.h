@@ -60,6 +60,13 @@ namespace Po3TweaksText
 		}
 	}
 
+	// the part of a form ID that is the plugin's own: 12 bits in a light plugin, 24 in a full one. A load-order prefix copied from a
+	// record editor ("0x0A012345", "0xFE001801") is dropped
+	[[nodiscard]] inline std::uint32_t LocalID(std::uint32_t a_id, bool a_lightPlugin) noexcept
+	{
+		return a_id & (a_lightPlugin ? 0x00000FFFu : 0x00FFFFFFu);
+	}
+
 	[[nodiscard]] inline FormKey ParseKey(std::string_view a_text) noexcept
 	{
 		const auto text = Detail::Trim(a_text);

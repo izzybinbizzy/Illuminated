@@ -10,6 +10,7 @@
 
 #include "Fade.h"
 #include "Plugin.h"
+#include "StreamRows.h"
 
 namespace Plugin
 {
@@ -48,10 +49,21 @@ namespace Plugin
 		void AfterMenu()
 		{
 			if (ShadowSystemSwitchedOff()) {
-				ApplyGlobals();  // the Shadow rows' globals go to 0, so their plain twins show
+				ApplyGlobals();         // the Shadow rows' globals go to 0, so their plain twins show
+				StreamRows::Refresh();  // a stream in the air gives its shadow light back for a plain one
 				DropArtLights();
 				DropHerShadow();
 				DropSheathedGlow();
+			}
+		}
+
+		// the shader mod's own window sends no event of the game as it closes: her next draw, cast or swing asks too. Any thread: only queued
+		void AskShadows()
+		{
+			if (ShadowSystem()) {
+				if (auto* tasks = SKSE::GetTaskInterface()) {
+					tasks->AddTask([]() { LightKit::Guarded("her action", []() { AfterMenu(); }); });
+				}
 			}
 		}
 
@@ -65,10 +77,8 @@ namespace Plugin
 						if (auto* tasks = SKSE::GetTaskInterface()) {
 							tasks->AddTask([]() { LightKit::Guarded("loading screen ended", []() { AfterLoadingScreen(); }); });
 						}
-					} else if (a_event && !a_event->opening && ShadowSystem()) {
-						if (auto* tasks = SKSE::GetTaskInterface()) {
-							tasks->AddTask([]() { LightKit::Guarded("menu closed", []() { AfterMenu(); }); });
-						}
+					} else if (a_event && !a_event->opening) {
+						AskShadows();
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -160,6 +170,18 @@ namespace Plugin
 		};
 
 		// what else changes which light a weapon in a hand wants. Only noted, any thread
+		class HerActions final : public RE::BSTEventSink<SKSE::ActionEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const SKSE::ActionEvent* a_event, RE::BSTEventSource<SKSE::ActionEvent>*) override
+			{
+				if (a_event && a_event->actor && a_event->actor->GetFormID() == 0x14) {
+					LightKit::Guarded("her action event", []() { AskShadows(); });
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
 		class WeaponChanges final :
 			public RE::BSTEventSink<RE::TESEquipEvent>,
 			public RE::BSTEventSink<SKSE::CameraEvent>,
@@ -206,6 +228,7 @@ namespace Plugin
 		DropFleshRoots();
 		NoteArtLook();
 		NoteWeaponLook();
+		RelightWards();  // a ward still up keeps its light
 		Fade::WakeHands();
 	}
 
@@ -216,6 +239,10 @@ namespace Plugin
 		static LoadingWatch loading;
 		if (auto* ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&loading);
+		}
+		static HerActions hers;
+		if (auto* actions = ShadowSystem() ? SKSE::GetActionEventSource() : nullptr) {
+			actions->AddEventSink(&hers);
 		}
 	}
 

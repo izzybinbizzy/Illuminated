@@ -72,8 +72,24 @@ namespace TranslationText
 		return in('0') || two || three;
 	}
 
-	// a_s without its percentages ("100%", "0 %.", "[100 %]"): a percent sign after a number, with no letter or sign of a conversion right
-	// behind it
+	// whether the % at a_at stands before its number, as Turkish writes a percentage ("%100"): whole digits and then the text's end, a space
+	// or a sign no conversion goes on with ("%100s" and "%100.5f" do)
+	[[nodiscard]] inline bool PercentBefore(std::string_view a_s, std::size_t a_at)
+	{
+		std::size_t end = a_at + 1;
+		while (end < a_s.size() && a_s[end] >= '0' && a_s[end] <= '9') {
+			++end;
+		}
+		if (end == a_at + 1) {
+			return false;
+		}
+		const char next = end < a_s.size() ? a_s[end] : ' ';
+		const char after = end + 1 < a_s.size() ? a_s[end + 1] : ' ';
+		return (next != '.' || after == ' ' || after == '\n') && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80);
+	}
+
+	// a_s without its percentages ("100%", "0 %.", "[100 %]", "%100", "100%-"): a percent sign after a number, with no letter or sign of a
+	// conversion right behind it, or one right before its number
 	inline std::string NoPercentages(std::string_view a_s)
 	{
 		std::string out;
@@ -81,8 +97,14 @@ namespace TranslationText
 		for (std::size_t i = 0; i < a_s.size(); ++i) {
 			const char c = a_s[i];
 			const char next = i + 1 < a_s.size() ? a_s[i + 1] : ' ';
-			if (c == '%' && number && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80)) {
+			const char after = i + 2 < a_s.size() ? a_s[i + 2] : ' ';
+			// a dash behind it starts a conversion only when one follows ("%-5d"); at the text's end or before a space it is a dash
+			const bool ends = std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80 || (next == '-' && after == ' ');
+			if (c == '%' && number && ends) {
 				number = false;
+				continue;
+			}
+			if (c == '%' && !number && PercentBefore(a_s, i)) {
 				continue;
 			}
 			// a no-break space (its UTF-8 bytes) counts as a space

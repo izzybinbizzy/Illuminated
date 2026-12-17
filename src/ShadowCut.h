@@ -135,13 +135,17 @@ namespace ShadowCut
 					}
 				}
 			}
-			// an empty list would send the walk back to the whole scene, the parts with it; the saved roots are let go here, as
-			// PutBack lets them go after a swap, so no scene part is held past this walk
-			if (!any || gRoots.empty()) {
-				gSavedRoots.clear();
-				gRoots.clear();
-				gChain.clear();
+			if (!any) {
 				return;
+			}
+			// the glowing thing was all there was: an empty list would send the walk back to the whole scene, so it is handed a node with
+			// nothing under it
+			if (gRoots.empty()) {
+				static const RE::NiPointer<RE::NiNode> nothing{ RE::NiNode::Create(0) };
+				if (!nothing) {
+					return;
+				}
+				gRoots.push_back(nothing.get());
 			}
 			a_swapped = true;
 			data.sceneAccumArray.clear();
@@ -152,6 +156,14 @@ namespace ShadowCut
 			gLastRoots.store(static_cast<std::uint32_t>(gRoots.size()), std::memory_order_relaxed);
 		}
 
+		// the walk's lists let go, so no scene part is held past it
+		inline void Forget() noexcept
+		{
+			gSavedRoots.clear();
+			gRoots.clear();
+			gChain.clear();
+		}
+
 		// the light's root list as it was
 		inline void PutBack(RE::BSShadowLight* a_light)
 		{
@@ -160,9 +172,6 @@ namespace ShadowCut
 			for (const auto& root : gSavedRoots) {
 				list.push_back(root);
 			}
-			gSavedRoots.clear();
-			gRoots.clear();
-			gChain.clear();
 		}
 
 		// BSShadowLight::Accumulate on the omni shadow light; a walk handed its own culling scene is left alone
@@ -170,16 +179,21 @@ namespace ShadowCut
 		{
 			static void thunk(RE::BSShadowLight* a_this, std::uint32_t& a_count, std::uint32_t a_channel, RE::NiAVObject* a_cullingScene)
 			{
-				const Parts parts = a_cullingScene ? Parts{} : gAsk(static_cast<const RE::BSLight*>(a_this));
+				// one walk at a time uses the lists above: a walk begun inside another is left as the game makes it
+				static bool walking = false;
+				const Parts parts = a_cullingScene || walking ? Parts{} : gAsk(static_cast<const RE::BSLight*>(a_this));
 				if (!parts[0] && !parts[1]) {
 					return func(a_this, a_count, a_channel, a_cullingScene);
 				}
+				walking = true;
 				bool swapped = false;
 				Safely([a_this, &parts, &swapped]() { Leave(a_this, parts, swapped); });
 				func(a_this, a_count, a_channel, a_cullingScene);
 				if (swapped) {
 					Safely([a_this]() { PutBack(a_this); });
 				}
+				Forget();
+				walking = false;
 			}
 
 			static inline REL::Relocation<decltype(thunk)> func;

@@ -261,6 +261,7 @@ namespace Fade::Items
 			// held by name: a temporary owner would be gone before the loop starts, and a new catalog could free this one under it
 			const auto                    catalog = CatalogNow();
 			std::vector<std::string_view> written;
+			std::ostringstream            chosen;  // written after the kept lines: of two lines that come to name one row, the last is read
 			for (const auto& item : catalog->items) {
 				const auto it = a_choices.find(item.id);
 				if (it == a_choices.end() || it->second.Auto()) {
@@ -273,7 +274,7 @@ namespace Fade::Items
 				if (c.off) {
 					value = c.colored ? "off," + rgb : std::string("off");  // off, and the color it takes when switched on again
 				}
-				text << item.key << "=" << value << "\n";
+				chosen << item.key << "=" << value << "\n";
 			}
 			// a choice for an item not in this load order (its mod off for a session) is kept word for word, and so is a line that could not
 			// be read until its item has a choice again
@@ -285,6 +286,7 @@ namespace Fade::Items
 					text << line << "\n";
 				}
 			}
+			text << chosen.str();
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
 			const int cause = SettingsFile::Save(Mod::kItemsPath, text, gItemsAbsent);
@@ -1035,7 +1037,7 @@ namespace Fade::Items
 		std::size_t shown = 0;
 		// every weapon of an enchantment at once, closed until opened; the list below leaves these rows out while it is open
 		const bool enchants = CollapsingHeader(T("Weapon enchantments"));
-		MenuStyle::Tip(T("One color for every weapon with the same enchantment. A color picked for one weapon wins over it."));
+		MenuStyle::Tip(T("One color for every weapon whose enchantment has this name. A color picked for one weapon wins over it."));
 		if (enchants) {
 			PushID("enchantments");
 			for (const auto& item : catalog->items) {

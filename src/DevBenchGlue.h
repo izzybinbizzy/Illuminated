@@ -152,9 +152,16 @@ namespace DevBenchGlue
 	}
 
 	// what a tool replies when the main thread did not run its work within the wait
-	// a_readWith: the read that shows this work's result (none: inspect)
-	inline json NotRunYet(const char* a_readWith = nullptr)
+	// a_readWith: the read that shows this work's result (none: inspect). a_noRead: nothing reads it back (a test window): said so, as the
+	// same call made again would be a new order
+	inline json NotRunYet(const char* a_readWith = nullptr, bool a_noRead = false)
 	{
+		if (a_noRead) {
+			return json{ { "ok", true }, { "queued", true },
+				{ "note",
+					"the game has not finished it yet (loading or paused): it was not cancelled and runs on the main thread. Nothing reads it "
+					"back; the same call again is a new order, not a look" } };
+		}
 		return json{ { "ok", true }, { "queued", true },
 			{ "note", std::string("the game has not finished it yet (loading or paused): it was not cancelled and runs on the main thread - "
 								  "read ") +

@@ -421,9 +421,8 @@ namespace Plugin
 
 		void SetColor(RE::TESObjectLIGH* a_light, const RE::Color& a_color)
 		{
-			a_light->data.color.red = a_color.red;
-			a_light->data.color.green = a_color.green;
-			a_light->data.color.blue = a_color.blue;
+			// written whole: a light made from it meanwhile never takes half of one color and half of another
+			a_light->data.color = RE::Color{ a_color.red, a_color.green, a_color.blue, a_light->data.color.alpha };
 		}
 
 		// a raised copy's color for the settings as they are now: on the game's own art, the color its element's hand wears for
@@ -587,6 +586,7 @@ namespace Plugin
 		// release by its root's address: gLive holds that root until the drop, so the address is the same 3D's when its turn comes
 		std::vector<RE::FormID>            gToHang;
 		std::vector<const RE::NiAVObject*> gToDrop;
+		std::vector<RE::FormID>            gBeforeLoad;      // the wards lit when a save began to load: lit again when it fails and their world stays
 		std::uint32_t                      gSweepClock = 0;  // frames since the last sweep (main thread)
 
 		// every ward belongs to Dynamic Wards: when that mod is here, this pass does not light a ward
@@ -1072,9 +1072,23 @@ namespace Plugin
 		}
 		auto*           scene = LightKit::Scene();
 		std::lock_guard l{ gLiveLock };
+		gBeforeLoad.clear();
+		for (const auto& live : gLive | std::views::values) {
+			if (const auto* ref = live.root ? live.root->GetUserData() : nullptr) {
+				gBeforeLoad.push_back(ref->GetFormID());
+			}
+		}
 		ForgetIf(scene, [](const Live&) { return true; });
 		gToHang.clear();
 		gToDrop.clear();
+	}
+
+	void RelightWards()
+	{
+		std::lock_guard l{ gLiveLock };
+		gToHang.insert(gToHang.end(), gBeforeLoad.begin(), gBeforeLoad.end());
+		gBeforeLoad.clear();
+		gStreamsAwake.store(true, std::memory_order_relaxed);
 	}
 
 	bool StreamLightsAwake()
