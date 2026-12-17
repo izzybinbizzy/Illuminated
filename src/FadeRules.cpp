@@ -22,6 +22,7 @@
 #include "Fade.h"
 
 #include "FadeRulesText.h"
+#include "Po3Tweaks.h"
 #include "SettingsFile.h"
 
 #include <cstddef>
@@ -77,7 +78,7 @@ namespace Fade
 			auto*       dh = RE::TESDataHandler::GetSingleton();
 			const auto* file = dh ? dh->LookupModByName(a_plugin) : nullptr;
 			// LookupForm adds the local ID to the file's index, so it must be the plugin's own part only
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(a_id, file->compileIndex == 0xFE), a_plugin) : nullptr;
+			const auto* form = file ? dh->LookupForm(FormText::LocalID(a_id, Po3Tweaks::LoadedLight(file)), a_plugin) : nullptr;
 			return form ? std::optional<std::uint32_t>(form->GetFormID()) : std::nullopt;
 		}
 

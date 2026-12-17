@@ -9,6 +9,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "Plugin.h"
+#include "Po3Tweaks.h"
 
 #include <exception>
 #include <new>
@@ -42,7 +43,7 @@ namespace Plugin
 			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
 			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
 			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
-			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, file->compileIndex == 0xFE), spec.plugin) : 0;
+			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), spec.plugin) : 0;
 			return id ? std::optional<RE::FormID>(id) : std::nullopt;
 		}
 

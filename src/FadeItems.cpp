@@ -25,6 +25,7 @@
 #include "FadePickerAPI.h"
 #include "HandMerge.h"
 #include "LightKit.h"
+#include "Po3Tweaks.h"
 #include "SettingsFile.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -224,7 +225,7 @@ namespace Fade::Items
 			auto*       dh = RE::TESDataHandler::GetSingleton();
 			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
 			// the plugin's own part of the id: a load-order prefix copied from a record editor named another form (L11)
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, file->compileIndex == 0xFE), spec.plugin) : nullptr;
+			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), spec.plugin) : nullptr;
 			return form ? form->GetFormID() : 0;
 		}
 
