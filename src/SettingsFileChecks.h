@@ -19,7 +19,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 82;
+	inline constexpr int kCount = 71;
 
 	// text as UTF-16 with no mark, in either byte order
 	[[nodiscard]] inline std::string Wide(std::u16string_view a_text, bool a_big)
@@ -45,48 +45,18 @@ namespace SettingsFileChecks
 														   "1\0",
 												   16))
 							   .text == "[S]\nA=1");
-		// with no mark, a letter whose low byte is zero (U+0100) puts one zero on the other side and the file is still read
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("A\0=\0"
-														   "1\0;\0\0\x01",
-												   10))
-							   .text == "A=1;\xC4\x80");
 		// a broken pair (a lone high surrogate) is a damaged file, and a stray zero in UTF-8 is no text: both unreadable
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE[\0\x00\xD8", 6)).Unreadable());
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[S]\nA=1\0", 8)).Unreadable());
 		// one stray zero in a short file is no UTF-16: never read as text that a save could replace
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";ab\0", 4)).state != State::kRead);
-		// one short line as UTF-16 with no mark and no end of line, in either byte order, is read
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("A\0=\0"
-														   "1\0",
-												   6))
-							   .text == "A=1");
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0A\0=\0"
-														   "1",
-												   6))
-							   .text == "A=1");
-		// a section's header alone, the same two ways
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[\0S\0]\0", 6)).text == "[S]");
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0[\0S\0]", 6)).text == "[S]");
-		// ... and a note alone
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0x\0\n\0", 6)).text == ";x\n");
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\0x", 4)).text == "#x");
-		// ... also in letters past ASCII, where only its mark and its end of line carry a zero byte
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0\x60\x4F\x7D\x59\n\0", 8)).text == ";\xE4\xBD\xA0\xE5\xA5\xBD\n");
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0#\x4F\x60\x59\x7D\0\n", 8)).text == "#\xE4\xBD\xA0\xE5\xA5\xBD\n");
-		// ... with an = in it
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0\x60\x4F=\0\x7D\x59\n\0", 10)).text == ";\xE4\xBD\xA0=\xE5\xA5\xBD\n");
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0;\x4F\x60\0=\x59\x7D\0\n", 10)).text == ";\xE4\xBD\xA0=\xE5\xA5\xBD\n");
-		// ... but an = only in a note never makes the plain settings after it UTF-16
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0x\0=\0\n\0Brightness=150\n ", 24)).Unreadable());
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0;\0x\0=\0\nBrightness=150\n ", 24)).Unreadable());
-		// ... but a stray zero after a UTF-8 note's mark is no UTF-16: the file is left as it is
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0note\nBrightness=150\n", 22)).Unreadable());
-		// ... nor are two of them that fall on the note's mark and its line end, in a file that still holds a setting
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0abcdefgh\n\0Brightness=150\n\n", 28)).Unreadable());
-		// a file of nothing but line ends and spaces, in either byte order, is an empty one; a lone space with a stray zero is not
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\r\0\n\0", 4)).text == "\n");
-		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0\r\0\n\0 ", 6)).text == "\n ");
+		// ... a lone letter with a zero beside it is not either
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(" \0", 2)).Unreadable());
+		// a stray zero after a note's mark, two that fall on even places, and one that leaves a plain setting behind it: each is left as it is
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0note\nBrightness=150\n", 22)).Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0abcdefgh\n\0Brightness=150\n\n", 28)).Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";\0notes\nBrightness=150\n\0", 24)).Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0;\0x\0=\0\nBrightness=150\n ", 24)).Unreadable());
 		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");
@@ -228,20 +198,19 @@ namespace SettingsFileChecks
 			SETTINGSFILE_CHECK(read && one == "A=1" && two == "B=2" && in.exceptions() == std::ios::badbit);
 		}
 		for (const bool bigEnd : { false, true }) {
-			// UTF-16 with no mark and plain settings after it: two files joined, left as they are
+			// UTF-16 with no mark, its letters all ones the 8-bit text has: read, the shortest too
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"[Settings]\nBrightness=150\n", bigEnd)).text == "[Settings]\nBrightness=150\n");
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"A=1", bigEnd)).text == "A=1");
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"; caf\u00e9\nA=1\n", bigEnd)).text == "; caf\xC3\xA9\nA=1\n");
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"\r\n", bigEnd)).text == "\n");
+			// with any other letter and no mark it is left as it is, with the mark it is read
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"; \u4f60\u597d\nA=1\n", bigEnd)).Unreadable());
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"\ufeff; \u4f60\u597d\nA=1\n", bigEnd)).text == "; \xE4\xBD\xA0\xE5\xA5\xBD\nA=1\n");
+			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"\u2041\u203D\u200A\nBrightness=150\n", bigEnd)).Unreadable());
+			// two files joined, the plain one behind or in front: left as they are
 			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"A=1\n", bigEnd) + "[Settings]\nBrightness=150\n").Unreadable());
-			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"; \u4f60\u597d\nA=1\n", bigEnd) + "Brightness=150\n").Unreadable());
-			// ... as short as they come, and the plain one first
 			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"A=1\n", bigEnd) + "B=2\n").Unreadable());
 			SETTINGSFILE_CHECK(SettingsFile::Judge("B=2\n" + Wide(u"A=1\n", bigEnd)).Unreadable());
-			// a note whose letters hold the bytes of a line end and of an = sign is still a note
-			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u";\u4f60\u597d\u4f60\u597d\u4f60\u597d\u4e0a\u4e3d\u4e0a\nA=1\n", bigEnd)).text ==
-							   ";\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x8A\xE4\xB8\xBD\xE4\xB8\x8A\nA=1\n");
-			// a note alone whose letter holds the byte of an = sign, and one behind a space or a tab
-			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u";\u4e3d\n", bigEnd)).state == State::kRead);
-			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u" ;x", bigEnd)).text == " ;x");
-			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"\t# x", bigEnd)).text == "\t# x");
-			SETTINGSFILE_CHECK(SettingsFile::Judge(Wide(u"[Settings]\nBrightness=150\n", bigEnd)).text == "[Settings]\nBrightness=150\n");
 		}
 		// a read that throws part way leaves its file marked unread, one that ends does not
 		{

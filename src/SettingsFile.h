@@ -3,8 +3,8 @@
 //
 // A settings file read whole, or said to be unreadable - never taken for "no file". A file that is there but locked or cut short
 // used to read as no settings at all, and the next save wrote the defaults over the player's file (the plugin framework, section 3).
-// A file saved as UTF-16 (Notepad's "Unicode") is text like any other: it is turned into UTF-8 and read, and the next save writes
-// it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Windows-1252). A file marked
+// A file saved as UTF-16 (Notepad's "Unicode", which marks it) is text like any other: it is turned into UTF-8 and read, and the next save
+// writes it as UTF-8 with every value kept; so is one in the old 8-bit Windows text (Notepad's "ANSI", read as Windows-1252). A file marked
 // as UTF-8 with bytes that are not UTF-8 (a Windows quote pasted into a note) is damaged: read, each such byte as U+FFFD, so its
 // values hold, and never written over that session. A file of up to 16 MB is read (one larger is no settings file: unreadable, left
 // as it is); when the memory for it cannot be had, that is the reason given. Every write goes through WriteText, which names the
@@ -68,9 +68,8 @@ namespace SettingsFile
 			kBig
 		};
 
-		// UTF-16 by its mark; with no mark, by where its zero bytes fall: a settings file is mostly ASCII, so in UTF-16 at least half
-		// of its units carry a zero byte, nearly all on the same side (a letter such as U+0100 puts one on the other side). A stray
-		// zero in UTF-8 text is not that, and the file is no text
+		// UTF-16 by its mark; with no mark only when every letter is one the 8-bit text has: each unit with its zero byte on the same side and
+		// none on the other. A stray zero in plain text, or two files joined, never lie so, and nothing else is guessed
 		[[nodiscard]] inline Order WideOrder(std::string_view a_bytes) noexcept
 		{
 			if (a_bytes.starts_with("\xFF\xFE")) {
@@ -79,139 +78,17 @@ namespace SettingsFile
 			if (a_bytes.starts_with("\xFE\xFF")) {
 				return Order::kBig;
 			}
-			if (a_bytes.find('\0') == std::string_view::npos || a_bytes.size() % 2 != 0) {
+			// one unit alone may as well be a letter and a stray zero
+			if (a_bytes.size() < 4 || a_bytes.size() % 2 != 0) {
 				return Order::kNone;
 			}
-			// two files joined, one of them no UTF-16: whole plain lines with a setting in them before the first zero byte, or after the line end
-			// that holds the last one. Only there: between two zeros the letters of a Chinese note may hold a line end's byte and an = sign's
-			const auto plainSettings = [](std::string_view a_part) {
-				if (!std::ranges::all_of(a_part, [](char a_c) { return (a_c >= ' ' && a_c <= '~') || a_c == '\t' || a_c == '\r' || a_c == '\n'; })) {
-					return false;
-				}
-				for (std::size_t at = 0; at < a_part.size();) {
-					const auto end = (std::min)(a_part.find('\n', at), a_part.size());
-					const auto equals = a_part.substr(at, end - at).find('=');
-					if (equals != std::string_view::npos && equals > 0) {
-						return true;
-					}
-					at = end + 1;
-				}
-				return false;
-			};
-			const auto firstZero = a_bytes.find('\0'), lastZero = a_bytes.rfind('\0');
-			const auto head = a_bytes.substr(0, firstZero);
-			const bool little = lastZero % 2 == 1 && a_bytes[lastZero - 1] == '\n';
-			const bool big = lastZero % 2 == 0 && a_bytes[lastZero + 1] == '\n';
-			if (plainSettings(head.substr(0, head.rfind('\n') + 1)) || ((little || big) && plainSettings(a_bytes.substr(lastZero + (little ? 1 : 2))))) {
-				return Order::kNone;
+			bool little = true, big = true;
+			for (std::size_t i = 0; i < a_bytes.size(); i += 2) {
+				const bool first = a_bytes[i] == '\0', second = a_bytes[i + 1] == '\0';
+				little = little && !first && second;
+				big = big && first && !second;
 			}
-			std::size_t evenZero = 0, oddZero = 0;
-			for (std::size_t i = 0; i < a_bytes.size(); ++i) {
-				if (a_bytes[i] == '\0') {
-					++(i % 2 == 0 ? evenZero : oddZero);
-				}
-			}
-			// half of the units, and never fewer than four zeros: a short file with a stray zero byte is no UTF-16 text
-			const std::size_t half = (std::max)(a_bytes.size() / 4, std::size_t{ 4 });
-			// the other side's zeros at most a quarter of this side's: a few such letters, never a byte stream's even spread
-			if (oddZero >= half && evenZero * 4 <= oddZero) {
-				return Order::kLittle;
-			}
-			if (evenZero >= half && oddZero * 4 <= evenZero) {
-				return Order::kBig;
-			}
-			// a short file whose long note is in letters past ASCII (a Chinese comment) has fewer zeros than half its units: every zero
-			// on one side and an = sign as a whole unit on that side still say UTF-16 - a byte stream's stray zeros never pair so
-			// ... and that sign in a setting, not in a note: the note of a file that is not UTF-16 may hold it with zeros beside it. a_low: the
-			// letter's place in its unit (0 little-endian, 1 big)
-			const auto assigns = [a_bytes](std::size_t a_low) {
-				bool start = true, note = false;
-				for (std::size_t i = 0; i + 1 < a_bytes.size(); i += 2) {
-					const char c = a_bytes[i + 1 - a_low] == '\0' ? a_bytes[i + a_low] : '\x7F';
-					if (c == '\n' || c == '\r') {
-						start = true;
-						note = false;
-						continue;
-					}
-					if (start && c != ' ' && c != '\t') {
-						start = false;
-						note = c == ';' || c == '#';
-					}
-					if (c == '=' && !note) {
-						return true;
-					}
-				}
-				return false;
-			};
-			// an = byte that is no whole unit, past the first line (a note: its letters may hold that byte): the setting of a file that is not
-			// UTF-16
-			const auto looseEquals = [a_bytes](std::size_t a_low) {
-				std::size_t i = 0;
-				while (i + 1 < a_bytes.size() && (a_bytes[i + a_low] != '\n' || a_bytes[i + 1 - a_low] != '\0')) {
-					i += 2;
-				}
-				for (; i < a_bytes.size(); ++i) {
-					if (a_bytes[i] == '=' && (i % 2 != a_low || a_bytes[i + 1 - 2 * a_low] != '\0')) {
-						return true;
-					}
-				}
-				return false;
-			};
-			const auto unitAt = [a_bytes](char a_first, char a_second) {
-				for (std::size_t i = 0; i + 1 < a_bytes.size(); i += 2) {
-					if (a_bytes[i] == a_first && a_bytes[i + 1] == a_second) {
-						return true;
-					}
-				}
-				return false;
-			};
-			if (evenZero == 0 && oddZero >= 4 && assigns(0)) {
-				return Order::kLittle;
-			}
-			if (oddZero == 0 && evenZero >= 4 && assigns(1)) {
-				return Order::kBig;
-			}
-			// a short note in letters past ASCII has only its mark and its end of line in zeros: both as whole units say UTF-16, the mark
-			// alone does not (a stray zero after a UTF-8 note's mark). An = byte that is no whole unit is a setting of a UTF-8 file, two of
-			// whose stray zeros have only fallen the same way
-			if (!looseEquals(0) && evenZero == 0 && unitAt('\n', '\0') && (a_bytes.starts_with(std::string_view(";\0", 2)) || a_bytes.starts_with(std::string_view("#\0", 2)))) {
-				return Order::kLittle;
-			}
-			if (!looseEquals(1) && oddZero == 0 && unitAt('\0', '\n') && (a_bytes.starts_with(std::string_view("\0;", 2)) || a_bytes.starts_with(std::string_view("\0#", 2)))) {
-				return Order::kBig;
-			}
-			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a
-			// note's mark before it ("; x")
-			const std::size_t units = a_bytes.size() / 2;
-			const auto        inside = a_bytes.substr(2, units > 2 ? a_bytes.size() - 4 : 0);
-			// ... the note may stand behind spaces
-			const auto noted = [a_bytes](std::size_t a_low) {
-				std::size_t i = a_low;
-				while (i < a_bytes.size() && (a_bytes[i] == ' ' || a_bytes[i] == '\t')) {
-					i += 2;
-				}
-				return i < a_bytes.size() && (a_bytes[i] == ';' || a_bytes[i] == '#');
-			};
-			// ... or a file of nothing but spaces and line ends
-			const auto blank = [a_bytes](std::size_t a_low) {
-				for (std::size_t i = a_low; i < a_bytes.size(); i += 2) {
-					if (const char c = a_bytes[i]; c != ' ' && c != '\t' && c != '\r' && c != '\n') {
-						return false;
-					}
-				}
-				return true;
-			};
-			const auto line = [&](std::size_t a_low) {
-				return units > 1 && (blank(a_low) || noted(a_low) || inside.find('=') != std::string_view::npos ||
-										(a_bytes[a_low] == '[' && a_bytes[a_bytes.size() - 2 + a_low] == ']'));
-			};
-			if (evenZero == 0 && oddZero == units && line(0)) {
-				return Order::kLittle;
-			}
-			if (oddZero == 0 && evenZero == units && line(1)) {
-				return Order::kBig;
-			}
-			return Order::kNone;
+			return little ? Order::kLittle : (big ? Order::kBig : Order::kNone);
 		}
 
 		inline void PutUtf8(std::string& a_out, char32_t a_c)
@@ -387,7 +264,7 @@ namespace SettingsFile
 					return { State::kUnreadable, {}, "it holds bytes that are not text" };
 				}
 			} else if (a_text.find('\0') != std::string::npos) {
-				return { State::kUnreadable, {}, "it holds bytes that are not text" };
+				return { State::kUnreadable, {}, "it holds bytes that are not text, or it is UTF-16 (\"Unicode\") without the mark that says so: save it as UTF-8" };
 			} else if (Detail::IsUtf8(a_text)) {
 				text = std::move(a_text);
 			} else {

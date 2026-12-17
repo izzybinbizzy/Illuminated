@@ -197,9 +197,12 @@ namespace GameLighting
 				return false;
 			}
 			const auto  noted = hash.get<std::string>();
-			std::string lines = a_text;
-			for (auto at = lines.find("\r\n"); at != std::string::npos; at = lines.find("\r\n", at)) {
-				lines.erase(at, 1);
+			std::string lines;
+			lines.reserve(a_text.size());
+			for (std::size_t i = 0; i < a_text.size(); ++i) {
+				if (a_text[i] != '\r' || i + 1 == a_text.size() || a_text[i + 1] != '\n') {
+					lines.push_back(a_text[i]);
+				}
 			}
 			return noted == std::format("{:x}", std::hash<std::string>{}(a_text)) || noted == std::format("{:x}", std::hash<std::string>{}(lines));
 		}
