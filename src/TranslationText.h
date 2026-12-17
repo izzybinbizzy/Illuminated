@@ -79,12 +79,13 @@ namespace TranslationText
 	{
 		// how many bytes the digit at a_from takes, 0 when none stands there
 		const auto digit = [&a_s](std::size_t a_from) {
-			for (std::size_t bytes = 1; bytes <= 3 && a_from + bytes <= a_s.size(); ++bytes) {
-				if ((bytes == 1 || static_cast<unsigned char>(a_s[a_from]) >= 0x80) && DigitEnds(a_s.substr(a_from, bytes), bytes - 1)) {
-					return bytes;
-				}
+			const auto  byte = [&](std::size_t a_i) { return a_i < a_s.size() ? static_cast<unsigned char>(a_s[a_i]) : static_cast<unsigned char>(0); };
+			std::size_t bytes = 1;  // as its first byte says
+			if (byte(a_from) >= 0x80) {
+				bytes = byte(a_from) < 0xE0 ? 2 : 3;
 			}
-			return std::size_t{ 0 };
+			const bool whole = a_from + bytes <= a_s.size() && (bytes == 1 || byte(a_from + bytes - 1) >= 0x80);
+			return whole && DigitEnds(a_s.substr(a_from, bytes), bytes - 1) ? bytes : std::size_t{ 0 };
 		};
 		std::size_t end = a_at + 1;
 		while (const auto bytes = digit(end)) {

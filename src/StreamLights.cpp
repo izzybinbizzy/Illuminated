@@ -573,6 +573,7 @@ namespace Plugin
 		struct Live
 		{
 			RE::NiPointer<RE::NiAVObject>           root;
+			RE::FormID                              ref{ 0 };  // its reference, by id: the root outlives it
 			RE::FormID                              base{ 0 };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
 		};
@@ -768,6 +769,7 @@ namespace Plugin
 			std::lock_guard l{ gLiveLock };
 			Live            live{};
 			live.root.reset(root);
+			live.ref = a_ref->GetFormID();
 			live.base = base->GetFormID();
 			live.lights = std::move(made);
 			gLive.emplace(root, std::move(live));
@@ -1074,9 +1076,7 @@ namespace Plugin
 		std::lock_guard l{ gLiveLock };
 		gBeforeLoad.clear();
 		for (const auto& live : gLive | std::views::values) {
-			if (const auto* ref = live.root ? live.root->GetUserData() : nullptr) {
-				gBeforeLoad.push_back(ref->GetFormID());
-			}
+			gBeforeLoad.push_back(live.ref);
 		}
 		ForgetIf(scene, [](const Live&) { return true; });
 		gToHang.clear();

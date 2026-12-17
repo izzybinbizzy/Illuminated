@@ -440,6 +440,12 @@ namespace HandMerge
 		inline std::array<std::atomic<int>, kCarriers> gUntaken{};
 		inline constexpr int                           kUntakenFrames = 3;
 
+		// the count belongs to the light that hangs: one taken off, or that the scene refused, leaves none to the next in its place
+		inline void ForgetTaken(const Carrier& a_carrier)
+		{
+			gUntaken[static_cast<std::size_t>(&a_carrier - gCarriers.data())].store(0, std::memory_order_relaxed);
+		}
+
 		// this carry's carrier is one the game draws. A shader mod that gives every light its own shadow keeps its own count
 		[[nodiscard]] inline bool StandsIn(std::size_t a_index, const Mod& a_mod)
 		{
@@ -471,6 +477,7 @@ namespace HandMerge
 			}
 			a_carrier = {};
 			a_carrier.rest = kRestFrames;
+			ForgetTaken(a_carrier);
 		}
 
 		inline void TakeOffAll()
@@ -674,6 +681,7 @@ namespace HandMerge
 				if (!bs) {
 					a_carrier = {};
 					a_carrier.rest = kRefusedFrames;
+					ForgetTaken(a_carrier);
 					return false;
 				}
 				a_carrier.bs.reset(bs);
@@ -1443,9 +1451,6 @@ namespace HandMerge
 	{
 		TakeBack();
 		Detail::TakeOffAll();
-		for (auto& untaken : Detail::gUntaken) {
-			untaken.store(0, std::memory_order_relaxed);
-		}
 	}
 
 	// the shadow step's hook, once at load

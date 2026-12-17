@@ -172,10 +172,11 @@ namespace Po3Tweaks
 		switch (a_key.kind) {
 		case Po3TweaksText::Key::kFormID:
 			{
-				// LookupForm adds the number to the file's index, so it must be the plugin's own part only
+				// LookupForm adds the number to the file's index, so it must be the plugin's own part only. The game loaded the file as a
+				// light one when its index says so; its flag alone does not (VR without ESL support loads a flagged file as a full one)
 				auto*       dh = RE::TESDataHandler::GetSingleton();
 				const auto* file = dh ? dh->LookupModByName(a_key.plugin) : nullptr;
-				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, file->IsLight()), a_key.plugin) : nullptr;
+				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, file->compileIndex == 0xFE), a_key.plugin) : nullptr;
 			}
 		case Po3TweaksText::Key::kEditorID:
 			// its own copy: a trimmed key is a view into a longer line, and the lookup reads to a NUL
