@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 30;
+	inline constexpr int kCount = 31;
 
 	namespace fs = std::filesystem;
 
@@ -111,6 +111,9 @@ namespace GameLightingChecks
 			const Held held(root / cs / "Overrides/Other_Global.json");
 			bool       unread = false;
 			GAMELIGHTING_CHECK(ask(root, &unread) == unknown && unread);
+			// ... nor does the default under it decide
+			Put(root / cs / "SettingsDefault.json", R"({"Light Limit Fix":{"EnableLocalShadows":false}})");
+			GAMELIGHTING_CHECK(ask(root) == unknown);
 		}
 		{
 			// the player's file itself held: no answer

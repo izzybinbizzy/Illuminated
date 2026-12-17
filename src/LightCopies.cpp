@@ -438,6 +438,22 @@ namespace Plugin
 		};
 		std::unordered_map<const RE::NiPointLight*, Blade> gBlades;  // under gFlickerLock
 
+		// where an enchantment's shader hangs its art and whether its lights there were found: the nodes are walked on the main thread alone,
+		// where they change, and the effect's own update (a worker's) only writes the lights found. Light Placer may hang them a moment after
+		// the shader starts, so a look that finds none is made again at a later update, kBladeLooks times at most
+		struct BladeRoot
+		{
+			const RE::NiAVObject* root{ nullptr };  // its address alone, never read: held, it would keep its lights from ever being gone
+			int                   looks{ 0 };
+			bool                  asked{ false };  // a task is on its way
+			bool                  found{ false };
+		};
+		constexpr int                                kBladeLooks = 30;
+		std::unordered_map<std::uint32_t, BladeRoot> gBladeRoots;  // by effect ID, under gFlickerLock
+
+		// this effect's own lights are named "LP_Light[<config>|<light>](<effect ID>)#<n>"
+		[[nodiscard]] std::string BladeMark(std::uint32_t a_effect) { return std::format("]({})#", a_effect); }
+
 		// a blade light only we hold (here, and as a flickering one above) is gone; under gFlickerLock
 		bool BladeGone(const std::pair<const RE::NiPointLight* const, Blade>& a_blade)
 		{
@@ -448,11 +464,10 @@ namespace Plugin
 		// held one, so neither would ever read it as gone. Light Placer takes them off the scene itself. Any thread
 		void ForgetBlade(const RE::ShaderReferenceEffect* a_effect)
 		{
-			std::array<char, 24>   mark{};
-			const auto             end = std::format_to_n(mark.data(), mark.size(), "]({})#", a_effect->effectID).out;
-			const std::string_view own{ mark.data(), static_cast<std::size_t>(end - mark.data()) };
-			std::vector<Blade>     gone;  // let go after the lock
-			std::lock_guard        l{ gFlickerLock };
+			const auto         own = BladeMark(a_effect->effectID);
+			std::vector<Blade> gone;  // let go after the lock
+			std::lock_guard    l{ gFlickerLock };
+			gBladeRoots.erase(a_effect->effectID);
 			std::erase_if(gBlades, [&](auto& a_kv) {
 				if (!std::string_view{ a_kv.second.light->name.c_str() }.contains(own)) {
 					return false;
@@ -462,29 +477,55 @@ namespace Plugin
 			});
 		}
 
+		// main thread, a task: the lights Light Placer hung for this effect, under its art's root and, for hers, under the third-person node of
+		// the same name (where it hangs them in first person; anyone else's art hangs on the one body he has)
+		void FindBladeLights(const RE::NiPointer<RE::NiAVObject>& a_root, std::uint32_t a_effect, bool a_hers)
+		{
+			const auto                                   own = BladeMark(a_effect);
+			std::vector<RE::NiPointer<RE::NiPointLight>> found;
+			const auto                                   note = [&](RE::NiPointLight* a_light) {
+				if (a_light && std::string_view{ a_light->name.c_str() }.contains(own) && LitOf(*a_light)) {
+					found.emplace_back(a_light);
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			};
+			RE::BSVisit::TraverseScenegraphLights(a_root.get(), note);
+			auto* player = a_hers ? RE::PlayerCharacter::GetSingleton() : nullptr;
+			auto* body = player ? player->Get3D(false) : nullptr;
+			if (auto* same = body ? body->GetObjectByName(a_root->name) : nullptr; same && same != a_root.get()) {
+				RE::BSVisit::TraverseScenegraphLights(same, note);
+			}
+			std::lock_guard l{ gFlickerLock };
+			const auto      it = gBladeRoots.find(a_effect);
+			if (it == gBladeRoots.end()) {
+				return;  // the shader left its weapon meanwhile
+			}
+			it->second.asked = false;
+			if (it->second.root != a_root.get()) {
+				return;  // it moved to another skeleton (first person, third person): its next update asks for that one
+			}
+			it->second.found = !found.empty();
+			for (const auto& light : found) {
+				gBlades.try_emplace(light.get()).first->second.light = light;
+			}
+		}
+
 		void DressVibrantBlade(RE::ShaderReferenceEffect* a_effect)
 		{
 			const auto* weapon = RecordRoute() ? nullptr : WeaponOf(a_effect->controller);
 			if (!VibrantLights::OnBlade(weapon)) {
 				return;
 			}
-			const bool  theirs = VibrantLights::Loaded() && SettingValue(kVibrantTheirs, 0) != 0;
-			const bool  out = theirs || SettingValue(kVibrantOption, 1) == 0;
-			const float strength = static_cast<float>((std::max)(SettingValue(kVibrantStrength, 100), 1)) / 100.0f;
-			// this effect's own lights: "LP_Light[<config>|<light>](<effect ID>)#<n>"
-			std::array<char, 24>   mark{};
-			const auto             end = std::format_to_n(mark.data(), mark.size(), "]({})#", a_effect->effectID).out;
-			const std::string_view own{ mark.data(), static_cast<std::size_t>(end - mark.data()) };
-			std::vector<Moved>     moved;
-			const auto             look = [&](RE::NiPointLight* a_light) {
-				const auto* lit = std::string_view{ a_light->name.c_str() }.contains(own) ? LitOf(*a_light) : nullptr;
+			const bool         theirs = VibrantLights::Loaded() && SettingValue(kVibrantTheirs, 0) != 0;
+			const bool         out = theirs || SettingValue(kVibrantOption, 1) == 0;
+			const float        strength = static_cast<float>((std::max)(SettingValue(kVibrantStrength, 100), 1)) / 100.0f;
+			const auto         own = BladeMark(a_effect->effectID);
+			std::vector<Moved> moved;
+			const auto         dress = [&](Blade& blade) {
+				auto* const a_light = blade.light.get();
+				const auto* lit = LitOf(*a_light);
 				if (!lit) {
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-				auto [it, added] = gBlades.try_emplace(a_light);
-				auto& blade = it->second;
-				if (added) {
-					blade.light.reset(a_light);
+					return;
 				}
 				if (out) {
 					blade.hidden = true;
@@ -493,7 +534,7 @@ namespace Plugin
 					a_light->SetAppCulled((HideBits(*a_light) & ConfigText::kHidden) != 0);  // as Light Placer holds it
 				}
 				if (a_light->GetAppCulled()) {
-					return RE::BSVisit::BSVisitControl::kContinue;
+					return;
 				}
 				auto& fade = a_light->GetLightRuntimeData().fade;
 				if (lit->flicker) {
@@ -517,27 +558,46 @@ namespace Plugin
 						LightKit::Isl::SetCutoff(a_light, cutoff, kLowestCutoff, kHighestCutoff);
 					}
 				}
-				return RE::BSVisit::BSVisitControl::kContinue;
 			};
-			auto* root = a_effect->GetAttachRoot();
+			const RE::NiPointer<RE::NiAVObject> root(a_effect->GetAttachRoot());
 			if (!root) {
 				return;
 			}
-			// in first person Light Placer hangs hers on the third-person node of the same name. Anyone else's art hangs on the one body he
-			// has, so his is never looked through here: this runs off the main thread, where that body may be changing
-			const bool                          hers = weapon->target && weapon->target->IsPlayerRef();
-			const RE::NiPointer<RE::NiAVObject> body(hers ? weapon->target->Get3D(false) : nullptr);
-			auto*                               same = body ? body->GetObjectByName(root->name) : nullptr;
-			const auto                          fading = Fade::Writing();  // before the turn, and that before gFlickerLock (LightKit.h's order)
-			const auto                          turn = LightKit::Turn();
-			std::lock_guard                     l{ gFlickerLock };
-			std::erase_if(gBlades, BladeGone);
-			RE::BSVisit::TraverseScenegraphLights(root, look);
-			if (same && same != root) {
-				RE::BSVisit::TraverseScenegraphLights(same, look);
+			bool ask = false;
+			{
+				const auto      fading = Fade::Writing();  // before the turn, and that before gFlickerLock (LightKit.h's order)
+				const auto      turn = LightKit::Turn();
+				std::lock_guard l{ gFlickerLock };
+				std::erase_if(gBlades, BladeGone);
+				bool any = false;
+				for (auto& blade : gBlades | std::views::values) {
+					if (std::string_view{ blade.light->name.c_str() }.contains(own)) {
+						any = true;
+						dress(blade);
+					}
+				}
+				for (const auto& m : moved) {
+					Fade::RebaseHeld(m.light, m.ratio, m.now);
+				}
+				auto& at = gBladeRoots[a_effect->effectID];
+				if (at.root != root.get() || (at.found && !any)) {
+					// another skeleton's node (first person, third person), or every light found is gone
+					at.root = root.get();
+					at.looks = 0;
+					at.found = false;
+				}
+				if (!at.found && !at.asked && at.looks < kBladeLooks) {
+					at.asked = ask = true;
+					++at.looks;
+				}
 			}
-			for (const auto& m : moved) {
-				Fade::RebaseHeld(m.light, m.ratio, m.now);
+			if (!ask) {
+				return;
+			}
+			if (const auto* tasks = SKSE::GetTaskInterface()) {
+				tasks->AddTask([root, id = a_effect->effectID, hers = weapon->target && weapon->target->IsPlayerRef()]() {
+					LightKit::Guarded("blade lights found", [&]() { FindBladeLights(root, id, hers); });
+				});
 			}
 		}
 

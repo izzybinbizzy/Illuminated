@@ -16,7 +16,7 @@ namespace ShaderTextChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 71;
+	inline constexpr int kCount = 74;
 
 #define SHADERTEXT_CHECK(...) a_check((__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
@@ -139,6 +139,10 @@ namespace ShaderTextChecks
 		SHADERTEXT_CHECK(!ShaderText::RefusedPerLog("[info] LightLimitFix.ini 3-0-0 successfully loaded\n", "LightLimitFix") &&
 						 !ShaderText::RefusedPerLog("[info] Loading Feature: 'LightLimitFix'\n", "LightLimitFix"));
 		SHADERTEXT_CHECK(!ShaderText::RefusedPerLog("[warn] InverseSquareLighting 1-0-0 is too old\n", "LightLimitFix") && !ShaderText::RefusedPerLog("", "LightLimitFix"));
+		// a longer name is another feature, on either side, refused or loaded; the name itself still counts behind it
+		SHADERTEXT_CHECK(!ShaderText::RefusedPerLog("[info] LightLimitFixFoo.ini failed to load\n[warn] MyLightLimitFix 0-0-0 is too old\n", "LightLimitFix"));
+		SHADERTEXT_CHECK(ShaderText::RefusedPerLog("[info] LightLimitFixFoo.ini 1-0-0 successfully loaded\n[info] LightLimitFixFoo: LightLimitFix.ini failed to load\n", "LightLimitFix"));
+		SHADERTEXT_CHECK(!ShaderText::AddOnLoadedPerLog("[info] MyInverseSquareLighting.ini 1-1-0 successfully loaded\n").has_value());
 		// another feature's own line
 		SHADERTEXT_CHECK(ShaderText::AddOnLoadedPerLog("[info] LightLimitFix.ini 3-0-0 successfully loaded\n", false, "LightLimitFix") == std::optional<bool>(true) &&
 						 ShaderText::AddOnLoadedPerLog("[info] InverseSquareLighting.ini 1-1-0 successfully loaded\n", false, "LightLimitFix") != std::optional<bool>(true));

@@ -72,19 +72,32 @@ namespace TranslationText
 		return in('0') || two || three;
 	}
 
-	// whether the % at a_at stands before its number, as Turkish writes a percentage ("%100"): whole digits and then the text's end, a space
-	// or a sign no conversion goes on with ("%100s" and "%100.5f" do)
+	// whether the % at a_at stands before its number, as Turkish writes a percentage ("%100", with its suffix "%100'e"): whole digits of any
+	// script DigitEnds knows and then the text's end, a space or a sign no conversion goes on with ("%100s" and "%100.5f" do; an apostrophe
+	// is a flag, which stands before a width and never behind it)
 	[[nodiscard]] inline bool PercentBefore(std::string_view a_s, std::size_t a_at)
 	{
+		// how many bytes the digit at a_from takes, 0 when none stands there
+		const auto digit = [&a_s](std::size_t a_from) {
+			for (std::size_t bytes = 1; bytes <= 3 && a_from + bytes <= a_s.size(); ++bytes) {
+				if ((bytes == 1 || static_cast<unsigned char>(a_s[a_from]) >= 0x80) && DigitEnds(a_s.substr(a_from, bytes), bytes - 1)) {
+					return bytes;
+				}
+			}
+			return std::size_t{ 0 };
+		};
 		std::size_t end = a_at + 1;
-		while (end < a_s.size() && a_s[end] >= '0' && a_s[end] <= '9') {
-			++end;
+		while (const auto bytes = digit(end)) {
+			end += bytes;
 		}
 		if (end == a_at + 1) {
 			return false;
 		}
 		const char next = end < a_s.size() ? a_s[end] : ' ';
 		const char after = end + 1 < a_s.size() ? a_s[end + 1] : ' ';
+		if (next == '\'') {
+			return (after >= 'a' && after <= 'z') || static_cast<unsigned char>(after) >= 0x80;
+		}
 		return (next != '.' || after == ' ' || after == '\n') && (std::string_view(" )]},.;:!?\"\n\r\t").find(next) != std::string_view::npos || static_cast<unsigned char>(next) >= 0x80);
 	}
 
@@ -104,7 +117,7 @@ namespace TranslationText
 				number = false;
 				continue;
 			}
-			if (c == '%' && !number && PercentBefore(a_s, i)) {
+			if (c == '%' && PercentBefore(a_s, i)) {
 				continue;
 			}
 			// a no-break space (its UTF-8 bytes) counts as a space

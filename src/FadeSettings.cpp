@@ -70,13 +70,12 @@ namespace Fade
 		SettingsText::ReadResult read;
 		const auto               from = SettingsText::ReadFrom(Mod::kSettingsPath, Mod::kOldSettingsPath);
 		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
-		// never written over. An old-name file is never written at all, so one that cannot be read leaves the new file free to be
-		// made - but not a damaged one: its values are used, and a new file saved from them would keep its damaged values' defaults
-		// and be read in its place once the old one is repaired
+		// never written over. One of the old name too: a new file saved now would hold defaults and be read in its place once the old
+		// one is repaired
 		const auto file = SettingsFile::Whole(from);
 		gAbsent = from != Mod::kSettingsPath || file.state == SettingsFile::State::kAbsent;
 		if (file.Unreadable()) {
-			gUnread = from == Mod::kSettingsPath || file.Damaged();
+			gUnread = true;
 			gDamaged = file.Damaged();
 			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
 				file.Damaged() ? "its values are used" : "the defaults are used");

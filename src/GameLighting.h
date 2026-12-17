@@ -418,7 +418,9 @@ namespace GameLighting
 				bool       defaultUnread = false;
 				const auto shipped = says(Part(CsSettings(folder / "SettingsDefault.json", &defaultUnread), "Light Limit Fix"));
 				a_unread = a_unread || defaultUnread;
-				return shipped ? shipped : (defaultUnread || layerUnread ? std::nullopt : std::optional<bool>(a_demand));
+				// a layer that could not be read lies over the default and could say either
+				return layerUnread || defaultUnread ? std::nullopt : shipped ? shipped :
+				                                                               std::optional<bool>(a_demand);
 			};
 			if (!a_running && both && scheduled(true) == std::optional<bool>(false)) {
 				return false;

@@ -293,6 +293,9 @@ namespace Fade::Items
 					text << line << "\n";
 				}
 			}
+			if (!chosen) {
+				return false;  // it ran out of memory part way: a part is never saved as the whole, the write is tried again
+			}
 			text << chosen.str();
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
@@ -631,9 +634,8 @@ namespace Fade::Items
 			gKeptLines.clear();
 			gResets.clear();
 			const auto from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
-			// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
-			// file is never written at all, so one that cannot be read leaves the new file free to be made - but not a damaged one: a new
-			// file saved from it would drop its damaged choices and be read in its place once the old one is repaired
+			// a file that is there and could not be read whole holds choices this session cannot see: never written over. One of the old name
+			// too: a new file saved now would lack its choices and be read in its place once the old one is repaired
 			const auto file = SettingsFile::Whole(from);
 			// the first read alone: another mod's late items read the file again for their own lines, and one made since the start is still
 			// no file this session read whole
@@ -643,10 +645,8 @@ namespace Fade::Items
 			}
 			if (file.Unreadable()) {
 				// set for the session: a later read of a repaired file is never written over with what this session missed
-				if (from == Mod::kItemsPath || file.Damaged()) {
-					const bool before = gItemsUnread.exchange(true, std::memory_order_relaxed);
-					gItemsDamaged.store(file.Damaged() && (!before || gItemsDamaged.load(std::memory_order_relaxed)), std::memory_order_relaxed);
-				}
+				const bool before = gItemsUnread.exchange(true, std::memory_order_relaxed);
+				gItemsDamaged.store(file.Damaged() && (!before || gItemsDamaged.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 				SKSE::log::warn("lights by item: {} is there but {}: {}", from, file.why,
 					file.Damaged() ? "its choices are read, and it is not written over this session" : "no choice is read from it this session");
 			}

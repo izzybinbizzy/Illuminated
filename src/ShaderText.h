@@ -362,6 +362,18 @@ namespace ShaderText
 		return version && *version >= a_minimal;
 	}
 
+	// what a log line says after the feature's name, the name standing alone ("MyLightLimitFix" and "LightLimitFixFoo" are other features)
+	[[nodiscard]] inline std::optional<std::string_view> AfterName(std::string_view a_line, std::string_view a_feature)
+	{
+		for (auto at = a_line.find(a_feature); at != std::string_view::npos; at = a_line.find(a_feature, at + 1)) {
+			const auto rest = a_line.substr(at + a_feature.size());
+			if ((at == 0 || !Detail::Ident(a_line[at - 1])) && (rest.empty() || !Detail::Ident(rest.front()))) {
+				return rest;
+			}
+		}
+		return std::nullopt;
+	}
+
 	// whether the shader mod's log says in so many words that it did not load this feature (its file missing, too old, unknown to it or
 	// obsolete). Only a line of that kind counts: each shader mod words the rest of its log its own way
 	[[nodiscard]] inline bool RefusedPerLog(std::string_view a_log, std::string_view a_feature)
@@ -370,15 +382,13 @@ namespace ShaderText
 		for (std::size_t start = 0; start <= a_log.size();) {
 			const auto end = a_log.find('\n', start);
 			const auto line = a_log.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
-			const auto at = line.find(a_feature);
-			if (at != std::string_view::npos && (at == 0 || !Detail::Ident(line[at - 1]))) {
-				const auto rest = line.substr(at + a_feature.size());
+			if (const auto rest = AfterName(line, a_feature)) {
 				if (line.find("successfully loaded") != std::string_view::npos) {
 					return false;
 				}
 				for (const std::string_view why : { ".ini failed to load", " is too old", " is an old feature version", " is an unknown feature", " has invalid version format",
 						 ".ini file is missing", " is an obsolete feature" }) {
-					refused = refused || rest.find(why) != std::string_view::npos;
+					refused = refused || rest->find(why) != std::string_view::npos;
 				}
 			}
 			if (end == std::string_view::npos) {
@@ -396,16 +406,16 @@ namespace ShaderText
 	// its start was read, and the feature's line may stand past it
 	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log, bool a_cut = false, std::string_view a_feature = "InverseSquareLighting")
 	{
-		const auto  ini = std::string(a_feature) + ".ini";
 		bool        named = false, features = false;
 		std::size_t start = 0;
 		while (start <= a_log.size()) {
 			const auto end = a_log.find('\n', start);
 			const auto line = a_log.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
-			if (line.find(ini) != std::string_view::npos && line.find("successfully loaded") != std::string_view::npos) {
+			const auto rest = AfterName(line, a_feature);
+			if (rest && rest->starts_with(".ini") && line.find("successfully loaded") != std::string_view::npos) {
 				return true;
 			}
-			named = named || line.find(a_feature) != std::string_view::npos;
+			named = named || rest.has_value();
 			features = features || line.find("Loading Feature") != std::string_view::npos;
 			if (end == std::string_view::npos) {
 				break;
