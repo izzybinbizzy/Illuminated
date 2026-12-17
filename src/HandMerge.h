@@ -75,7 +75,12 @@ namespace HandMerge
 		float                           ownRadius{ 0.0f };
 		bool                            ownCulled{ false };
 		const RE::TESObjectREFR*        owner{ nullptr };  // the reference it hangs under, compared only (Lend)
-		std::uint32_t                   lent{ 0 };         // the Lend that gave it its own values back, 0 for none
+		std::array<std::uint32_t, 4>    lent{};            // the Lends it has its own values back for, 0 for none: updates on two threads may overlap
+
+		[[nodiscard]] bool Lent() const noexcept
+		{
+			return std::ranges::any_of(lent, [](std::uint32_t a_id) { return a_id != 0; });
+		}
 	};
 
 	// the radius Light Limit Fix writes over an inverse-square light it draws at fade 0 (its CalculateRadius floor, in every
@@ -144,6 +149,7 @@ namespace HandMerge
 		std::atomic<float>         worstGap{ -1.0f };
 		std::atomic<float>         lastSeam{ -1.0f };  // degrees from the bone's front axis to her body before the turn; 90 = on the seam
 		std::atomic<std::uint32_t> folds{ 0 };         // shadow maps drawn with the arm that holds the light folded at the elbow
+		std::atomic<std::uint32_t> leftLit{ 0 };       // carries that left her lights lit, the game not drawing ours
 	};
 	inline StepReading gReading;
 
@@ -239,7 +245,7 @@ namespace HandMerge
 			return false;
 		}
 		const auto turn = LightKit::Turn();
-		return std::ranges::any_of(gWritten, [a_light](const Written& a_w) { return a_w.lent == 0 && a_w.light.get() == a_light; });
+		return std::ranges::any_of(gWritten, [a_light](const Written& a_w) { return !a_w.Lent() && a_w.light.get() == a_light; });
 	}
 
 	// Light Placer writes the lights it hung in the updates of what they hang on (an effect, an explosion, a hazard, a cell's objects)
@@ -258,11 +264,18 @@ namespace HandMerge
 			static std::atomic<std::uint32_t> count{ 0 };
 			const auto                        turn = LightKit::Turn();
 			for (auto& held : gWritten) {
-				if (held.lent != 0 || (a_owner && held.owner && held.owner != a_owner)) {
+				const auto room = std::ranges::find(held.lent, 0u);
+				if (room == held.lent.end() || (a_owner && held.owner && held.owner != a_owner)) {
 					continue;
 				}
 				while (id_ == 0) {
 					id_ = count.fetch_add(1, std::memory_order_relaxed) + 1;
+				}
+				// lent already by an update still running: what it holds now is its own
+				const bool first = !held.Lent();
+				*room = id_;
+				if (!first) {
+					continue;
 				}
 				auto& rt = held.light->GetLightRuntimeData();
 				if (rt.fade == 0.0f) {
@@ -274,7 +287,6 @@ namespace HandMerge
 				if (held.light->GetAppCulled() != held.ownCulled) {
 					held.light->SetAppCulled(held.ownCulled);
 				}
-				held.lent = id_;
 			}
 		}
 
@@ -285,14 +297,18 @@ namespace HandMerge
 			}
 			const auto turn = LightKit::Turn();
 			for (auto& held : gWritten) {
-				if (held.lent != id_) {
+				const auto mine = std::ranges::find(held.lent, id_);
+				if (mine == held.lent.end()) {
 					continue;
+				}
+				*mine = 0;
+				if (held.Lent()) {
+					continue;  // another update still has it: dark again when the last one ends
 				}
 				auto& rt = held.light->GetLightRuntimeData();
 				held.ownFade = rt.fade;
 				held.ownRadius = rt.radius.x;
 				held.ownCulled = held.light->GetAppCulled();
-				held.lent = 0;
 				rt.fade = 0.0f;
 				held.light->SetAppCulled(true);
 			}
@@ -417,6 +433,37 @@ namespace HandMerge
 		inline constexpr int kRestFrames = 2;
 		inline constexpr int kRefusedFrames = 60;  // the scene refused one (a full light list): not asked again every frame
 
+		// THE GAME DRAWS FOUR SHADOW LIGHTS. It goes down the scene's shadow lights, asks each one's UpdateCamera and stops at the fourth that is
+		// in view (Signatures 107137 +0x1A6, +0x1BF); a shadow light it did not take is drawn by nobody. So a carrier stands in for her lights
+		// only while the game takes it: the carries since its UpdateCamera last answered yes, counted here, and past a few of them her own lights
+		// stay lit. The shadow step answers for the game, the player update counts
+		inline std::array<std::atomic<int>, kCarriers> gUntaken{};
+		inline constexpr int                           kUntakenFrames = 3;
+
+		// the count belongs to the light that hangs: one taken off, or that the scene refused, leaves none to the next in its place
+		inline void ForgetTaken(const Carrier& a_carrier)
+		{
+			gUntaken[static_cast<std::size_t>(&a_carrier - gCarriers.data())].store(0, std::memory_order_relaxed);
+		}
+
+		// this carry's carrier is one the game draws. A shader mod that gives every light its own shadow keeps its own count
+		[[nodiscard]] inline bool StandsIn(std::size_t a_index, const Mod& a_mod)
+		{
+			if (a_mod.castByShaders) {
+				return true;
+			}
+			auto&     untaken = gUntaken[a_index];
+			const int since = untaken.load(std::memory_order_relaxed);
+			if (since < kUntakenFrames) {
+				untaken.store(since + 1, std::memory_order_relaxed);
+				return true;
+			}
+			if (gReading.leftLit.fetch_add(1, std::memory_order_relaxed) == 0) {
+				SKSE::log::info("{}: the game draws no shadow light of ours here (four drawn already, or ours out of view), so her own lights stay lit without its shadow (said once)", a_mod.name);
+			}
+			return false;
+		}
+
 		inline void TakeOff(Carrier& a_carrier, RE::ShadowSceneNode* a_scene)
 		{
 			if (!a_carrier.light) {
@@ -430,6 +477,7 @@ namespace HandMerge
 			}
 			a_carrier = {};
 			a_carrier.rest = kRestFrames;
+			ForgetTaken(a_carrier);
 		}
 
 		inline void TakeOffAll()
@@ -633,6 +681,7 @@ namespace HandMerge
 				if (!bs) {
 					a_carrier = {};
 					a_carrier.rest = kRefusedFrames;
+					ForgetTaken(a_carrier);
 					return false;
 				}
 				a_carrier.bs.reset(bs);
@@ -659,7 +708,7 @@ namespace HandMerge
 		{
 			for (auto* light : a_hand.lights) {
 				auto& rt = light->GetLightRuntimeData();
-				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .owner = OwnerByParents(light), .lent = 0 });
+				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .owner = OwnerByParents(light), .lent = {} });
 				rt.fade = 0.0f;
 				light->SetAppCulled(true);
 			}
@@ -984,6 +1033,13 @@ namespace HandMerge
 				RE::NiPoint3 point = Nowhere();
 				LightKit::Guarded("her shadow step", [light, &point]() { point = Aim(light); });
 				const bool result = func(a_this, a_camera);
+				if (result) {
+					for (std::size_t k = 0; k < kCarriers; ++k) {
+						if (gAimAt[k].load(std::memory_order_relaxed) == light) {
+							gUntaken[k].store(0, std::memory_order_relaxed);
+						}
+					}
+				}
 				if (!std::isnan(point.x)) {
 					LightKit::Guarded("her shadow step's camera", [a_this, &point]() { NoteGap(a_this, point); });
 					if (gAnchored.load(std::memory_order_relaxed)) {
@@ -1305,9 +1361,21 @@ namespace HandMerge
 			if (gCandidates.size() < 2) {
 				return;
 			}
-			const auto* pick = std::ranges::max_element(gCandidates, {}, &Candidate::score)->light;
+			// the strongest that has another beside it: one standing alone keeps the shadow it casts itself
+			const auto beside = [](const Candidate& a_a, const Candidate& a_b) {
+				return a_a.light->world.translate.GetSquaredDistance(a_b.light->world.translate) <= kSideBySide * kSideBySide;
+			};
+			const Candidate* pick = nullptr;
 			for (const auto& c : gCandidates) {
-				if (c.light->world.translate.GetSquaredDistance(pick->world.translate) <= kSideBySide * kSideBySide) {
+				if ((!pick || c.score > pick->score) && std::ranges::any_of(gCandidates, [&](const Candidate& a_o) { return a_o.light != c.light && beside(c, a_o); })) {
+					pick = &c;
+				}
+			}
+			if (!pick) {
+				return;
+			}
+			for (const auto& c : gCandidates) {
+				if (beside(c, *pick)) {
 					Add(a_group, c.light);
 				}
 			}
@@ -1533,12 +1601,16 @@ namespace HandMerge
 			auto*      pushedFrom = first ? nullptr : body;
 			if (together) {
 				Keep(1, gCarriers[1], &hands[0], &hands[1], pushedFrom, body, palms, nullptr);
-				Darken(both);
+				if (StandsIn(1, a_mod)) {
+					Darken(both);
+				}
 			} else {
 				for (std::size_t h = 0; h < 2; ++h) {
 					if (used[h]) {
 						Keep(h, gCarriers[h], h == 0 ? &hands[0] : nullptr, h == 1 ? &hands[1] : nullptr, pushedFrom, body, palms, nullptr);
-						Darken(hands[h]);
+						if (StandsIn(h, a_mod)) {
+							Darken(hands[h]);
+						}
 					}
 				}
 			}
@@ -1624,7 +1696,9 @@ namespace HandMerge
 				if (used[2]) {
 					const auto turn = LightKit::Turn();
 					Keep(2, gCarriers[2], &spell, nullptr, person, body, {}, glowCut);
-					Darken(spell);
+					if (StandsIn(2, a_mod)) {
+						Darken(spell);
+					}
 					gHolding.store(!gWritten.empty(), std::memory_order_release);
 					gAimArmed.store(true, std::memory_order_relaxed);
 				}

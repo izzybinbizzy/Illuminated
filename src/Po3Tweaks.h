@@ -165,6 +165,13 @@ namespace Po3Tweaks
 		return own ? std::string(own) : std::string();
 	}
 
+	// the game loaded the file as a light plugin: its index says so, its flag alone does not (VR without ESL support loads a flagged file as a
+	// full one, and gives index 0xFE to a full one too)
+	[[nodiscard]] inline bool LoadedLight(const RE::TESFile* a_file)
+	{
+		return a_file->compileIndex == 0xFE && (!REL::Module::IsVR() || RE::TESDataHandler::GetVRCompiledFileCollection(false) != nullptr);
+	}
+
 	// a form our files name, by either spelling (Po3TweaksText::ParseKey); an editor ID through the game's own map, which Tweaks fills for
 	// the kinds it keeps (the game itself keeps races, keywords, globals and a few more)
 	[[nodiscard]] inline RE::TESForm* FormOf(const Po3TweaksText::FormKey& a_key)
@@ -172,8 +179,10 @@ namespace Po3Tweaks
 		switch (a_key.kind) {
 		case Po3TweaksText::Key::kFormID:
 			{
-				auto* dh = RE::TESDataHandler::GetSingleton();
-				return dh ? dh->LookupForm(a_key.local, a_key.plugin) : nullptr;
+				// LookupForm adds the number to the file's index, so it must be the plugin's own part only
+				auto*       dh = RE::TESDataHandler::GetSingleton();
+				const auto* file = dh ? dh->LookupModByName(a_key.plugin) : nullptr;
+				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, LoadedLight(file)), a_key.plugin) : nullptr;
 			}
 		case Po3TweaksText::Key::kEditorID:
 			// its own copy: a trimmed key is a view into a longer line, and the lookup reads to a NUL

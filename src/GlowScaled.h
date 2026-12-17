@@ -120,10 +120,30 @@ namespace Glow
 		// never gives back the old brightness
 		void Rebase(float a_ratio) noexcept
 		{
+			// a base past the float range is never kept (Restore would hand it to the light): the next read takes the live value as the base
+			if (!std::isfinite(base * a_ratio)) {
+				Leave(base);
+				touched = false;
+				return;
+			}
 			base *= a_ratio;
-			driftFrom *= a_ratio;
-			restoreTo *= a_ratio;
-			follow *= a_ratio;
+			// an older base that cannot make the move has nothing left to say: the one in use stands for it
+			const auto kept = [this, a_ratio](float& a_base) {
+				a_base *= a_ratio;
+				if (!std::isfinite(a_base)) {
+					a_base = base;
+					return false;
+				}
+				return true;
+			};
+			if (!kept(driftFrom)) {
+				drift = 0;
+			}
+			(void)kept(restoreTo);
+			(void)kept(follow);
+			if (newRatioWrite *= a_ratio; !std::isfinite(newRatioWrite)) {
+				haveNewRatio = false;
+			}
 		}
 
 		// what to put back when we let go: our base if the value still holds our write, else leave it. Held, with the owner's own write read
@@ -179,6 +199,8 @@ namespace Glow
 						newRatio = r;
 						newRatioVotes = votes;
 						haveNewRatio = true;
+						newRatioWrite = written;
+						newRatioFollows = false;
 					} else if (votes - newRatioVotes >= kLoopVotes && LoopShown()) {
 						loopLo = loopHi = r;
 						haveNewRatio = false;
@@ -186,7 +208,12 @@ namespace Glow
 				} else if (inBand) {
 					haveNewRatio = false;
 				}
-				lastFeedback = watch == Watch::kFrozen && (inBand || (loopLo == r && loopHi == r));
+				// a new ratio kept while our own write moved by more than the ratio may stray follows it already: the loop's, though its run is not
+				// full yet (an owner's steady value keeps no ratio to a write that moved; the dither's two signs lie a whole percent apart)
+				if (haveNewRatio) {
+					newRatioFollows = newRatioFollows || std::abs(written - newRatioWrite) > kDither * std::abs(newRatioWrite);
+				}
+				lastFeedback = watch == Watch::kFrozen && (inBand || (loopLo == r && loopHi == r) || (haveNewRatio && newRatioFollows));
 			}
 			follow = a_current;  // what came back this time, for the next frozen vote
 			switch (watch) {
@@ -367,9 +394,11 @@ namespace Glow
 		std::uint32_t loopVotes{ 0 };                  // the same votes: 1 = the value came back unmoved against our write
 		float         sign{ 1.0f }, prevSign{ 1.0f };  // this frame's dither sign, and last frame's
 		float         lastX{ 0.0f };
-		float         lastRaw{ 0.0f };     // the raw read-back ratio's log, last vote frame
-		float         newRatio{ 0.0f };    // held: a ratio the reads moved to, out of the loop's band, while the votes judge it
-		int           newRatioVotes{ 0 };  // the vote count when that ratio first showed
+		float         lastRaw{ 0.0f };           // the raw read-back ratio's log, last vote frame
+		float         newRatio{ 0.0f };          // held: a ratio the reads moved to, out of the loop's band, while the votes judge it
+		int           newRatioVotes{ 0 };        // the vote count when that ratio first showed
+		float         newRatioWrite{ 0.0f };     // our write it was read against then
+		bool          newRatioFollows{ false };  // it was kept while that write moved
 		bool          haveNewRatio{ false };
 		float         lastToWrite{ 1.0f };    // following: the last read's ratio to our write
 		float         follow{ 0.0f };         // the value read last time (a frozen vote measures against it)

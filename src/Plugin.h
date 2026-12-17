@@ -204,6 +204,7 @@ namespace Plugin
 	[[nodiscard]] bool StreamLightsOn();                                                                 // StreamLights.cpp: the setting
 	void               ApplyStreamLights(bool a_log);                                                    // StreamLights.cpp: the setting, on or off
 	void               DropStreamLights();                                                               // a game loads, or a new one starts: every row and ward light the old game had
+	void               RelightWards();                                                                   // main thread: a save failed to load, so the wards lit before it are lit again
 	void               StreamsSaveLoading(bool a_loading) noexcept;                                      // true at kPreLoadGame, false at the post-load: no 3D load noted between
 	void               StreamLightsFrame();                                                              // StreamLights.cpp: once a frame, what a loader thread left to do
 	void               ApplyLightStrength(bool a_log, bool a_quiet = false);                             // LightCopies.cpp: the sliders onto the copies (a flicker's Brightness as it is drawn); a_quiet: a daylight step, no log line

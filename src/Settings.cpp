@@ -559,7 +559,9 @@ namespace Plugin
 			gSettings[it->second].global->value = static_cast<float>(vibrant);
 		}
 		// its own lights on Vibrant Weapons' art: back with its switch on, or with every light of ours off
-		VibrantLights::Apply(vibrant != 0 || LightsOff());
+		// ... and where no light of ours takes their place: our own option off, or no Light Placer and the art lights off in the advanced file
+		const bool ours = SettingValue("IlluminatedVibrantWeaponsEAE", 1) != 0 && (!RecordRoute() || gArtLightsOn.load(std::memory_order_relaxed) >= 0.5f);
+		VibrantLights::Apply(vibrant != 0 || LightsOff() || !ours);
 		const int enbShaders = EnbShadersHere() ? SettingValue(kEnbShaderLights, 0) : 0;
 		if (const auto it = gIndex.find(kEnbShaderClause); it != gIndex.end() && gSettings[it->second].global) {
 			gSettings[it->second].global->value = static_cast<float>(enbShaders);
@@ -629,8 +631,10 @@ namespace Plugin
 			}
 			return;
 		}
-		std::lock_guard l{ gSettingsLock };
-		std::error_code ec;
+		// one save at a time; gSettingsLock only while the settings are read, so a menu step never waits for the disk
+		static std::mutex saving;
+		std::lock_guard   one{ saving };
+		std::error_code   ec;
 		fs::create_directories(IniPath().parent_path(), ec);
 		// keep every line of a section this plugin does not own
 		const auto old = ReadIni();
@@ -641,8 +645,11 @@ namespace Plugin
 		}
 		std::ostringstream out;  // written beside the file and moved over it (below)
 		out << "[" << kSettingsSection << "]\n";
-		for (const auto& s : gSettings) {
-			out << s.ini << "=" << s.value.load() << "\n";
+		{
+			std::lock_guard l{ gSettingsLock };
+			for (const auto& s : gSettings) {
+				out << s.ini << "=" << s.value.load() << "\n";
+			}
 		}
 		// the detected mods this save saw, so a mod installed later is ticked for the player the way the installer would
 		std::set<std::string> seen;
@@ -657,10 +664,13 @@ namespace Plugin
 				}
 			}
 		}
-		for (const auto& s : gSettings) {
-			for (const auto& p : s.autoPlugins) {
-				if (Loaded(p) && seen.insert(Lower(p)).second) {
-					list += (list.empty() ? "" : "|") + p;
+		{
+			std::lock_guard l{ gSettingsLock };
+			for (const auto& s : gSettings) {
+				for (const auto& p : s.autoPlugins) {
+					if (Loaded(p) && seen.insert(Lower(p)).second) {
+						list += (list.empty() ? "" : "|") + p;
+					}
 				}
 			}
 		}

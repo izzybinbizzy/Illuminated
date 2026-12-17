@@ -25,6 +25,7 @@
 #include "FadePickerAPI.h"
 #include "HandMerge.h"
 #include "LightKit.h"
+#include "Po3Tweaks.h"
 #include "SettingsFile.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -135,10 +136,13 @@ namespace Fade::Items
 		// lines naming an item not in this load order, kept as written so a mod switched off for a session loses no choice, and lines
 		// that could not be read; set when the file is read
 		std::vector<std::string> gKeptLines;
-		std::atomic<bool>        gItemsAbsent{ false };   // this session's read found no file of the new name (a first start, or only the old name's)
-		bool                     gItemsLooked{ false };   // the session's first read was made: only that one says whether a file was there (gLock)
-		std::atomic<bool>        gItemsUnread{ false };   // the file is there and was not read whole: never written over this session
-		std::atomic<bool>        gItemsDamaged{ false };  // every such read held only a few letters that are not UTF-8: its choices are used
+		// weapon enchantments' rows set back to Auto while lines are kept (gLock): a kept line may name the same row once its mod is back, so the
+		// reset is written down too, after it
+		std::unordered_set<RE::FormID> gResets;
+		std::atomic<bool>              gItemsAbsent{ false };   // this session's read found no file of the new name (a first start, or only the old name's)
+		bool                           gItemsLooked{ false };   // the session's first read was made: only that one says whether a file was there (gLock)
+		std::atomic<bool>              gItemsUnread{ false };   // the file is there and was not read whole: never written over this session
+		std::atomic<bool>              gItemsDamaged{ false };  // every such read held only a few letters that are not UTF-8: its choices are used
 		// the file is written by the main thread once the changes settle, never by the menu while it holds gLock (CodeRabbit,
 		// Illuminated #6 / RELight #8: a color drag changes the choice every frame)
 		std::atomic<bool>         gDirty{ false };
@@ -221,7 +225,7 @@ namespace Fade::Items
 			auto*       dh = RE::TESDataHandler::GetSingleton();
 			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
 			// the plugin's own part of the id: a load-order prefix copied from a record editor named another form (L11)
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, file->IsLight()), spec.plugin) : nullptr;
+			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), spec.plugin) : nullptr;
 			return form ? form->GetFormID() : 0;
 		}
 
@@ -243,7 +247,7 @@ namespace Fade::Items
 		}
 
 		// a copy of the choices and the kept lines, written outside every lock (main thread, an SKSE task); false when the file was not written
-		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices, const std::vector<std::string>& a_kept)
+		[[nodiscard]] bool Save(const std::unordered_map<RE::FormID, Choice>& a_choices, const std::vector<std::string>& a_kept, const std::unordered_set<RE::FormID>& a_resets)
 		{
 			// a file that was not read whole is left as it is this session: nothing to try again
 			if (gItemsUnread.load(std::memory_order_relaxed)) {
@@ -261,9 +265,14 @@ namespace Fade::Items
 			// held by name: a temporary owner would be gone before the loop starts, and a new catalog could free this one under it
 			const auto                    catalog = CatalogNow();
 			std::vector<std::string_view> written;
+			std::ostringstream            chosen;  // written after the kept lines: of two lines that come to name one row, the last is read
 			for (const auto& item : catalog->items) {
 				const auto it = a_choices.find(item.id);
 				if (it == a_choices.end() || it->second.Auto()) {
+					if (!a_kept.empty() && a_resets.contains(item.id)) {
+						written.push_back(item.key);
+						chosen << item.key << "=auto\n";
+					}
 					continue;
 				}
 				written.push_back(item.key);
@@ -273,7 +282,7 @@ namespace Fade::Items
 				if (c.off) {
 					value = c.colored ? "off," + rgb : std::string("off");  // off, and the color it takes when switched on again
 				}
-				text << item.key << "=" << value << "\n";
+				chosen << item.key << "=" << value << "\n";
 			}
 			// a choice for an item not in this load order (its mod off for a session) is kept word for word, and so is a line that could not
 			// be read until its item has a choice again
@@ -285,6 +294,10 @@ namespace Fade::Items
 					text << line << "\n";
 				}
 			}
+			if (!chosen) {
+				return false;  // it ran out of memory part way: a part is never saved as the whole, the write is tried again
+			}
+			text << chosen.str();
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(Mod::kItemsPath).parent_path(), ec);
 			const int cause = SettingsFile::Save(Mod::kItemsPath, text, gItemsAbsent);
@@ -312,20 +325,33 @@ namespace Fade::Items
 			WakeHands();
 		}
 
+		// under gLock: a row set back to Auto, where a kept line may name it again
+		void NoteReset(RE::FormID a_id)
+		{
+			if (!gKeptLines.empty() && gEnchantRow.contains(a_id)) {
+				gResets.insert(a_id);
+			}
+		}
+
 		void Set(RE::FormID a_id, const Choice& a_choice)
 		{
 			{
 				std::lock_guard lock(gLock);
 				if (a_choice.Auto()) {
 					gChoices.erase(a_id);
+					NoteReset(a_id);
 				} else {
 					gChoices[a_id] = a_choice;
+					gResets.erase(a_id);
 				}
 				TouchPending(a_id);
 				gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
 			}
 			MarkChanged();
 		}
+
+		// the file's write asked for, from a copy of the choices as they are now
+		void QueueSave(const SKSE::TaskInterface& a_tasks);
 
 		// main thread: the file, once the choices have not moved for kSaveQuietMs (or at once, a_now) - written by an SKSE task
 		// from a copy, never under the fading pass's per-frame lock (this is called from inside it, UpdateHands)
@@ -339,21 +365,37 @@ namespace Fade::Items
 				return;  // no task to write it with: kept dirty for the next try, never written under the lock
 			}
 			gDirty.store(false, std::memory_order_relaxed);
+			// a copy or a task that could not be made (memory): marked again, and tried once the quiet time has passed
+			bool queued = false;
+			LightKit::Guarded("lights by item save asked for", [&]() {
+				QueueSave(*tasks);
+				queued = true;
+			});
+			if (!queued) {
+				gChangedAt.store(NowMs(), std::memory_order_relaxed);
+				gDirty.store(true, std::memory_order_release);
+			}
+		}
+
+		void QueueSave(const SKSE::TaskInterface& a_tasks)
+		{
 			const auto                             generation = gChoiceGeneration.load(std::memory_order_relaxed);
 			std::unordered_map<RE::FormID, Choice> copy;
 			std::vector<std::string>               kept;
+			std::unordered_set<RE::FormID>         resets;
 			{
 				// the kept lines are rebuilt by Load under this lock (another mod's late items read the file again): copied with the choices
 				std::lock_guard lock(gLock);
 				copy = gChoices;
 				kept = gKeptLines;
+				resets = gResets;
 			}
 			// a failed write is tried again after kSaveQuietMs, up to kSaveRetries times, then at the next change. A copy that a
 			// newer choice or a read of the file has passed is not tried again: the newer choices are saved with their own tries.
 			// Another mod's auto color is never saved, so it does not count here.
-			tasks->AddTask([c = std::move(copy), k = std::move(kept), generation]() {
+			a_tasks.AddTask([c = std::move(copy), k = std::move(kept), r = std::move(resets), generation]() {
 				bool saved = false;
-				LightKit::Guarded("lights by item save", [&c, &k, &saved]() { saved = Save(c, k); });  // a throw is a failed write, tried again below
+				LightKit::Guarded("lights by item save", [&c, &k, &r, &saved]() { saved = Save(c, k, r); });  // a throw is a failed write, tried again below
 				LightKit::Guarded("lights by item save retry", [saved, generation]() {
 					if (saved) {
 						gSaveFailures.store(0, std::memory_order_relaxed);
@@ -608,10 +650,10 @@ namespace Fade::Items
 		{
 			gChoices.clear();
 			gKeptLines.clear();
+			gResets.clear();
 			const auto from = SettingsText::ReadFrom(Mod::kItemsPath, Mod::kOldItemsPath);
-			// a file that is there and could not be read whole holds choices this session cannot see: never written over. An old-name
-			// file is never written at all, so one that cannot be read leaves the new file free to be made - but not a damaged one: a new
-			// file saved from it would drop its damaged choices and be read in its place once the old one is repaired
+			// a file that is there and could not be read whole holds choices this session cannot see: never written over. One of the old name
+			// too: a new file saved now would lack its choices and be read in its place once the old one is repaired
 			const auto file = SettingsFile::Whole(from);
 			// the first read alone: another mod's late items read the file again for their own lines, and one made since the start is still
 			// no file this session read whole
@@ -621,10 +663,8 @@ namespace Fade::Items
 			}
 			if (file.Unreadable()) {
 				// set for the session: a later read of a repaired file is never written over with what this session missed
-				if (from == Mod::kItemsPath || file.Damaged()) {
-					const bool before = gItemsUnread.exchange(true, std::memory_order_relaxed);
-					gItemsDamaged.store(file.Damaged() && (!before || gItemsDamaged.load(std::memory_order_relaxed)), std::memory_order_relaxed);
-				}
+				const bool before = gItemsUnread.exchange(true, std::memory_order_relaxed);
+				gItemsDamaged.store(file.Damaged() && (!before || gItemsDamaged.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 				SKSE::log::warn("lights by item: {} is there but {}: {}", from, file.why,
 					file.Damaged() ? "its choices are read, and it is not written over this session" : "no choice is read from it this session");
 			}
@@ -662,9 +702,14 @@ namespace Fade::Items
 					continue;
 				}
 				if (c->Auto()) {
+					gChoices.erase(id);  // of two lines that come to name one row, the last is read
+					if (gEnchantRow.contains(id)) {
+						gResets.insert(id);
+					}
 					continue;
 				}
 				gChoices[id] = *c;
+				gResets.erase(id);
 				++read;
 			}
 			gAnyChoice.store(AnyOwnChoice(), std::memory_order_relaxed);
@@ -972,6 +1017,9 @@ namespace Fade::Items
 		if (Button(T("Reset all"))) {
 			{
 				std::lock_guard lock(gLock);
+				for (const auto& [id, choice] : gChoices) {
+					NoteReset(id);
+				}
 				gChoices.clear();
 				TouchPending(0);
 				gAnyChoice.store(false, std::memory_order_relaxed);
@@ -1035,7 +1083,7 @@ namespace Fade::Items
 		std::size_t shown = 0;
 		// every weapon of an enchantment at once, closed until opened; the list below leaves these rows out while it is open
 		const bool enchants = CollapsingHeader(T("Weapon enchantments"));
-		MenuStyle::Tip(T("One color for every weapon with the same enchantment. A color picked for one weapon wins over it."));
+		MenuStyle::Tip(T("One color for every weapon whose enchantment has this effect. A color picked for one weapon wins over it."));
 		if (enchants) {
 			PushID("enchantments");
 			for (const auto& item : catalog->items) {
@@ -1147,14 +1195,17 @@ namespace Fade::Items
 						}
 						const auto unsaved = gChoices;
 						const auto keptBefore = gKeptLines;
+						const auto resets = gResets;
 						try {
 							ReadUnderLock();
 						} catch (...) {
 							// a read that fails part way has cleared what memory held: the choices and kept lines go back as they were
 							gChoices = unsaved;
 							gKeptLines = keptBefore;
+							gResets = resets;
 							throw;
 						}
+						gResets = resets;  // memory's, like the choices below
 						// from the file only the lines of the items just added; every other choice is the one in memory, an Auto reset too
 						std::erase_if(gChoices, [firstNew, endNew](const auto& a_entry) { return a_entry.first < firstNew || a_entry.first >= endNew; });
 						// an added item the player changed or reset since it showed keeps that choice, not the file's

@@ -1748,10 +1748,17 @@ namespace Fade
 		}
 	}
 
+	std::unique_lock<std::mutex> Writing() { return std::unique_lock(gLock); }
+
 	void Rebase(RE::NiPointLight* a_light, float a_ratio, float a_now)
 	{
 		std::lock_guard lock(gLock);
-		const auto      it = gLights.find(a_light);
+		RebaseHeld(a_light, a_ratio, a_now);
+	}
+
+	void RebaseHeld(RE::NiPointLight* a_light, float a_ratio, float a_now)
+	{
+		const auto it = gLights.find(a_light);
 		if (it == gLights.end() || !it->second.fade.touched) {
 			return;
 		}

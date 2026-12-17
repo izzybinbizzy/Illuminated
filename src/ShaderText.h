@@ -35,27 +35,47 @@ namespace ShaderText
 			kMaybe   // anything else (a name, defined(), 0 || 1): the branch may be in, so its code counts
 		};
 
+		// the body of a macro with its own parameters blanked: what the caller hands in is none of the macro's names
+		[[nodiscard]] inline std::string WithoutParameters(std::string_view a_body, std::string_view a_parameters)
+		{
+			std::string out(a_body);
+			for (std::size_t at = 0; at < a_parameters.size();) {
+				if (!Ident(a_parameters[at])) {
+					++at;
+					continue;
+				}
+				std::size_t end = at;
+				while (end < a_parameters.size() && Ident(a_parameters[end])) {
+					++end;
+				}
+				const auto name = a_parameters.substr(at, end - at);
+				for (auto hit = out.find(name); hit != std::string::npos; hit = out.find(name, hit + name.size())) {
+					if ((hit == 0 || !Ident(out[hit - 1])) && (hit + name.size() == out.size() || !Ident(out[hit + name.size()]))) {
+						std::fill_n(out.begin() + static_cast<std::ptrdiff_t>(hit), name.size(), ' ');
+					}
+				}
+				at = end;
+			}
+			return out;
+		}
+
 		[[nodiscard]] inline Cond Judge(std::string_view a_expr) noexcept
 		{
-			a_expr = TrimFront(a_expr);
-			while (!a_expr.empty() && std::isspace(static_cast<unsigned char>(a_expr.back()))) {
-				a_expr.remove_suffix(1);
-			}
-			// a number in brackets is the number: "#if (0)" and "#if ((0))" leave their branch out as "#if 0" does. As many are taken off the
-			// front as off the back, in one pass; "(0) || (1)" keeps the brackets between, and is no plain number below
+			// a number in brackets is the number: "#if (0)" and "#if ((0))" leave their branch out as "#if 0" does; a plain number behind a ! is
+			// its opposite ("#if !1", "#if !(0)"). Both are taken off the front, and as many closing brackets off the back, in one pass;
+			// "(0) || (1)" and "(!1) || (1)" keep the brackets between, and are no plain number below
 			std::size_t opened = 0, closed = 0;
-			while (!a_expr.empty() && (a_expr.front() == '(' || std::isspace(static_cast<unsigned char>(a_expr.front())))) {
+			bool        opposite = false;
+			while (!a_expr.empty() && (a_expr.front() == '(' || a_expr.front() == '!' || std::isspace(static_cast<unsigned char>(a_expr.front())))) {
 				opened += a_expr.front() == '(' ? 1u : 0u;
+				opposite = opposite != (a_expr.front() == '!');
 				a_expr.remove_prefix(1);
 			}
 			while (!a_expr.empty() && (a_expr.back() == ')' || std::isspace(static_cast<unsigned char>(a_expr.back())))) {
 				closed += a_expr.back() == ')' ? 1u : 0u;
 				a_expr.remove_suffix(1);
 			}
-			if (opened != closed) {
-				return Cond::kMaybe;
-			}
-			if (a_expr.empty()) {
+			if (opened != closed || a_expr.empty()) {
 				return Cond::kMaybe;
 			}
 			// a plain number as the compiler takes one: decimal or 0x hexadecimal, with an optional u / l suffix
@@ -72,7 +92,7 @@ namespace ShaderText
 					return Cond::kMaybe;
 				}
 			}
-			return digits.find_first_not_of('0') == std::string_view::npos ? Cond::kFalse : Cond::kTrue;
+			return (digits.find_first_not_of('0') == std::string_view::npos) != opposite ? Cond::kFalse : Cond::kTrue;
 		}
 
 		struct Frame
@@ -200,13 +220,15 @@ namespace ShaderText
 							++n;
 						}
 						body.remove_prefix(n);
+						std::string_view parameters;
 						if (!body.empty() && body.front() == '(') {
 							const auto close = body.find(')');
+							parameters = body.substr(1, close == std::string_view::npos ? std::string_view::npos : close - 1);
 							body.remove_prefix(close == std::string_view::npos ? body.size() : close + 1);
 						}
 						// still a directive line (HasCode counts no #define as code): only the name is gone from it
 						kept.append("#define ");
-						kept.append(body);
+						kept.append(Detail::WithoutParameters(body, parameters));
 					}
 					live = false;
 				} else if (word("undef")) {
@@ -340,6 +362,43 @@ namespace ShaderText
 		return version && *version >= a_minimal;
 	}
 
+	// what a log line says after the feature's name, the name standing alone ("MyLightLimitFix" and "LightLimitFixFoo" are other features)
+	[[nodiscard]] inline std::optional<std::string_view> AfterName(std::string_view a_line, std::string_view a_feature)
+	{
+		for (auto at = a_line.find(a_feature); at != std::string_view::npos; at = a_line.find(a_feature, at + 1)) {
+			const auto rest = a_line.substr(at + a_feature.size());
+			if ((at == 0 || !Detail::Ident(a_line[at - 1])) && (rest.empty() || !Detail::Ident(rest.front()))) {
+				return rest;
+			}
+		}
+		return std::nullopt;
+	}
+
+	// whether the shader mod's log says in so many words that it did not load this feature (its file missing, too old, unknown to it or
+	// obsolete). Only a line of that kind counts: each shader mod words the rest of its log its own way
+	[[nodiscard]] inline bool RefusedPerLog(std::string_view a_log, std::string_view a_feature)
+	{
+		bool refused = false;
+		for (std::size_t start = 0; start <= a_log.size();) {
+			const auto end = a_log.find('\n', start);
+			const auto line = a_log.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+			if (const auto rest = AfterName(line, a_feature)) {
+				if (line.find("successfully loaded") != std::string_view::npos) {
+					return false;
+				}
+				for (const std::string_view why : { ".ini failed to load", " is too old", " is an old feature version", " is an unknown feature", " has invalid version format",
+						 ".ini file is missing", " is an obsolete feature" }) {
+					refused = refused || rest->find(why) != std::string_view::npos;
+				}
+			}
+			if (end == std::string_view::npos) {
+				break;
+			}
+			start = end + 1;
+		}
+		return refused;
+	}
+
 	// Community Shaders' own word on its inverse-square add-on this session, from its log: it loads its features at its own plugin
 	// load, before any data load, a line each. True: "InverseSquareLighting.ini <version> successfully loaded". False: a line naming
 	// the feature without that (its file missing, too old, obsolete), or its feature lines with none for it (switched off at boot,
@@ -347,16 +406,16 @@ namespace ShaderText
 	// its start was read, and the feature's line may stand past it
 	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log, bool a_cut = false, std::string_view a_feature = "InverseSquareLighting")
 	{
-		const auto  ini = std::string(a_feature) + ".ini";
 		bool        named = false, features = false;
 		std::size_t start = 0;
 		while (start <= a_log.size()) {
 			const auto end = a_log.find('\n', start);
 			const auto line = a_log.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
-			if (line.find(ini) != std::string_view::npos && line.find("successfully loaded") != std::string_view::npos) {
+			const auto rest = AfterName(line, a_feature);
+			if (rest && rest->starts_with(".ini") && line.find("successfully loaded") != std::string_view::npos) {
 				return true;
 			}
-			named = named || line.find(a_feature) != std::string_view::npos;
+			named = named || rest.has_value();
 			features = features || line.find("Loading Feature") != std::string_view::npos;
 			if (end == std::string_view::npos) {
 				break;

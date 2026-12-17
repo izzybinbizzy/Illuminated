@@ -16,7 +16,7 @@ namespace Po3TweaksChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks Run makes (raise it when checks are added)
-	inline constexpr int kCount = 27;
+	inline constexpr int kCount = 29;
 
 #define PO3_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -28,6 +28,9 @@ namespace Po3TweaksChecks
 		PO3_CHECK(a.kind == Key::kFormID && a.local == 0x12EB5 && a.plugin == "Skyrim.esm");
 		const auto b = ParseKey("801~ccBGSSSE001-Fish.esm");
 		PO3_CHECK(b.kind == Key::kFormID && b.local == 0x801 && b.plugin == "ccBGSSSE001-Fish.esm");
+		// as a record editor shows it, with its load-order prefix: the plugin's own part is what is looked up
+		PO3_CHECK(LocalID(ParseKey("0x0A012345~Mod.esp").local, false) == 0x012345 && LocalID(0x12EB5, false) == 0x12EB5);
+		PO3_CHECK(LocalID(ParseKey("0xFE001801~Mod.esl").local, true) == 0x801 && LocalID(0x801, true) == 0x801);
 		// an editor ID: one word with no ~
 		const auto c = ParseKey("  MAGFireboltProjectile ");
 		PO3_CHECK(c.kind == Key::kEditorID && c.editorID == "MAGFireboltProjectile");

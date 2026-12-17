@@ -1,0 +1,202 @@
+// The off-game checks of GameLighting.h on made-up game folders (master: Tools\Shared Plugin Code): call Run with the test's check function
+// and add kCount to its floor
+// Copyright (C) 2026 izzydoingit
+// GPL-3.0-or-later; see LICENSE.
+
+#pragma once
+
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+#include "GameLighting.h"
+
+#include <chrono>
+#include <ctime>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <optional>
+#include <string>
+#include <system_error>
+
+namespace GameLightingChecks
+{
+	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
+
+	// the checks one Run makes (raise it when checks are added)
+	inline constexpr int kCount = 34;
+
+	namespace fs = std::filesystem;
+
+	// the made-up games' folder, this run's own: two runs at once never share it
+	inline const std::string kFolder = std::format("game lighting checks {}", ::GetCurrentProcessId());
+
+#define GAMELIGHTING_CHECK(...) a_check((__VA_ARGS__), #__VA_ARGS__, __LINE__)
+
+	inline void Put(const fs::path& a_file, const std::string& a_text)
+	{
+		fs::create_directories(a_file.parent_path());
+		std::ofstream(a_file, std::ios::binary) << a_text;
+	}
+
+	// a shader mod's files: Open Shaders' demand shader, the cache shader, or both
+	[[nodiscard]] inline fs::path Game(const char* a_name, bool a_demand, bool a_cache, const char* a_version = "4-0-0")
+	{
+		const auto root = fs::temp_directory_path() / kFolder / a_name;
+		fs::remove_all(root);
+		if (a_demand) {
+			Put(root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", "x");
+		}
+		if (a_cache) {
+			Put(root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", "x");
+		}
+		Put(root / "Data/Shaders/Features/LightLimitFix.ini", std::string("[Info]\nVersion = ") + a_version + "\n");
+		return root;
+	}
+
+	// a file nobody can read: held open with no sharing
+	struct Held
+	{
+		explicit Held(const fs::path& a_file) : handle(::CreateFileW(a_file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr)) {}
+		Held(const Held&) = delete;
+		Held& operator=(const Held&) = delete;
+		~Held() { ::CloseHandle(handle); }
+		HANDLE handle;
+	};
+
+	inline void Run(Check a_check)
+	{
+		using GameLighting::Detail::ShadowSystem;
+		const std::optional<bool> on(true), off(false), unknown;
+		const fs::path            cs = "Data/SKSE/Plugins/CommunityShaders";
+		const std::string         demandOff = R"({"Light Limit Fix":{"ShadowSettings":{"Enabled":false}}})", demandOn = R"({"Light Limit Fix":{"ShadowSettings":{"Enabled":true}}})";
+		const auto                ask = [](const fs::path& a_root, bool* a_unread = nullptr) {
+			bool       unread = false;
+			const auto said = ShadowSystem(a_root, unread);
+			if (a_unread) {
+				*a_unread = unread;
+			}
+			return said;
+		};
+
+		GAMELIGHTING_CHECK(ask(Game("none", false, false)) == off);
+		GAMELIGHTING_CHECK(ask(Game("open", true, false)) == on);
+		GAMELIGHTING_CHECK(ask(Game("cache", false, true)) == off);
+		{
+			const auto root = Game("player off", true, false);
+			Put(root / cs / "SettingsUser.json", demandOff);
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "SettingsUser.json", demandOn);
+			GAMELIGHTING_CHECK(ask(root) == on);
+			// 75cd7fae5b: a mod's override for the feature, laid over the player's own yes
+			Put(root / cs / "Overrides/Test_LightLimitFix.json", R"({"ShadowSettings":{"Enabled":false}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "Overrides/Test_LightLimitFix.json", R"({"_metadata":{"enabled":false},"ShadowSettings":{"Enabled":false}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			// 545b386eb9: the player's own values over an override, for the feature or for every one
+			Put(root / cs / "Overrides/User/LightLimitFix.user.json", R"({"ShadowSettings":{"Enabled":false}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "Overrides/User/LightLimitFix.user.json", R"({"ShadowSettings":{"Enabled":true}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			Put(root / cs / "Overrides/User/Global.user.json", demandOff);
+			GAMELIGHTING_CHECK(ask(root) == off);
+		}
+		{
+			// 4fde1c283d: the player's no counts though an override cannot be read
+			const auto root = Game("unread beside off", true, false);
+			Put(root / cs / "SettingsUser.json", demandOff);
+			Put(root / cs / "Overrides/Other_Global.json", "{}");
+			const Held held(root / cs / "Overrides/Other_Global.json");
+			bool       unread = false;
+			GAMELIGHTING_CHECK(ask(root, &unread) == off && unread);
+		}
+		{
+			// 496efa4908: nothing says whether the cache side is on, and an override cannot be read: no answer, never a no
+			const auto root = Game("layer unread", false, true);
+			Put(root / cs / "Overrides/Other_Global.json", "{}");
+			const Held held(root / cs / "Overrides/Other_Global.json");
+			bool       unread = false;
+			GAMELIGHTING_CHECK(ask(root, &unread) == unknown && unread);
+			// ... nor does the default under it decide
+			Put(root / cs / "SettingsDefault.json", R"({"Light Limit Fix":{"EnableLocalShadows":false}})");
+			GAMELIGHTING_CHECK(ask(root) == unknown);
+		}
+		{
+			// the player's file itself held: no answer
+			const auto root = Game("player unread", true, false);
+			Put(root / cs / "SettingsUser.json", demandOff);
+			const Held held(root / cs / "SettingsUser.json");
+			bool       unread = false;
+			GAMELIGHTING_CHECK(ask(root, &unread) == unknown && unread);
+		}
+		{
+			// 2b0c59ed73: an older mod's cache shader left behind, the demand side off in the default settings
+			const auto root = Game("both", true, true);
+			Put(root / cs / "SettingsDefault.json", R"({"Light Limit Fix":{"EnableLocalShadows":true,"ShadowSettings":{"Enabled":false}}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "SettingsDefault.json", R"({"Light Limit Fix":{"EnableLocalShadows":true,"ShadowSettings":{"Enabled":true}}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+		}
+		{
+			// 0a3233a285 and the architecture points: asked again after a read that failed, not asked again after one that did not
+			const std::string cacheOn = R"({"Light Limit Fix":{"EnableLocalShadows":true}})", cacheOff = R"({"Light Limit Fix":{"EnableLocalShadows":false}})";
+			const auto        root = Game("saved", false, true);
+			Put(root / cs / "SettingsUser.json", cacheOn);
+			GameLighting::gGameFolderForChecks = root;
+			GameLighting::gSettingsWritten.reset();
+			GAMELIGHTING_CHECK(GameLighting::SettingsSaved());
+			GAMELIGHTING_CHECK(GameLighting::ShadowSystemStill());
+			GAMELIGHTING_CHECK(!GameLighting::SettingsSaved());
+			Put(root / cs / "SettingsUser.json", cacheOff);
+			fs::last_write_time(root / cs / "SettingsUser.json", fs::file_time_type::clock::now() + std::chrono::seconds(5));
+			GAMELIGHTING_CHECK(GameLighting::SettingsSaved());
+			{
+				const Held held(root / cs / "SettingsUser.json");
+				GAMELIGHTING_CHECK(GameLighting::ShadowSystemStill());
+				GAMELIGHTING_CHECK(GameLighting::SettingsSaved());
+			}
+			GAMELIGHTING_CHECK(!GameLighting::ShadowSystemStill());
+			GAMELIGHTING_CHECK(!GameLighting::SettingsSaved());
+			// Open Shaders' switch counts from its next start: switched off while the game runs, its shadows go on
+			const auto open = Game("saved open", true, false);
+			Put(open / cs / "SettingsUser.json", demandOff);
+			GameLighting::gGameFolderForChecks = open;
+			GAMELIGHTING_CHECK(GameLighting::ShadowSystemStill());
+			GAMELIGHTING_CHECK(ask(open) == off);
+			GameLighting::gGameFolderForChecks.clear();
+			std::error_code ec;
+			GAMELIGHTING_CHECK(fs::is_directory(GameLighting::GameFolder(ec)) && !ec);
+		}
+		{
+			using GameLighting::Detail::DisabledAtBoot;
+			using GameLighting::Detail::ForEveryFeature;
+			// b99a8a319d
+			GAMELIGHTING_CHECK(ForEveryFeature(L"LightingPatch_") && ForEveryFeature(L"A_Global") && ForEveryFeature(L"Plain") && !ForEveryFeature(L"LightingPatch_LightLimitFix"));
+			const auto root = Game("boot", true, false);
+			const auto override = std::string("{\r\n\"Disable at Boot\": {\"InverseSquareLighting\": true}\r\n}");
+			bool       unread = false;
+			const auto asked = [&] { return DisabledAtBoot(root, "InverseSquareLighting", false, &unread); };
+			GAMELIGHTING_CHECK(!asked());
+			Put(root / cs / "Overrides/LightingPatch_.json", override);
+			GAMELIGHTING_CHECK(asked());
+			// 54a90bf854: passed over only when the record is of this very content
+			const auto record = [&](const std::string& a_text) {
+				const auto long_ago = std::to_string(std::time(nullptr) - 100000);
+				Put(root / cs / "AppliedOverrides.json",
+					std::format(R"({{"LightingPatch_Global":{{"hash":"{:x}","firstApplied":{},"lastApplied":{}}}}})", std::hash<std::string>{}(a_text), long_ago, long_ago));
+			};
+			record(override);
+			GAMELIGHTING_CHECK(!asked());
+			record("{\n\"Disable at Boot\": {\"InverseSquareLighting\": true}\n}");
+			GAMELIGHTING_CHECK(!asked());
+			record("another content");
+			GAMELIGHTING_CHECK(asked());
+			GAMELIGHTING_CHECK(!unread);
+		}
+		std::error_code ec;
+		fs::remove_all(fs::temp_directory_path() / kFolder, ec);
+	}
+
+#undef GAMELIGHTING_CHECK
+}
