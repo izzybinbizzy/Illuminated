@@ -484,15 +484,6 @@ namespace Fade::Items
 			});
 		}
 
-		// the game's own files and the Creation Club's: every mod masters them, so a master link through one says nothing
-		[[nodiscard]] bool GameFile(const RE::TESFile* a_file)
-		{
-			constexpr std::array<std::string_view, 5> kGame{ "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
-			const std::string_view                    name = a_file->GetFilename();
-			const auto                                same = [name](std::string_view a_name) { return a_name.size() == name.size() && _strnicmp(a_name.data(), name.data(), a_name.size()) == 0; };
-			return std::ranges::any_of(kGame, same) || (name.size() > 2 && _strnicmp(name.data(), "cc", 2) == 0);
-		}
-
 		[[nodiscard]] bool Masters(const RE::TESFile* a_file, const RE::TESFile* a_master)
 		{
 			for (std::uint32_t i = 0; a_file->masterPtrs && i < a_file->masterCount; ++i) {
@@ -512,7 +503,8 @@ namespace Fade::Items
 			if (a_spell == a_shield) {
 				return true;
 			}
-			return !GameFile(a_spell) && !GameFile(a_shield) && (Masters(a_spell, a_shield) || Masters(a_shield, a_spell));
+			// every mod masters the game's files, so a master link through one says nothing
+			return !LightKit::GameFile(a_spell) && !LightKit::GameFile(a_shield) && (Masters(a_spell, a_shield) || Masters(a_shield, a_spell));
 		}
 
 		// the row an effect of a weapon's enchantment answers to, 0 for none

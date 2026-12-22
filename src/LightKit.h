@@ -206,6 +206,14 @@ namespace LightKit
 		return dh ? dh->GetFormArray<T>() : none;
 	}
 
+	// the game's own files and the Creation Club's
+	[[nodiscard]] inline bool GameFile(const RE::TESFile* a_file)
+	{
+		constexpr std::array<std::string_view, 5> kGame{ "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
+		const std::string_view                    name = a_file ? a_file->GetFilename() : std::string_view{};
+		return std::ranges::any_of(kGame, [name](std::string_view a_name) { return SameText(a_name, name); }) || SameText(name.substr(0, 2), "cc");
+	}
+
 	// A 5-byte relative call (opcode E8) is at a_address - checked before a call site inside a game function is wrapped. A site
 	// rewritten into anything but a call is left alone and the caller says so in the log; a call another plugin pointed at its own
 	// code is still a call, and write_call chains to it (its target is the original our thunk calls), so both run.
@@ -484,6 +492,15 @@ namespace LightKit
 			gFiled.push_back({ .light = a_light, .at = a_at });
 			gAny.store(true, std::memory_order_relaxed);
 		}
+
+		// one kept here was filed again, at that place
+		inline void Refiled(const RE::BSLight* a_light, const RE::NiPoint3& a_at)
+		{
+			const auto turn = Turn();
+			if (const auto it = std::ranges::find(gFiled, a_light, &Filed::light); it != gFiled.end()) {
+				it->at = a_at;
+			}
+		}
 	}
 
 	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own. a_shadow:
@@ -603,15 +620,24 @@ namespace LightKit
 				if (!scene || shown->GetAppCulled()) {
 					return;
 				}
-				auto&                     data = scene->GetRuntimeData();
-				const RE::BSSpinLockGuard guard(data.lightQueueLock);
-				const auto                it = std::ranges::find_if(data.activeShadowLights, [&shown](const auto& a_one) { return a_one && a_one->light.get() == shown.get(); });
-				// one taken off since stays in the list until the game empties its removal queue: filed now, it would come back with no owner
-				const auto going = [&](const auto& a_one) { return a_one.get() == it->get(); };
-				// one Open Shaders has turned plain answers no: before its 2.28.0 the light pass would add it to the plain lights as well, and
-				// Open Shaders enables such a light itself
-				if (it != data.activeShadowLights.end() && (*it)->IsShadowLight() && std::ranges::none_of(data.lightQueueRemove, going)) {
-					scene->AddLight(it->get());
+				const auto         at = shown->world.translate;
+				const RE::BSLight* filed = nullptr;  // compared only
+				{
+					auto&                     data = scene->GetRuntimeData();
+					const RE::BSSpinLockGuard guard(data.lightQueueLock);
+					const auto                it = std::ranges::find_if(data.activeShadowLights, [&shown](const auto& a_one) { return a_one && a_one->light.get() == shown.get(); });
+					// one taken off since stays in the list until the game empties its removal queue: filed now, it would come back with no owner
+					const auto going = [&](const auto& a_one) { return a_one.get() == it->get(); };
+					// one Open Shaders has turned plain answers no: before its 2.28.0 the light pass would add it to the plain lights as well, and
+					// Open Shaders enables such a light itself
+					if (it != data.activeShadowLights.end() && (*it)->IsShadowLight() && std::ranges::none_of(data.lightQueueRemove, going)) {
+						scene->AddLight(it->get());
+						filed = it->get();
+					}
+				}
+				// after the queue's lock: the turn is never asked for inside it
+				if (filed) {
+					Rooms::Refiled(filed, at);
 				}
 			});
 		});
@@ -642,7 +668,7 @@ namespace LightKit
 					if (it == gFiled.end() || !a_light->light || a_light->light->world.translate.GetSquaredDistance(it->at) < kStep * kStep) {
 						return;
 					}
-					it->at = a_light->light->world.translate;
+					it->at = a_light->light->world.translate;  // asked for once a step; the task sets the place it files it at
 					moved = a_light->light;
 				}
 				FileAgain(moved.get());

@@ -543,8 +543,10 @@ namespace Plugin
 		if (gPraedy) {
 			gPraedy->value = gPraedyOn.load() ? 1.0f : 0.0f;
 		}
-		// the runes' own light: back with the switch on, or with every light of ours off
-		StrangeRunes::Apply(StrangeRunesHands() || LightsOff(), StrangeRunesHands() && !LightsOff(), SettingValue("IlluminatedWards", 0) != 0 && !LightsOff());
+		// the runes' own light: back with the switch on, or with every light of ours off. Its ward light is dark only while one of ours
+		// is on the ward: in the hand (those rows wait on Hand lights too) or on the raised ward
+		const bool wardLit = (HandLightsOn() && SettingValue(kWardsClause, 0) != 0) || SettingValue("IlluminatedWardLights", 0) != 0;
+		StrangeRunes::Apply(StrangeRunesHands() || LightsOff(), StrangeRunesHands() && !LightsOff(), wardLit && !LightsOff());
 		Fade::WakeHands();  // a rune on a hand now is the rune's, or ours again
 		const int vibrant = VibrantLights::Loaded() ? SettingValue(kVibrantLights, 0) : 0;
 		if (const auto it = gIndex.find(kVibrantClause); it != gIndex.end() && gSettings[it->second].global) {

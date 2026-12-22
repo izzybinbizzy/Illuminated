@@ -10,7 +10,7 @@
 // art no config lights - another mod's spell Illuminated has no patch for - gets a light of ours too, behind the setting
 // "Spells without a patch", at the middle strength and reach of the tuned hand lights. Its color, for every spell:
 // its own casting light's, else the light of the projectile it fires, else its art's (the emissive colors of the art's
-// effect shaders, read once at load), else the color most of the tuned spells of its resistance group wear (every group).
+// effect shaders, read once at load), else the color of its resistance, every one of them (LightMath.h GroupColors).
 // A spell with none of them keeps what it has: no color is guessed.
 
 #include "CreatureSpells.h"
@@ -194,28 +194,26 @@ namespace Plugin
 			}
 			// what the tuned spells wear in the data: each art's strongest row, the one RecordLightFor gives it with every setting on,
 			// whatever the settings at load (a switch or "all lights off" then changes no group's color; CodeRabbit, RELight #27): the
-			// hand lights in the middle of which an automatic light sits, and the color most of the tuned spells of each group wear
-			std::vector<const RE::TESObjectLIGH*>                          tuned;
-			std::map<RE::ActorValue, std::map<std::uint32_t, std::size_t>> byElement;
-			const auto                                                     pack = [](const RE::Color& c) { return (static_cast<std::uint32_t>(c.red) << 16) | (static_cast<std::uint32_t>(c.green) << 8) | c.blue; };
+			// hand lights in the middle of which an automatic light sits, and the color of each resistance group
+			std::vector<const RE::TESObjectLIGH*> tuned;
+			LightKit::GroupColors                 groups;
+			const auto                            pack = [](const RE::Color& c) { return (static_cast<std::uint32_t>(c.red) << 16) | (static_cast<std::uint32_t>(c.green) << 8) | c.blue; };
 			for (const auto& t : gCastingTargets) {
 				if (auto* record = RecordLightOfData(t.model)) {
 					tuned.push_back(record);
-					++byElement[t.effect->data.resistVariable][pack(record->data.color)];
+					if (const auto resist = t.effect->data.resistVariable; resist != RE::ActorValue::kNone) {
+						groups.Add(t.model, static_cast<int>(resist), LightKit::GameFile(t.effect->GetFile(0)), pack(record->data.color));
+					}
 				}
 			}
 			// every resistance group's color, not fire, frost and shock only; a
 			// spell no resistance applies to (healing, wards, utility) is in no group and keeps the game's own light
 			const auto groupColor = [&](RE::ActorValue a_av) -> std::optional<RE::Color> {
-				if (a_av == RE::ActorValue::kNone) {
+				const auto rgb = groups.Of(static_cast<int>(a_av));
+				if (!rgb) {
 					return std::nullopt;
 				}
-				const auto it = byElement.find(a_av);
-				if (it == byElement.end() || it->second.empty()) {
-					return std::nullopt;
-				}
-				const auto best = std::ranges::max_element(it->second, {}, [](const auto& kv) { return kv.second; })->first;
-				return RE::Color(static_cast<std::uint8_t>(best >> 16), static_cast<std::uint8_t>(best >> 8), static_cast<std::uint8_t>(best), 0);
+				return RE::Color(static_cast<std::uint8_t>(*rgb >> 16), static_cast<std::uint8_t>(*rgb >> 8), static_cast<std::uint8_t>(*rgb), 0);
 			};
 			std::size_t own = 0, projectile = 0, art = 0, group = 0, noColor = 0, dark = 0, creature = 0;
 			// a spell only creatures cast is Creatures' to light (the paired drop): it gets no automatic light here

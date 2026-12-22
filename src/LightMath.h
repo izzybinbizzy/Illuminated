@@ -17,6 +17,7 @@
 //   kFleshLooks        the five flesh spells' light colors when FleshFX's look wins on them; AtStrengthOf, a color carried
 //                      at another light's strength
 //   ChromaMean         an art's color off its effect shaders' emissive colors (an automatic hand light's third source)
+//   GroupColors        the color of a spell's resistance (its last source)
 
 #pragma once
 
@@ -28,7 +29,9 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -287,6 +290,64 @@ namespace LightKit
 		}
 		return out;
 	}
+
+	// The color an automatic light takes for a resistance: the one most tuned spells of that resistance wear. The game's own spells
+	// decide where there are any, or one mod's set of violet fire spells turns every other mod's fire violet. An art has a say only for
+	// the resistance most of its spells have: some of the game's poisons wear the fire hand
+	class GroupColors
+	{
+	public:
+		void Add(std::string_view a_art, int a_group, bool a_game, std::uint32_t a_color)
+		{
+			auto& art = arts[std::string(a_art)];
+			art.color = a_color;
+			++art.all[a_group];
+			if (a_game) {
+				++art.game[a_group];
+			}
+			settled.clear();
+		}
+
+		[[nodiscard]] std::optional<std::uint32_t> Of(int a_group)
+		{
+			const auto [it, fresh] = settled.try_emplace(a_group);
+			if (fresh) {
+				it->second = Most(a_group, &Art::game);
+				if (!it->second) {
+					it->second = Most(a_group, &Art::all);
+				}
+			}
+			return it->second;
+		}
+
+	private:
+		using Counts = std::map<int, std::size_t>;
+		struct Art
+		{
+			std::uint32_t color{ 0 };
+			Counts        game;
+			Counts        all;
+		};
+
+		[[nodiscard]] std::optional<std::uint32_t> Most(int a_group, Counts Art::* a_spells) const
+		{
+			std::map<std::uint32_t, std::size_t> votes;
+			for (const auto& art : arts | std::views::values) {
+				const auto& spells = art.*a_spells;
+				const auto  mine = spells.find(a_group);
+				if (mine != spells.end() && std::ranges::none_of(spells, [&](const auto& a_kv) { return a_kv.second > mine->second; })) {
+					votes[art.color] += mine->second;
+				}
+			}
+			if (votes.empty()) {
+				return std::nullopt;
+			}
+			return std::ranges::max_element(votes, {}, [](const auto& a_kv) { return a_kv.second; })->first;
+		}
+
+		StringMap<Art>                              arts;
+		std::map<int, std::optional<std::uint32_t>> settled;
+	};
 
 	// another mod's two-key fade on a light, from (a_t0, a_v0) to (a_t1, a_v1): the share of its larger key it holds a_ranFor
 	// seconds into its run, 0..1 - fading out it starts at 1, fading back in it ends at 1, whatever fade the light was made with.
