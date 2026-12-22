@@ -1141,8 +1141,10 @@ namespace HandMerge
 #endif
 		inline constexpr float kSettle = 0.3f;
 		inline constexpr float kReadyFade = 0.06f;  // the game files no light under its rooms below 0.05
-		inline constexpr float kReadyRadius = 256.0f;
-		inline constexpr float kLinger = 2.0f;  // hands down, ours stands in this long at most for a light that shines on: a bound weapon's, until it is gone
+		// so near on the game's own lighting that no floor or wall gives it a place in its short light list, where a shadow light goes before the
+		// lamps. A shader mod with inverse square has no such list and makes the shadow for the radius it finds
+		inline constexpr float kReadyRadius = 16.0f, kReadyRadiusShaders = 256.0f;
+		inline constexpr float kLinger = 0.5f;  // hands down, ours stands in this long at most for a light that shines on: a bound weapon's, until it is gone
 		inline constexpr float kOffWall = 6.0f;
 		// nearer than this Open Shaders takes the chest for a part of the light and leaves it out of the shadow; only a wall or a person nearer
 		// than that brings it closer, kOffFace before them, never into the chest
@@ -1413,7 +1415,8 @@ namespace HandMerge
 			ready = holds && (state->GetWeaponState() == RE::WEAPON_STATE::kWantToDraw || state->GetWeaponState() == RE::WEAPON_STATE::kDrawing);
 			if (ready) {
 				held.total = kReadyFade;
-				held.radius = { kReadyRadius, kReadyRadius, kReadyRadius };
+				const float reach = gInverseSquare.load(std::memory_order_relaxed) ? kReadyRadiusShaders : kReadyRadius;
+				held.radius = { reach, reach, reach };
 				used[kHeld] = Carry(gCarriers[kHeld], root, held, Stand(player, root), a_mod, scene);
 				gStoodFor.store(&a_mod, std::memory_order_relaxed);
 			}
