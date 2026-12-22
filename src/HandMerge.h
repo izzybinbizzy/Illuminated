@@ -106,10 +106,11 @@ namespace HandMerge
 	inline bool (*gPlaced)(const RE::NiLight*){ nullptr };
 
 	// one per carrier (kCarriers); gAimAt names each one's shadow light while armed
-
 	inline std::array<Aimed, kCarriers>                           gAimed;
 	inline std::array<std::atomic<const RE::BSLight*>, kCarriers> gAimAt{};
 	inline std::atomic<bool>                                      gAimArmed{ false };
+	struct Mod;
+	inline std::atomic<const Mod*> gStoodFor{ nullptr };  // whose held light stands in for the light of the hands this frame, until the shadow step has looked for late ones
 
 	// what the shadow step did, for devbench (inspect "herShadow"); sums, so a test takes the mean of a stretch from two reads
 	struct StepReading
@@ -158,6 +159,7 @@ namespace HandMerge
 	inline void Disarm()
 	{
 		gAimArmed.store(false, std::memory_order_relaxed);
+		gStoodFor.store(nullptr, std::memory_order_relaxed);
 		for (std::size_t k = 0; k < kCarriers; ++k) {
 			gAimAt[k].store(nullptr, std::memory_order_relaxed);
 			Forget(gAimed[k]);
@@ -339,6 +341,10 @@ namespace HandMerge
 			return kGround;
 		}
 		if (base->Is(RE::FormType::Projectile)) {
+			// an arrow is no spray, stream or bolt, and a glowing one stands where it hit for minutes
+			if (const auto* kind = base->As<RE::BGSProjectile>(); kind && kind->IsArrow()) {
+				return 0;
+			}
 			const auto* projectile = skyrim_cast<RE::Projectile*>(a_owner);
 			const auto  shooter = projectile ? projectile->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};
 			return shooter && CreatureSpells::IsCreature(shooter->As<RE::Actor>()) ? 0 : kStreams;
@@ -620,7 +626,9 @@ namespace HandMerge
 				light->SetLightAttenuation(a_hand.radius.x);
 			}
 			auto& rt = light->GetLightRuntimeData();
-			rt = a_hand.base;
+			if (a_hand.strongest) {
+				rt = a_hand.base;
+			}
 			rt.fade = a_hand.shown > 0.0f ? a_hand.shown : a_hand.total;
 			rt.diffuse = RE::NiColor{ a_hand.mixed.red / a_hand.total, a_hand.mixed.green / a_hand.total, a_hand.mixed.blue / a_hand.total };
 			rt.radius = a_hand.radius;
@@ -694,6 +702,50 @@ namespace HandMerge
 				rt.fade = 0.0f;
 				light->SetAppCulled(true);
 			}
+		}
+
+		// The lights the held one stood in for last. A weapon put away leaves the body with its lights in it, and the scene has them a while longer:
+		// given back they would light the room without the player's shadow. Hanging under nobody they stay dark. Main thread only
+		struct Stood
+		{
+			RE::NiPointer<RE::NiPointLight> light;
+			int                             loose{ 0 };  // frames it has hung under nobody
+		};
+		inline std::vector<Stood> gStood;
+		inline constexpr int      kLooseFrames = 60;  // fewer than kIdleFrames, so ours outlasts them
+
+		// this frame's loose ones into a_loose, the others forgotten (in the caller's turn)
+		inline void Loose(const RE::PlayerCharacter* a_player, Hand& a_loose)
+		{
+			std::erase_if(gStood, [&](Stood& a_one) {
+				if (HeldIn(a_one.light.get(), a_player) || OwnerByParents(a_one.light.get()) || ++a_one.loose > kLooseFrames) {
+					return true;
+				}
+				Add(a_loose, a_one.light.get());
+				return false;
+			});
+		}
+
+		// a light that hangs only after this frame's carry: Light Placer hangs a weapon's or a spell's as its model arrives, and it would shine this
+		// one frame without the player's shadow. The frame's first shadow step comes after it and darkens it as the carry did the others
+		inline void DarkenLate()
+		{
+			const auto* mod = gStoodFor.exchange(nullptr, std::memory_order_relaxed);
+			if (!mod) {
+				return;
+			}
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			const auto* body = player && player->Is3DLoaded() ? player->Get3D(false) : nullptr;
+			auto*       scene = LightKit::Scene();
+			if (!body || !scene) {
+				return;
+			}
+			static Hand late;
+			const auto  turn = LightKit::Turn();
+			Clear(late);
+			Held(scene, *mod, player, body, player->Get3D(true), late);
+			Darken(late);
+			gHolding.store(!gWritten.empty(), std::memory_order_release);
 		}
 
 		// what the shadow step needs of a carrier (in the caller's turn). a_moved: the lights it follows there, read before Darken; null for
@@ -918,6 +970,9 @@ namespace HandMerge
 				if (gPlaced) {
 					FilePlaced(a_this);
 				}
+				if (gStoodFor.load(std::memory_order_relaxed)) {
+					LightKit::Guarded("a light hung late", []() { DarkenLate(); });
+				}
 				if (!gAimArmed.load(std::memory_order_relaxed)) {
 					return func(a_this, a_camera);
 				}
@@ -1085,17 +1140,31 @@ namespace HandMerge
 		inline constexpr float gAhead = 60.0f, gHeight = 85.0f, gSneakHeight = 55.0f;
 #endif
 		inline constexpr float kSettle = 0.3f;
-		inline constexpr float kOffWall = 6.0f, kNearestStand = 30.0f;
-		inline RE::NiPoint3    gStand{};  // where it stands now; ahead 0: the next place is taken at once
+		inline constexpr float kReadyFade = 0.06f;  // the game files no light under its rooms below 0.05
+		inline constexpr float kReadyRadius = 256.0f;
+		inline constexpr float kLinger = 2.0f;  // hands down, ours stands in this long at most for a light that shines on: a bound weapon's, until it is gone
+		inline constexpr float kOffWall = 6.0f;
+		// nearer than this Open Shaders takes the chest for a part of the light and leaves it out of the shadow; only a wall or a person nearer
+		// than that brings it closer, kOffFace before them, never into the chest
+		inline constexpr float kNearestStand = 30.0f, kOffFace = 2.0f, kChest = 12.0f;
+		inline constexpr float kUnderNeck = 28.0f;  // on foot the light stands this far under the neck; in the saddle it is measured from there
+		inline RE::NiPoint3    gStand{};            // where it stands now; ahead 0: the next place is taken at once
 
-		// how far from a_from to a_to is free, 0 to 1: the game's own ray, stopped by what stops a look, other people and mounts among it. It
+		// what a ray met: how far it got, 0 to 1, and whether a person or a mount stopped it
+		struct Met
+		{
+			float share{ 1.0f };
+			bool  body{ false };
+		};
+
+		// how far from a_from to a_to is free: the game's own ray, stopped by what stops a look, other people and mounts among it. It
 		// carries the player's own group: a ray without one meets everything (Signatures 78553), water, triggers and the player's own bolts too
-		[[nodiscard]] inline float Free(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
+		[[nodiscard]] inline Met Free(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
 		{
 			const auto* cell = a_player->GetParentCell();
 			auto*       world = cell ? cell->GetbhkWorld() : nullptr;
 			if (!world) {
-				return 1.0f;
+				return {};
 			}
 			RE::bhkPickData pick;
 			const float     scale = RE::bhkWorld::GetWorldScale();
@@ -1107,19 +1176,30 @@ namespace HandMerge
 			pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kLineOfSight);
 			const RE::BSReadLockGuard lock(world->worldLock);
 			world->PickObject(pick);
-			return pick.rayOutput.HasHit() ? std::clamp(pick.rayOutput.hitFraction, 0.0f, 1.0f) : 1.0f;
+			if (!pick.rayOutput.HasHit()) {
+				return {};
+			}
+			using enum RE::COL_LAYER;
+			const auto layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
+			return { .share = std::clamp(pick.rayOutput.hitFraction, 0.0f, 1.0f), .body = layer == kBiped || layer == kDeadBip || layer == kBipedNoCC || layer == kCharController };
 		}
 
 		// the place this frame, on the root: short of a wall or a person the player stands at, since behind it the light would leave this side dark
-		[[nodiscard]] inline RE::NiPoint3 Stand(RE::PlayerCharacter* a_player, const RE::NiNode* a_root)
+		[[nodiscard]] inline RE::NiPoint3 Stand(RE::PlayerCharacter* a_player, RE::NiNode* a_root)
 		{
-			const float ahead = gAhead;
-			const float height = a_player->IsSneaking() ? static_cast<float>(gSneakHeight) : static_cast<float>(gHeight);
-			const float free = Free(a_player, a_root->world * RE::NiPoint3{ 0.0f, 0.0f, height }, a_root->world * RE::NiPoint3{ 0.0f, ahead + kOffWall, height });
-			const float reach = free < 1.0f ? std::max(free * (ahead + kOffWall) - kOffWall, kNearestStand) : ahead;
+			static const RE::BSFixedString neckName{ "NPC Neck [Neck]" };
+			const float                    ahead = gAhead;
+			float                          height = a_player->IsSneaking() ? static_cast<float>(gSneakHeight) : static_cast<float>(gHeight);
+			// a walker's place lies in the horse's neck
+			if (const auto* neck = a_player->IsOnMount() ? a_root->GetObjectByName(neckName) : nullptr) {
+				height = (a_root->world.Invert() * neck->world.translate).z - kUnderNeck;
+			}
+			const auto  met = Free(a_player, a_root->world * RE::NiPoint3{ 0.0f, 0.0f, height }, a_root->world * RE::NiPoint3{ 0.0f, ahead + kOffWall, height });
+			const float room = met.share * (ahead + kOffWall);
+			const float reach = met.share < 1.0f ? std::max({ room - kOffWall, std::min(kNearestStand, room - kOffFace), kChest }) : ahead;
 			const float step = gStand.y > 0.0f ? std::clamp(RE::GetSecondsSinceLastFrame() / kSettle, 0.0f, 1.0f) : 1.0f;
-			// toward a wall at once, away from it and up or down over kSettle
-			gStand.y = reach < gStand.y ? reach : gStand.y + (reach - gStand.y) * step;
+			// toward a wall at once; toward a person, back out and up or down over kSettle
+			gStand.y = reach < gStand.y && !met.body ? reach : gStand.y + (reach - gStand.y) * step;
 			gStand.z += (height - gStand.z) * step;
 			return gStand;
 		}
@@ -1240,6 +1320,7 @@ namespace HandMerge
 	{
 		TakeBack();
 		Detail::TakeOffAll();
+		Detail::gStood.clear();
 		const auto turn = LightKit::Turn();
 		Detail::gPlacedAt.clear();
 	}
@@ -1266,11 +1347,16 @@ namespace HandMerge
 		auto*       player = RE::PlayerCharacter::GetSingleton();
 		const auto* state = player ? player->AsActorState() : nullptr;
 		const bool  drawn = state && state->GetWeaponState() != RE::WEAPON_STATE::kSheathed;
-		const bool  spells = a_spellKinds != 0 && a_mod.spellKind != nullptr;
-		const bool  armed = drawn || (spells && player && player->IsInCombat());
-		const bool  any = std::ranges::any_of(gCarriers, [](const Carrier& a_c) { return a_c.light || a_c.rest > 0; });
+		// put away, a bound weapon shines on until it is gone: ours keeps standing in for it, or it would light the room without the player's shadow
+		static float down = 0.0f;
+		down = drawn ? 0.0f : down + RE::GetSecondsSinceLastFrame();
+		const bool holds = a_held && (drawn || (gCarriers[kHeld].light && gCarriers[kHeld].idle == 0 && down < kLinger));
+		const bool spells = a_spellKinds != 0 && a_mod.spellKind != nullptr;
+		const bool armed = drawn || (spells && player && player->IsInCombat());
+		const bool any = std::ranges::any_of(gCarriers, [](const Carrier& a_c) { return a_c.light || a_c.rest > 0; });
 		// hands down, no fight and no carrier hung: nothing to do (a draw's first frames already light the hands)
-		if (!any && !(a_held && drawn) && !(spells && armed)) {
+		if (!any && !holds && !(spells && armed)) {
+			gStood.clear();
 			return;
 		}
 		const LightKit::Cost::Pass pass{ 13, "the player's shadow" };
@@ -1286,6 +1372,7 @@ namespace HandMerge
 		}
 		if (!a_held) {
 			TakeOff(gCarriers[kHeld], scene);
+			gStood.clear();
 		}
 		if (!spells) {
 			TakeOff(gCarriers[kSpell], scene);
@@ -1303,25 +1390,43 @@ namespace HandMerge
 		const auto                  lit = [](const Hand& a_hand) { return a_hand.total > 0.0f && a_hand.strongest; };
 		std::array<bool, kCarriers> used{};
 		{
-			const auto turn = LightKit::Turn();
+			const auto  turn = LightKit::Turn();
+			static Hand loose;
+			Clear(loose);
+			Loose(player, loose);
+			Darken(loose);
+			gHolding.store(!gWritten.empty(), std::memory_order_release);
 			Clear(held);
-			if (a_held && drawn) {
+			if (holds) {
 				Held(scene, a_mod, player, body, view, held);
 			}
 		}
+		bool ready = false;
 		if (lit(held)) {
-			// the strength of several lights is measured where they hang: the carrier stands lower and ahead, and read there two hands count as one
+			// the strength of several lights is measured where they hang: the carrier stands ahead of them, and read there two hands count as one
 			held.middle = held.middle * (1.0f / held.total);
 			Gather(held, held.middle, body->world.translate.z);
 			used[kHeld] = Carry(gCarriers[kHeld], root, held, Stand(player, root), a_mod, scene);
 		} else {
 			gStand = {};
+			// a draw: ours hangs ready, black, before the light it stands in for arrives, or that one would shine until ours is in the scene
+			ready = holds && (state->GetWeaponState() == RE::WEAPON_STATE::kWantToDraw || state->GetWeaponState() == RE::WEAPON_STATE::kDrawing);
+			if (ready) {
+				held.total = kReadyFade;
+				held.radius = { kReadyRadius, kReadyRadius, kReadyRadius };
+				used[kHeld] = Carry(gCarriers[kHeld], root, held, Stand(player, root), a_mod, scene);
+				gStoodFor.store(&a_mod, std::memory_order_relaxed);
+			}
 		}
 		if (used[kHeld]) {
 			const auto turn = LightKit::Turn();
 			Keep(kHeld, gCarriers[kHeld], nullptr, nullptr, body, nullptr);
-			if (StandsIn(kHeld, a_mod)) {
+			if (!ready && StandsIn(kHeld, a_mod)) {
+				for (auto* light : held.lights) {
+					gStood.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .loose = 0 });
+				}
 				Darken(held);
+				gStoodFor.store(&a_mod, std::memory_order_relaxed);
 			}
 			gHolding.store(!gWritten.empty(), std::memory_order_release);
 			gAimArmed.store(true, std::memory_order_relaxed);

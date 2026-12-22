@@ -57,7 +57,8 @@ namespace HandWalkChecks
 		// the hand bones of the game's own skeletons: a dragon priest, a Falmer, a hagraven and the werewolf, a dragon
 		a_check(HandWalk::HandPart("DragPriestNPC L Hand [LHnd]") && HandWalk::HandPart("NPC R Hand") && HandWalk::HandPart("NPC L Hand [RHnd]") && HandWalk::HandPart("NPC LHand"),
 			"a hand is told by its name on every skeleton", __LINE__);
-		a_check(!HandWalk::HandPart("NPC L Forearm [LLar]") && !HandWalk::HandPart("MagicEffectsNode") && !HandWalk::HandPart("NPC Spine2 [Spn2]") && !HandWalk::HandPart(""),
+		a_check(!HandWalk::HandPart("NPC L Forearm [LLar]") && !HandWalk::HandPart("MagicEffectsNode") && !HandWalk::HandPart("NPC Spine2 [Spn2]") && !HandWalk::HandPart("") &&
+					!HandWalk::HandPart("LanternHandle") && !HandWalk::HandPart("HandFX"),
 			"no other bone is a hand", __LINE__);
 
 		a_check(HandWalk::WeaponPart("WEAPON") && HandWalk::WeaponPart("ShieldBack") && HandWalk::WeaponPart("WeaponBow"), "weapon and shield nodes are told by their names", __LINE__);

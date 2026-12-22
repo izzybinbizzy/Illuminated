@@ -37,7 +37,11 @@ namespace HandWalk
 	}
 
 	// a hand by its bone's name: "NPC L Hand [LHnd]" on a person, "NPC R Hand", "DragPriestNPC L Hand [LHnd]" or "NPC L Hand [RHnd]" on others
-	[[nodiscard]] constexpr bool HandPart(std::string_view a_name) noexcept { return a_name.find("Hand") != std::string_view::npos; }
+	[[nodiscard]] constexpr bool HandPart(std::string_view a_name) noexcept
+	{
+		const auto bone = a_name.find("NPC");
+		return bone != std::string_view::npos && a_name.find("Hand", bone) != std::string_view::npos;
+	}
 
 	// a held or carried weapon's or shield's node by its name (WEAPON and SHIELD drawn, WeaponSword, ShieldBack and the like put away)
 	[[nodiscard]] constexpr bool WeaponPart(std::string_view a_name) noexcept
