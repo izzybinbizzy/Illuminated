@@ -118,7 +118,11 @@ namespace StrangeRunes
 				out.waiting = true;  // the hand stays ours until its light is there
 				continue;
 			}
-			out.hands |= it->second;
+			// one made from a dark copy (DarkCopy), the switch turned on since: it lights nothing to its end, so its hand stays ours
+			const auto& shown = made->light->GetLightRuntimeData();
+			if (shown.fade > 0.0f || shown.radius.x > 1.0f) {
+				out.hands |= it->second;
+			}
 			if (out.count < out.lights.size()) {
 				out.lights[out.count++] = made->light.get();
 			}

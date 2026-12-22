@@ -184,8 +184,7 @@ namespace Plugin
 	[[nodiscard]] bool                            LightsOff();                          // Performance > all of Illuminated's lights off (his switch)
 	[[nodiscard]] bool                            StrangeRunesHands();                  // Strange Runes loaded and its switch on: its runes light the hands
 	[[nodiscard]] bool                            HandLightsOn();                       // Lights > Hand lights: off, every spell keeps the game's own casting light
-	[[nodiscard]] bool                            HandAndStaffShadows();                // her hand and staff lights cast a shadow (HerShadow.cpp)
-	[[nodiscard]] bool                            HandShadowsAnchored();                // Anchored: one steady shadow from between her hands
+	[[nodiscard]] bool                            HandAndStaffShadows();                // the light of the hands and what they hold casts a shadow (HerShadow.cpp)
 	[[nodiscard]] std::uint32_t                   SpellShadowKinds();                   // Shadows > Spells: the ticked kinds' bits (HandMerge.h)
 	[[nodiscard]] bool                            BurnEmBannersLightsItself();          // its switch on: Burn'em Banners' own banner light, not ours
 	[[nodiscard]] bool                            PulseRealistic();                     // Dynamic Lighting is Realistic: hand lights and rows pulse in their kind's shape (Pulse.h)
@@ -347,7 +346,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t GroundLightCount();
 	[[nodiscard]] std::size_t GroundLightsMade();
 	[[nodiscard]] std::size_t GroundLightsLeftHidden();  // GroundLights.cpp: casting lights the game holds hidden on a caster whose hands are down
-	// HerShadow.cpp: her hand and staff lights' shadow, carried by lights of our own on every lighting (HandMerge.h)
+	// HerShadow.cpp: the one shadow of the player from the light of the hands and what they hold, on every lighting (HandMerge.h)
 	void                                     PlaceHerShadow();                                             // the player update, after every pass wrote its fades (main thread)
 	void                                     WatchBurningBanners();                                        // data load: Burn'em Banners on Vanilla - a burning banner's fire light (BurningBanners.cpp)
 	void                                     WatchRadiantBow();                                            // data load: our Radiant Bow lights follow its color picks (RadiantBowColors.cpp)

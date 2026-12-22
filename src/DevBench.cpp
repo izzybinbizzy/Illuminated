@@ -79,7 +79,7 @@ namespace Plugin
 				{ "lastShift", step.lastShift.load(std::memory_order_relaxed) }, { "worstShift", step.worstShift.load(std::memory_order_relaxed) },
 				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
 				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
-				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "armsFolded", step.folds.load(std::memory_order_relaxed) },
+				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) },
 				{ "leftLit", step.leftLit.load(std::memory_order_relaxed) },
 				{ "bodiesCut", ShadowCut::gCuts.load(std::memory_order_relaxed) },
 				{ "lastRoots", ShadowCut::gLastRoots.load(std::memory_order_relaxed) } };
@@ -177,6 +177,24 @@ namespace Plugin
 				}
 				return json{ { "ok", true }, { "button", n }, { "note", "opens on the test window's next frame" } };
 			}
+#ifdef FADE_DEBUG_PAGE
+			if (action == "shadowplace") {
+				// the testing DLL only: the held shadow light moved live, to compare places (key: ahead, height or sneak)
+				const auto what = Lower(DevBenchGlue::Text(a_args, "key"));
+				const auto v = DevBenchGlue::Number(a_args, "value");
+				if (what == "bothsides" && v) {
+					HandMerge::Detail::gBothSides.store(*v != 0.0);
+					return json{ { "ok", true }, { "bothSides", *v != 0.0 }, { "markedLast", HandMerge::Detail::gMarkedLast.load() } };
+				}
+				auto* const place = what == "ahead" ? &HandMerge::Detail::gAhead : what == "height" ? &HandMerge::Detail::gHeight :
+				                                                               what == "sneak"      ? &HandMerge::Detail::gSneakHeight :
+				                                                                                      nullptr;
+				if (place && v && std::isfinite(*v)) {
+					place->store(static_cast<float>(std::clamp(*v, 1.0, 200.0)));
+				}
+				return json{ { "ok", place != nullptr }, { "ahead", HandMerge::Detail::gAhead.load() }, { "height", HandMerge::Detail::gHeight.load() }, { "sneak", HandMerge::Detail::gSneakHeight.load() }, { "standsAhead", HandMerge::Detail::gStand.y }, { "standsHigh", HandMerge::Detail::gStand.z } };
+			}
+#endif
 			if (action != "setting") {
 				return DevBenchGlue::Refusal("unknown action '" + action + "'", json::array({ "setting", "settings", "item", "lights", "menupage", "settingspopup" }));
 			}

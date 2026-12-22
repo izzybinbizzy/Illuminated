@@ -54,7 +54,6 @@ namespace Plugin
 		// Lights > Hand lights (lagen.py hand_lights_switch puts our casting-art rows under it): 0 = no hand light of ours
 		constexpr std::string_view kHandLightsOn = "IlluminatedHandLightsOn";
 		constexpr std::string_view kHerShadows = "IlluminatedHerShadows";
-		constexpr std::string_view kHandShadows = "IlluminatedHandShadowStyle";
 		// the Shadows page's Spells ticks, each with its kind bit (HandMerge.h)
 		constexpr std::array<std::pair<std::string_view, std::uint32_t>, 5> kSpellShadows{ {
 			{ "IlluminatedStreamShadows", HandMerge::kStreams },
@@ -532,8 +531,7 @@ namespace Plugin
 				// our Light Placer rows marked Shadow wait on these: with no shadow system in the shader mod they would go dark past the
 				// game's four slots, so the plain rows hold there and the carrier casts (HerShadow.cpp reads the settings, not these)
 				const bool out = (lean && LightKit::SameText(s.id, kHitGlows)) || (REL::Module::IsVR() && LightKit::SameText(s.id, "IlluminatedGlowShadows")) ||
-				                 (!ShadowSystem() && (LightKit::SameText(s.id, kHerShadows) ||
-														 std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); })));
+				                 (!ShadowSystem() && std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); }));
 				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());
 			}
 		}
@@ -762,7 +760,6 @@ namespace Plugin
 	bool StrangeRunesHands() { return StrangeRunes::Loaded() && SettingValue(kStrangeRunes, 0) != 0; }
 	bool HandLightsOn() { return SettingValue(kHandLightsOn, 1) != 0; }
 	bool HandAndStaffShadows() { return SettingValue(kHerShadows, 1) != 0; }
-	bool HandShadowsAnchored() { return SettingValue(kHandShadows, 0) == 1; }
 
 	std::uint32_t SpellShadowKinds()
 	{
