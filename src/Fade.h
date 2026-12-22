@@ -37,6 +37,7 @@ namespace Fade
 	[[nodiscard]] Settings Config();                                           // a copy, safe from any thread
 	void                   WatchHands();                                       // data load: the events that wake the hands' pass
 	void                   WakeHands() noexcept;                               // any thread: the hands' pass runs next frame
+	void                   HandLit(const RE::TESObjectREFR* a_ref) noexcept;   // any thread: this caster's hand has a new casting light
 	[[nodiscard]] bool     HandsAsleep() noexcept;                             // the hands' pass is asleep (DevBench)
 	[[nodiscard]] bool     ShaderGlowsWanted() noexcept;                       // a hand whose glow the shader update could fade
 	[[nodiscard]] bool     EffectsWanted() noexcept;                           // any thread: an effect's update has fading work

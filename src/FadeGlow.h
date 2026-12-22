@@ -17,8 +17,11 @@
 #include <array>
 #include <cmath>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <unordered_map>
+#include <utility>
 
 #include "FireColors.h"
 #include "GlowScaled.h"
@@ -313,6 +316,41 @@ namespace Glow
 		return (a_spell || (!a_bound && !a_staffOut)) && a_fraction >= 0.999f && std::fabs(a_out.brightness - 1.0f) < kSlack &&
 		       std::fabs(a_out.reach - 1.0f) < kSlack && a_out.cool <= 0.0f;
 	}
+
+	// the hand casters lit at their last update (a casting light or hand art on), by address, never read through. The caller holds a lock
+	class LitCasters
+	{
+	public:
+		// lit anew: not lit on the player update before this one, or with another light or art than then - a draw, an equip, an arrival
+		[[nodiscard]] bool Anew(const void* a_caster, const void* a_light, const void* a_art, std::uint32_t a_update)
+		{
+			const Seen now{ a_light, a_art, a_update };
+			const auto it = seen.find(a_caster);
+			if (it == seen.end()) {
+				if (seen.size() >= kMany) {
+					std::erase_if(seen, [a_update](const auto& a_kv) { return a_update - a_kv.second.update > 1; });
+				}
+				seen.emplace(a_caster, now);
+				return true;
+			}
+			const Seen was = std::exchange(it->second, now);
+			return a_update - was.update > 1 || was.light != a_light || was.art != a_art;
+		}
+
+		void Clear() noexcept { seen.clear(); }
+
+	private:
+		struct Seen
+		{
+			const void*   light{ nullptr };
+			const void*   art{ nullptr };
+			std::uint32_t update{ 0 };
+		};
+
+		static constexpr std::size_t kMany = 64;  // past this many, the casters no longer lit are let go first
+
+		std::unordered_map<const void*, Seen> seen;
+	};
 
 	// charge that fell by more than this counts as spent on a hit; rose by more, as a recharge
 	inline constexpr float kSpendStep = 0.0005f;

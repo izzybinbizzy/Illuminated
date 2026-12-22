@@ -325,10 +325,11 @@ namespace Plugin
 					// a fade controller's steady share of the fade the copy was made with
 					const float share = row.controller && row.meanFade > 0.0f && copy.fade > 0.0f ? row.meanFade / copy.fade : 1.0f;
 					const bool  flickers = row.controller && !row.flash && row.keys.size() > 1 && row.meanFade > 0.0f;
-					// size and Linear count only on the inverse-square records that take them
+					// size counts only on the inverse-square records that take it, Linear on every record Light Limit Fix reads
 					const bool isl = InverseSquare() && copy.startCutoff > 0.0f;
+					const bool linear = row.linear && LightLimitFix();
 					const auto key = std::format("{}|{}|{},{},{}|{}|{}|{:.3f}|{:.4f}|{}", copy.id, row.hasColor, row.r, row.g, row.b,
-						row.portalStrict, isl && row.linear, isl ? row.size : 0.0f, share, flickers ? KeysOf(row) : std::string());
+						row.portalStrict, linear, isl ? row.size : 0.0f, share, flickers ? KeysOf(row) : std::string());
 					auto [slot, isNew] = made.try_emplace(key, added.size());
 					if (isNew) {
 						auto* light = CopyLight(copy.form);
@@ -347,11 +348,13 @@ namespace Plugin
 						if (row.portalStrict) {
 							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | kRecordPortalStrict);
 						}
+						if (linear) {
+							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordLinear);
+						}
 						if (isl) {
 							// Community Shaders reads an inverse-square record's falloff as its cutoff (the sliders write it there,
 							// LightCopies.cpp) and its field of view as its size (Light Placer's GetSize)
-							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordInverseSquare |
-																				 (row.linear ? LightKit::kRecordLinear : 0u));
+							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordInverseSquare);
 							// the row's own size, as Light Placer reads it: the record's 1.414 drew a size-2 row's pool ~2x as bright
 							light->data.fov = row.size > 0.0f ? LightKit::LightPlacerSize(row.size) : LightKit::LightPlacerSize(light->data.fov);
 						}

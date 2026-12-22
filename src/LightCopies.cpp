@@ -1354,7 +1354,7 @@ namespace Plugin
 	// The game's own call for an object's light takes the first light it finds under the object for the one it makes (Signatures 17610
 	// +0x20A, 17627). With Light Placer installed on Vanilla or ENB that is the light it hung there for our file and keeps hidden, because
 	// our rows are off on this route: the record's values went into a light nobody shows, and a burst or a burning ground lit nothing. So
-	// Light Placer's hidden lights are off the object for that one call. On loader threads too: the object is this call's own there
+	// Light Placer's hidden lights are off the object for that one call. The game hangs its own light on the same object in it, on this thread
 	RE::NiLight* MakePastLightPlacer(const REL::Relocation<RecordLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node,
 		bool a_forceDynamic, bool a_useLightRadius, bool a_affectRequesterOnly)
 	{

@@ -968,11 +968,18 @@ namespace HandMerge
 		{
 			const auto* light = static_cast<const RE::BSLight*>(a_light);
 			for (std::size_t k = 0; k < 2; ++k) {
-				const auto& aim = gAimed[k];
-				if (gAimAt[k].load(std::memory_order_relaxed) != light || !aim.torso) {
+				if (gAimAt[k].load(std::memory_order_relaxed) != light) {
 					continue;
 				}
-				const RE::NiPoint3 anchor = AnchorPoint(aim.torso.get());
+				RE::NiPointer<RE::NiAVObject> body;
+				{
+					const auto turn = LightKit::Turn();
+					body = gAimed[k].torso;
+				}
+				if (!body) {
+					continue;
+				}
+				const RE::NiPoint3 anchor = AnchorPoint(body.get());
 				RE::NiUpdateData   data{};
 				const auto         place = [&anchor, &data](RE::NiCamera* a_camera) {
 					if (a_camera) {

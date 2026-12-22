@@ -22,13 +22,13 @@ namespace HandRedress
 	{
 		RE::ActorHandle actor;
 		std::size_t     slot{ 0 };
-		int             waited{ 0 };  // player updates it has waited for its draw or its cast to end
+		int             waited{ 0 };  // player updates it has waited for its draw
 	};
 
 	inline std::atomic<bool>    gAsked{ false };
 	inline std::vector<Hand>    gHands;              // main thread
 	inline std::atomic<int>     gDone{ 0 };          // hands readied again since the game started (devbench)
-	inline constexpr int        kWaitForCast = 900;  // about fifteen seconds of a held stream
+	inline constexpr int        kWaitForDraw = 900;  // about fifteen seconds
 	inline constexpr std::array kSlots{ static_cast<std::size_t>(RE::Actor::SlotTypes::kLeftHand), static_cast<std::size_t>(RE::Actor::SlotTypes::kRightHand) };
 
 	// a magic effect was pointed at another casting light, or a caster is now allowed or refused one: any thread
@@ -87,11 +87,11 @@ namespace HandRedress
 			auto* caster = actor->GetActorRuntimeData().magicCasters[a_hand.slot];
 			// a spell in the middle of a cast keeps its art until the cast is over, and SelectSpellImpl does nothing before the hand is out
 			const bool out = actor->AsActorState()->GetWeaponState() == RE::WEAPON_STATE::kDrawn;
-			if ((!out || caster->state.get() != RE::MagicCaster::State::kNone) && ++a_hand.waited < kWaitForCast) {
-				return false;
-			}
 			if (!out) {
-				return true;
+				return ++a_hand.waited >= kWaitForDraw;
+			}
+			if (caster->state.get() != RE::MagicCaster::State::kNone) {
+				return false;
 			}
 			caster->DeselectSpellImpl();
 			caster->SelectSpellImpl();

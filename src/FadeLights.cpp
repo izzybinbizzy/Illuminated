@@ -553,7 +553,7 @@ namespace Fade
 		}
 
 		// the hands' pass sleeps on this (under gLock): no light or glow of ours left to put back, and no hand active but a spell with the
-		// hands down, which has nothing to follow until a draw wakes the pass
+		// hands down, which has nothing to follow until its light is made again (HandLit, AfterCaster: a spell's draw sends no event)
 		[[nodiscard]] bool NothingHeld()
 		{
 			return gLights.empty() && gShaders.empty() && gArt.empty() && std::ranges::none_of(gHands, [](const auto& a_hand) {
@@ -578,11 +578,15 @@ namespace Fade
 		}
 
 		// what can put something of ours in a hand: an equip, a draw, sheathe or cast (SKSE's action events), an actor loading, her cell
-		// changing. Any thread: one flag, the main thread's pass reads the hands
+		// changing, a hand newly lit (a spell's draw sends no action event). Any thread: one flag, the main thread's pass reads the hands
 		std::atomic<bool> gHandsAsleep{ false }, gHandsWake{ false };
 		std::atomic<Who>  gWatched{ Who::kPlayer };   // Whose: another actor's value or leaving wakes the pass only when it follows others
 		std::atomic<bool> gNothingToFollow{ false };  // asleep with nothing held: a value write has no hand to wake it for
 		std::uint32_t     gRestPasses = 0;            // passes in a row with every hand at rest (main thread)
+
+		std::atomic<std::uint32_t> gUpdates{ 0 };  // player updates, asleep or not: what "the update before" means to gLit
+		std::mutex                 gLitLock;       // gLit's alone; nothing else is taken under it
+		Glow::LitCasters           gLit;           // the followed hands' casters lit at their last update (AfterCaster)
 
 		// an actor the pass follows (Whose): only its equip, action, hit or 3D can change a hand the pass reads. A Lights by Item choice reaches any
 		// actor's light, whoever Whose names, and only a wake takes it there. Any thread
@@ -1235,6 +1239,13 @@ namespace Fade
 		gHandsWake.store(true, std::memory_order_relaxed);
 	}
 
+	void HandLit(const RE::TESObjectREFR* a_ref) noexcept
+	{
+		if (Followed(a_ref)) {
+			WakeHands();
+		}
+	}
+
 	bool HandsAsleep() noexcept
 	{
 		return gHandsAsleep.load(std::memory_order_relaxed);
@@ -1466,7 +1477,8 @@ namespace Fade
 	void UpdateHands(float a_delta)
 	{
 		// asleep: nothing of ours in any hand and nothing to put back, or every hand at rest; only what can change that wakes the pass
-		// (HandWatch, ValueWrites, a setting, a load). A choice of Lights by Item or the fading preview keeps it awake
+		// (HandWatch, ValueWrites, a hand newly lit, a setting, a load). A choice of Lights by Item or the fading preview keeps it awake
+		gUpdates.fetch_add(1, std::memory_order_relaxed);
 		if (gHandsAsleep.load(std::memory_order_relaxed) && !(gHandsWake.load(std::memory_order_relaxed) && gHandsWake.exchange(false, std::memory_order_relaxed)) &&
 			!Items::Holding() && !PreviewState().on) {
 			gActors.clear();  // asleep: nothing is read until a wake, and no actor is held meanwhile
@@ -1614,6 +1626,13 @@ namespace Fade
 		using Source = RE::MagicSystem::CastingSource;
 		if (!a_caster || (a_caster->castingSource != Source::kLeftHand && a_caster->castingSource != Source::kRightHand)) {
 			return;
+		}
+		// a hand newly lit wakes the pass: a spell's draw sends no event, and its light and Light Placer's are both there once the art is on
+		if (const auto* owner = a_caster->GetCasterAsActor(); Followed(owner)) {
+			const std::lock_guard litLock(gLitLock);
+			if (gLit.Anew(a_caster, a_caster->light ? a_caster->light->light.get() : nullptr, a_caster->castingArtData.attachedArt.get(), gUpdates.load(std::memory_order_relaxed))) {
+				WakeHands();
+			}
 		}
 		// another mod's dim on this casting light (Baked Goods): asleep, a dimmer starting wakes the hands (a light with no controller is
 		// one read); a hand the pass does not follow takes the share here. Light Placer has just animated this hand's lights
@@ -1861,6 +1880,10 @@ namespace Fade
 		gNotedLights.clear();
 		gShared.clear();  // the old game's lights by address: never read again, so a light made later at one of them starts clean
 		gAnyShared.store(false, std::memory_order_relaxed);
+		{
+			const std::lock_guard litLock(gLitLock);
+			gLit.Clear();  // the old game's casters by address
+		}
 	}
 
 	// a plugin's light for a hand that hangs away from the hand's 3D: the fading pass and Lights by Item take it as the hand's

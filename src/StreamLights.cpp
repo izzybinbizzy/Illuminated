@@ -529,7 +529,9 @@ namespace Plugin
 				const auto plain = LightKit::PlainAt(r.fade, 0.0f, r.reach);
 				r.fade = plain.fade;
 				radius = plain.radius;
-				a_copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(a_copy->data.flags.underlying() & ~(LightKit::kRecordInverseSquare | LightKit::kRecordLinear));
+				const auto flags = a_copy->data.flags.underlying() & ~(LightKit::kRecordInverseSquare | LightKit::kRecordLinear);
+				// Light Limit Fix reads the Linear flag off a plain record too
+				a_copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags | (LightLimitFix() ? LightKit::kRecordLinear : 0u));
 			}
 			a_copy->data.radius = static_cast<std::uint32_t>(std::lround(radius));
 			a_copy->fade = r.fade;
@@ -726,14 +728,17 @@ namespace Plugin
 				Told("the game has no shadow scene node right now", a_ref);
 				return;
 			}
-			// the cap, before any light is made
+			// the cap, before any light is made; hers is never left out: her rune's own ward light is dark while ours is on (StrangeRunes.h)
+			const auto* proj = a_ref->As<RE::Projectile>();
+			const auto  shooter = proj ? proj->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			const bool  hers = shooter && shooter->IsPlayerRef();
 			{
 				std::lock_guard l{ gLiveLock };
 				if (gLive.contains(root)) {  // keyed by the 3D itself: this very 3D already carries our lights
 					Told("this projectile is already lit", a_ref);
 					return;
 				}
-				if (gLiveCount[base->GetFormID()] >= kMaxLivePerBase) {
+				if (!hers && gLiveCount[base->GetFormID()] >= kMaxLivePerBase) {
 					SweepGone(scene);
 					if (gLiveCount[base->GetFormID()] >= kMaxLivePerBase) {
 						Told("at the live cap for this projectile", a_ref);

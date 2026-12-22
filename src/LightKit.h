@@ -206,12 +206,14 @@ namespace LightKit
 		return dh ? dh->GetFormArray<T>() : none;
 	}
 
-	// the game's own files and the Creation Club's
+	// the game's own files and the Creation Club's (named cc, three letters, SSE and a number: ccBGSSSE001-Fish.esm)
 	[[nodiscard]] inline bool GameFile(const RE::TESFile* a_file)
 	{
 		constexpr std::array<std::string_view, 5> kGame{ "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
 		const std::string_view                    name = a_file ? a_file->GetFilename() : std::string_view{};
-		return std::ranges::any_of(kGame, [name](std::string_view a_name) { return SameText(a_name, name); }) || SameText(name.substr(0, 2), "cc");
+		const bool                                club = name.size() > 11 && SameText(name.substr(0, 2), "cc") && SameText(name.substr(5, 3), "SSE") &&
+		                                                 std::ranges::all_of(name.substr(8, 3), [](char a_c) { return a_c >= '0' && a_c <= '9'; });
+		return club || std::ranges::any_of(kGame, [name](std::string_view a_name) { return SameText(a_name, name); });
 	}
 
 	// A 5-byte relative call (opcode E8) is at a_address - checked before a call site inside a game function is wrapped. A site

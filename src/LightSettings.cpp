@@ -107,7 +107,8 @@ namespace Plugin
 				const auto plain = LightKit::PlainOf(s.fade, static_cast<float>(s.radius), s.falloff, LightKit::LightPlacerSize(s.fov));
 				radius = static_cast<std::uint32_t>(std::lround(plain.radius));
 				fade = plain.fade;
-				flags &= ~(kInverseSquare | LightKit::kRecordLinear);
+				// Light Limit Fix reads the Linear flag off a plain record too
+				flags &= ~(kInverseSquare | (LightLimitFix() ? 0u : LightKit::kRecordLinear));
 			}
 			copy->data.radius = radius;
 			const FireColors::Rgb own{ static_cast<std::uint8_t>(s.r), static_cast<std::uint8_t>(s.g), static_cast<std::uint8_t>(s.b) };

@@ -188,6 +188,7 @@ namespace StreamRows
 		{
 			RE::NiPointer<RE::TESObjectREFR> ref;
 			RE::FormID                       base{ 0 };
+			Fired                            fired;  // the staff that fired it (KeepFired)
 			std::uint32_t                    frames{ 0 };
 		};
 		std::vector<CloudWait>  gCloudWait;
@@ -542,7 +543,7 @@ namespace StreamRows
 
 		// one light where a cone's cloud is, hung beside the cone and dark until MoveClouds places it; false: not now, try again (its
 		// 3D not in the world yet - a cone has no parent node when its 3D loads). Main thread.
-		[[nodiscard]] bool HangCloud(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base)
+		[[nodiscard]] bool HangCloud(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, Fired a_fired)
 		{
 			auto*      scene = LightKit::Scene();
 			auto*      holder = a_root->parent;
@@ -568,10 +569,10 @@ namespace StreamRows
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
-			const bool  carried = proj && (spell || proj->GetProjectileRuntimeData().weaponSource);
+			const auto  fired = KeepFired(proj, a_fired);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(a_root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, carried ? StaffOf(proj) : 0, a_ref->GetPosition(), a_ref->GetPosition(),
-				-1.0f, carried });
+				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, fired.staff, a_ref->GetPosition(), a_ref->GetPosition(),
+				-1.0f, fired.read });
 			if (static std::size_t told = 0; told < 6) {
 				++told;
 				SKSE::log::info("[STREAM-CLOUD] {} | one light where its cloud is, held {:.1f} s after the cone ends", Label(a_ref->GetBaseObject()),
@@ -581,7 +582,7 @@ namespace StreamRows
 		}
 
 		// one cloud's light this frame: on its cone's path while the cone flies, then where it was, fading out over the cloud's life;
-		// false once it has faded, its switch is off or the node holding it left the world
+		// dark while its switch is off; false once it has faded or the node holding it left the world
 		[[nodiscard]] bool MoveCloud(Cloud& a_c, float a_delta)
 		{
 			if (a_c.root && a_c.root->parent && a_c.ref && a_c.ref->Get3D() == a_c.root.get()) {
@@ -604,7 +605,7 @@ namespace StreamRows
 			auto*       light = a_c.light ? netimmerse_cast<RE::NiPointLight*>(a_c.light->light.get()) : nullptr;
 			const auto  rec = gRows.find(a_c.base);
 			const float left = BeamRow::CloudFade(a_c.sinceEnd, BeamRow::kCloudLife);
-			if (!light || !a_c.holder || !a_c.holder->parent || rec == gRows.end() || left <= 0.0f || !CloudOn(a_c.base)) {
+			if (!light || !a_c.holder || !a_c.holder->parent || rec == gRows.end() || left <= 0.0f) {
 				return false;
 			}
 			const bool isl = InverseSquare();
@@ -618,7 +619,7 @@ namespace StreamRows
 			if (const auto own = FiredColor(a_c.spell, a_c.staff)) {
 				color = *own;
 			}
-			Dress(light, color, steady * left, reach, isl);
+			Dress(light, color, CloudOn(a_c.base) ? steady * left : 0.0f, reach, isl);
 			light->local.translate = a_c.holder->world.Invert() * a_c.spot;
 			RE::NiUpdateData update{};
 			light->Update(update);
@@ -820,8 +821,8 @@ namespace StreamRows
 			a_fired = KeepFired(proj, a_fired);
 			if (a_rec.cloud) {
 				// one light where its cloud is, not a row along the cone; not hangable yet: tried every frame for a while
-				if (!HangCloud(a_ref, a_root, a_base) && gCloudWait.size() < kMostClouds * 4) {
-					gCloudWait.push_back({ RE::NiPointer<RE::TESObjectREFR>(a_ref), a_base });
+				if (!HangCloud(a_ref, a_root, a_base, a_fired) && gCloudWait.size() < kMostClouds * 4) {
+					gCloudWait.push_back({ RE::NiPointer<RE::TESObjectREFR>(a_ref), a_base, a_fired });
 				}
 				return;
 			}
@@ -1180,7 +1181,8 @@ namespace StreamRows
 		}
 		std::erase_if(gCloudWait, [](CloudWait& a_w) {
 			auto* root = a_w.ref ? a_w.ref->Get3D() : nullptr;
-			return !root || !root->AsNode() || HangCloud(a_w.ref.get(), root->AsNode(), a_w.base) || ++a_w.frames >= kCloudTries;
+			a_w.fired = KeepFired(a_w.ref ? a_w.ref->As<RE::Projectile>() : nullptr, a_w.fired);
+			return !root || !root->AsNode() || HangCloud(a_w.ref.get(), root->AsNode(), a_w.base, a_w.fired) || ++a_w.frames >= kCloudTries;
 		});
 		if (!gClouds.empty()) {
 			MoveClouds();  // a cone's cloud light: on its path, then where the cloud is, fading out
