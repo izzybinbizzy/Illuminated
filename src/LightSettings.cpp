@@ -128,7 +128,7 @@ namespace Plugin
 			copy->fade = fade;
 			// read back what the copy now holds (made plain, its field of view stays the original's)
 			if (copy->data.radius != radius || copy->data.flags.underlying() != flags || copy->fade != fade ||
-				(!madePlain && copy->data.fov != s.fov) || copy->data.color.red != static_cast<std::uint8_t>(s.r)) {
+				(!madePlain && copy->data.fov != s.fov) || copy->data.color.red != shown.r || copy->data.color.green != shown.g || copy->data.color.blue != shown.b) {
 				++failed;
 				SKSE::log::warn("[LIGHT-FAILED] {} | the copy's values did not take", Label(light));
 				continue;
@@ -149,7 +149,7 @@ namespace Plugin
 				.madeData = copy->data });
 			++made;
 			SKSE::log::info("[LIGHT-OURS] {} | radius {} | color {},{},{} | flags {:X} | size {} | fade {}", Label(light), radius,
-				s.r, s.g, s.b, flags, s.fov, fade);
+				shown.r, shown.g, shown.b, flags, s.fov, fade);
 		}
 		std::size_t pointed = 0, creature = 0;
 		const auto  point = [&](RE::TESObjectLIGH*& a_slot) {

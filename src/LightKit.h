@@ -543,12 +543,42 @@ namespace LightKit
 		Rooms::Forget(a_bs.get());
 		auto&                     data = a_scene->GetRuntimeData();
 		const RE::BSSpinLockGuard guard(data.lightQueueLock);
-		const bool                queued = std::ranges::any_of(data.lightQueueAdd, [&](const RE::NiPointer<RE::BSLight>& a_one) { return a_one.get() == a_bs.get(); });
+		const auto                is = [&](const auto& a_one) { return a_one.get() == a_bs.get(); };
+		// in the scene and in the add queue at once: filed again and not looked at yet. The game may empty its removal queue alone
+		// (106336, a body's 3D or equipment changing), and the entry left in the add queue would then bring the light back with no owner
+		if (std::ranges::any_of(data.activeLights, is) || std::ranges::any_of(data.activeShadowLights, is)) {
+			for (auto it = std::ranges::find_if(data.lightQueueAdd, is); it != data.lightQueueAdd.end(); it = std::ranges::find_if(data.lightQueueAdd, is)) {
+				data.lightQueueAdd.erase(it);
+			}
+		}
+		const bool queued = std::ranges::any_of(data.lightQueueAdd, is);
 		if (auto* light = a_bs->light.get(); light && !queued) {
 			a_scene->RemoveLight(light);
 		} else {
 			a_scene->RemoveLight(a_bs);
 		}
+	}
+
+	// a light held by the scene, found by its address alone: any thread. A pointer to it read off something another thread may be letting
+	// go of is only compared; the scene's own hold is copied under the lock its lists change under. Null: the scene has no such light
+	[[nodiscard]] inline RE::NiPointer<RE::BSLight> HeldByScene(const RE::BSLight* a_light)
+	{
+		RE::NiPointer<RE::BSLight> held;
+		auto*                      scene = a_light ? Scene() : nullptr;
+		if (scene) {
+			auto&                     data = scene->GetRuntimeData();
+			const RE::BSSpinLockGuard guard(data.lightQueueLock);
+			const auto                look = [&](const auto& a_list) {
+				const auto it = std::ranges::find_if(a_list, [&](const auto& a_one) { return static_cast<const RE::BSLight*>(a_one.get()) == a_light; });
+				if (!held && it != a_list.end()) {
+					held.reset(it->get());
+				}
+			};
+			look(data.activeLights);
+			look(data.activeShadowLights);
+			look(data.lightQueueAdd);
+		}
+		return held;
 	}
 
 	// Filed under the rooms round it: the game files a shadow light only as it is added or picked, never while it is hidden, and picks
@@ -570,7 +600,9 @@ namespace LightKit
 				auto&                     data = scene->GetRuntimeData();
 				const RE::BSSpinLockGuard guard(data.lightQueueLock);
 				const auto                it = std::ranges::find_if(data.activeShadowLights, [&shown](const auto& a_one) { return a_one && a_one->light.get() == shown.get(); });
-				if (it != data.activeShadowLights.end()) {
+				// one Open Shaders has turned plain answers no: before its 2.28.0 the light pass would add it to the plain lights as well, and
+				// Open Shaders enables such a light itself
+				if (it != data.activeShadowLights.end() && (*it)->IsShadowLight()) {
 					scene->AddLight(it->get());
 				}
 			});
