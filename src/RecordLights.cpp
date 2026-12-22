@@ -348,9 +348,8 @@ namespace Plugin
 						if (row.portalStrict) {
 							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | kRecordPortalStrict);
 						}
-						if (linear) {
-							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordLinear);
-						}
+						// the row's own Linear, not the one of the light it is copied from
+						light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>((light->data.flags.underlying() & ~LightKit::kRecordLinear) | (linear ? LightKit::kRecordLinear : 0u));
 						if (isl) {
 							// Community Shaders reads an inverse-square record's falloff as its cutoff (the sliders write it there,
 							// LightCopies.cpp) and its field of view as its size (Light Placer's GetSize)
