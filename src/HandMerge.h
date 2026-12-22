@@ -1246,7 +1246,7 @@ namespace HandMerge
 			// at the height it has now: standing up behind a low wall it would pass through the wall on its way
 			const auto  met = Free(a_player, a_root->world * RE::NiPoint3{ 0.0f, 0.0f, gStand.z }, a_root->world * RE::NiPoint3{ 0.0f, ahead + kOffWall, gStand.z });
 			const float room = met.share * (ahead + kOffWall);
-			const float reach = met.share < 1.0f ? std::max({ room - kOffWall, std::min(kNearestStand, room - kOffFace), kChest }) : ahead;
+			const float reach = met.share < 1.0f ? std::max({ room - kOffWall, std::min(kNearestStand, room - kOffFace), std::min(kChest, 0.5f * room) }) : ahead;
 			// toward a wall at once; toward a person, back out and up or down over kSettle
 			gStand.y = reach < gStand.y && !met.body ? reach : gStand.y + (reach - gStand.y) * step;
 			return gStand;

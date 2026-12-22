@@ -1032,6 +1032,7 @@ namespace Fade
 		{
 			RE::NiColor best{};
 			float       most = 0.0f;
+			bool        chosen = false;  // the player's own color is shown as chosen
 			for (const auto& [light, seen] : gLights) {
 				if (!light || seen.hand != a_key || seen.frame != gFrame) {
 					continue;
@@ -1044,13 +1045,15 @@ namespace Fade
 				if (std::isfinite(s) && s > most) {
 					most = s;
 					best = c;
+					chosen = worn.has_value();
 				}
 			}
 			const float top = (std::max)({ best.red, best.green, best.blue });
 			if (!(top > 0.02f) || !std::isfinite(top)) {
 				return std::nullopt;
 			}
-			const auto shown = Glow::AsSeen({ best.red, best.green, best.blue });
+			const Glow::Rgb own{ best.red, best.green, best.blue };
+			const auto      shown = chosen ? own : Glow::AsSeen(own);
 			return Glow::Rgb{ shown.r / top, shown.g / top, shown.b / top };
 		}
 
