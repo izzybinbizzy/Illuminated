@@ -50,7 +50,9 @@
 
 #include "Plugin.h"
 #include "Fade.h"
+#include "StrangeRunes.h"
 #include "HandMerge.h"
+#include "StrayLights.h"
 #include "VibrantLights.h"
 
 #include <algorithm>
@@ -383,7 +385,7 @@ namespace Plugin
 		{
 			for (const auto& light : gSwapped) {
 				if (const bool hidden = (HideBits(*light) & ConfigText::kHidden) != 0; light->GetAppCulled() != hidden) {
-					light->SetAppCulled(hidden);
+					hidden ? light->SetAppCulled(true) : LightKit::ShowAgain(light.get());
 				}
 			}
 			if (a_letGo) {
@@ -539,8 +541,8 @@ namespace Plugin
 				if (out) {
 					blade.hidden = true;
 					a_light->SetAppCulled(true);
-				} else if (std::exchange(blade.hidden, false)) {
-					a_light->SetAppCulled((HideBits(*a_light) & ConfigText::kHidden) != 0);  // as Light Placer holds it
+				} else if (std::exchange(blade.hidden, false) && (HideBits(*a_light) & ConfigText::kHidden) == 0) {
+					LightKit::ShowAgain(a_light);  // as Light Placer holds it
 				}
 				if (a_light->GetAppCulled()) {
 					return;
@@ -674,7 +676,7 @@ namespace Plugin
 			const auto  draw = [](RE::NiPointLight& a_light, std::uint32_t a_bits) {
 				const bool hidden = (a_bits & ConfigText::kHidden) != 0;
 				if (a_light.GetAppCulled() != hidden) {
-					a_light.SetAppCulled(hidden);
+					hidden ? a_light.SetAppCulled(true) : LightKit::ShowAgain(&a_light);
 					gSwapped.emplace_back(&a_light);
 				}
 			};
@@ -777,6 +779,9 @@ namespace Plugin
 			{
 				const bool started = func(a_this);
 				NoteArtLook();
+				if (StrangeRunes::Yielding().load(std::memory_order_relaxed)) {
+					Fade::WakeHands();  // a rune's art starts with its light: the hands' pass looks whose hand it is
+				}
 				if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
 					NoteFleshStarted(a_this);
 				}
@@ -845,6 +850,7 @@ namespace Plugin
 					Frame();
 					TickSwapped(a_delta);  // the Dynamic Lighting swap's lights back to Light Placer's own verdict
 					TakeBodyNotes();       // the bodies that came or went on the game's loader threads (Events.cpp)
+					ReadyOldHands();       // hands readied before a light switch moved, only after ApplyCastingLights asked
 					if (RecordRoute()) {
 						RefreshDrawn();
 					}
@@ -950,11 +956,11 @@ namespace Plugin
 		template <class Thunk>
 		void WrapCall(REL::Relocation<std::uintptr_t> a_site, std::string_view a_what, std::string_view a_lost)
 		{
-			if (!LightKit::IsCallAt(a_site.address())) {
+			if (a_site.address() == 0 || !LightKit::IsCallAt(a_site.address())) {
 				SKSE::log::warn("{}: the expected call is not there (another plugin rewrote it?); {}", a_what, a_lost);
 				return;
 			}
-			// trampoline sites: 3 (explosion update, hazard update, cell animations)
+			// trampoline sites: 5 (explosion update, hazard update, cell animations, an explosion's and a hazard's light call)
 			Thunk::func = SKSE::GetTrampoline().write_call<5>(a_site.address(), Thunk::thunk);
 		}
 
@@ -1249,6 +1255,33 @@ namespace Plugin
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		// the call that makes an explosion's (0) or a hazard's (1) own light, from its record (Signatures 43869 +0x286, 43967 +0x3D)
+		template <int Kind>
+		struct RecordLightCall
+		{
+			static RE::NiLight* thunk(RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node, bool a_forceDynamic, bool a_useLightRadius,
+				bool a_affectRequesterOnly)
+			{
+				return MakePastLightPlacer(func, a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// the game's light call inside a_function, read off its code: its place moved between game versions (1.6.1170 +0x286, 1.7.104
+		// +0x29B in the same function). 0 when it is not in the first a_length bytes
+		[[nodiscard]] std::uintptr_t LightCallIn(std::uintptr_t a_function, std::size_t a_length)
+		{
+			static const REL::Relocation<std::uintptr_t> make{ RELOCATION_ID(17208, 17610) };  // TESObjectLIGH::GenDynamic
+			for (std::uintptr_t at = a_function; at + 5 <= a_function + a_length; ++at) {
+				std::int32_t offset = 0;
+				std::memcpy(&offset, reinterpret_cast<const void*>(at + 1), sizeof(offset));
+				if (*reinterpret_cast<const std::uint8_t*>(at) == 0xE8 && at + 5 + static_cast<std::intptr_t>(offset) == make.address()) {
+					return at;
+				}
+			}
+			return 0;
+		}
+
 		struct CellAnimations
 		{
 			static void thunk(RE::TESObjectCELL* a_cell)
@@ -1288,14 +1321,51 @@ namespace Plugin
 			if (REL::Module::IsVR()) {
 				return;
 			}
-			// the trampoline is made once, in main.cpp's SKSE::Init: room for these three (trampoline check.py)
+			// the trampoline is made once, in main.cpp's SKSE::Init: room for these five (trampoline check.py)
 			constexpr std::string_view kFlickerLost = "its flickering lights keep their made-with strength";
 			WrapCall<ExplosionUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42664, 43836), 0x11 }, "explosion update", kFlickerLost);
 			WrapCall<HazardUpdate>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42791, 43959), REL::VariantOffset(0x11, 0x1F, 0x11) }, "hazard update",
 				"its flickering lights keep their made-with strength, and on the record route (Vanilla / ENB, or no Light Placer) a hazard "
 				"light hung on its model's root (the burning-ground fires) stays where the game left it - lighting nothing");
 			WrapCall<CellAnimations>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(18458, 18889), 0x52 }, "cell animations", kFlickerLost);
+			constexpr std::string_view kDarkLost = "with Light Placer installed on Vanilla or ENB these give no light";
+			WrapCall<RecordLightCall<0>>(REL::Relocation<std::uintptr_t>{ LightCallIn(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42685, 43869) }.address(), REL::Relocate<std::size_t>(0x80, 0x760, 0x80)) },
+				"an explosion's light call", kDarkLost);
+			WrapCall<RecordLightCall<1>>(REL::Relocation<std::uintptr_t>{ LightCallIn(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(42799, 43967) }.address(), 0x60) },
+				"a hazard's light call", kDarkLost);
 		}
+	}
+
+	// The game's own call for an object's light takes the first light it finds under the object for the one it makes (Signatures 17610
+	// +0x20A, 17627). With Light Placer installed on Vanilla or ENB that is the light it hung there for our file and keeps hidden, because
+	// our rows are off on this route: the record's values went into a light nobody shows, and a burst or a burning ground lit nothing. So
+	// Light Placer's hidden lights are off the object for that one call. On loader threads too: the object is this call's own there
+	RE::NiLight* MakePastLightPlacer(const REL::Relocation<RecordLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node,
+		bool a_forceDynamic, bool a_useLightRadius, bool a_affectRequesterOnly)
+	{
+		std::vector<std::pair<RE::NiPointer<RE::NiPointLight>, RE::NiPointer<RE::NiNode>>> aside;
+		if (a_node && RecordRoute()) {
+			LightKit::Guarded("Light Placer's hidden lights, set aside", [&]() {
+				RE::BSVisit::TraverseScenegraphLights(a_node, [&aside](RE::NiPointLight* a_found) {
+					const char* const      text = a_found->name.c_str();
+					const std::string_view name = text ? text : "";
+					if (a_found->parent && name.starts_with("LP_Light[") && (a_found->GetAppCulled() || StrayLights::IsOurs(name))) {
+						aside.emplace_back(RE::NiPointer<RE::NiPointLight>(a_found), RE::NiPointer<RE::NiNode>(a_found->parent));
+					}
+					return RE::BSVisit::BSVisitControl::kContinue;
+				});
+				for (const auto& [light, parent] : aside) {
+					parent->DetachChild(light.get());
+				}
+			});
+		}
+		auto* made = a_next(a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+		for (const auto& [light, parent] : aside) {
+			if (!light->parent) {
+				parent->AttachChild(light.get(), true);
+			}
+		}
+		return made;
 	}
 
 	void NoteSpellHazards()

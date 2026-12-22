@@ -268,7 +268,7 @@ namespace Plugin
 			static RE::NiLight* thunk(RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node, bool a_forceDynamic,
 				bool a_useLightRadius, bool a_affectRequesterOnly)
 			{
-				auto* made = func(a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+				auto* made = MakePastLightPlacer(func, a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
 				if (!made || !gAnySplit.load(std::memory_order_relaxed)) {
 					return made;
 				}
@@ -519,7 +519,7 @@ namespace Plugin
 				// Community Shaders draws a record carrying the inverse-square flag by its fade and cutoff - the record's falloff
 				// field IS the cutoff then (LightCopies.cpp, pass 0), and its size is the field of view
 				r.cutoff = kK * r.fade / (r.reach * r.reach + kOwnSize * kOwnSize);
-				a_copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(a_copy->data.flags.underlying() | LightKit::kRecordInverseSquare);
+				a_copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(a_copy->data.flags.underlying() | LightKit::kRecordInverseSquare | LightKit::kRecordLinear);
 				a_copy->data.fallofExponent = r.cutoff;
 				a_copy->data.fov = kOwnSize;
 			} else {
@@ -529,7 +529,7 @@ namespace Plugin
 				const auto plain = LightKit::PlainAt(r.fade, 0.0f, r.reach);
 				r.fade = plain.fade;
 				radius = plain.radius;
-				a_copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(a_copy->data.flags.underlying() & ~LightKit::kRecordInverseSquare);
+				a_copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(a_copy->data.flags.underlying() & ~(LightKit::kRecordInverseSquare | LightKit::kRecordLinear));
 			}
 			a_copy->data.radius = static_cast<std::uint32_t>(std::lround(radius));
 			a_copy->fade = r.fade;

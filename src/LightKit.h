@@ -216,6 +216,20 @@ namespace LightKit
 		return opcode == 0xE8;
 	}
 
+	// that call goes to a_function, or to another plugin's hook of it (code outside the game's own, which write_call chains to); a call
+	// to anything else of the game's is not the one that was read
+	[[nodiscard]] inline bool IsCallTo(std::uintptr_t a_address, std::uintptr_t a_function) noexcept
+	{
+		if (!IsCallAt(a_address)) {
+			return false;
+		}
+		std::int32_t rel = 0;
+		std::memcpy(&rel, reinterpret_cast<const void*>(a_address + 1), sizeof(rel));
+		const auto to = a_address + 5 + static_cast<std::uintptr_t>(static_cast<std::intptr_t>(rel));
+		const auto text = REL::Module::get().segment(REL::Segment::textx);
+		return to == a_function || to < text.address() || to >= text.address() + text.size();
+	}
+
 	namespace Detail
 	{
 		// a shape under it the game draws: nothing culled on the way, and a particle system only while it holds live particles. A
@@ -271,6 +285,8 @@ namespace LightKit
 
 	// Community Shaders' inverse-square flag on a light RECORD (TESObjectLIGH): its falloff is then the cutoff
 	inline constexpr std::uint32_t kRecordInverseSquare = 1u << 14;
+	// the same record's Linear flag: its color is used as it is (Isl::kLinear on the light made from it)
+	inline constexpr std::uint32_t kRecordLinear = 1u << 15;
 	inline constexpr RE::NiPoint3  kHandPoint{ 0.0f, -40.0f, 0.0f };  // a hand light out of the palm, in the magic node's frame: in it the fingers throw long shadows
 
 	// some casting animations hold a hand against her chest, and her own body then shadows its light out: a hand light nearer
@@ -355,14 +371,14 @@ namespace LightKit
 		// cleared. Then SetCutoff. (Dynamic Wards' review, 2026-10-14; Open Shaders' LightLimitFix.cpp / PointLightFlags.h)
 		inline void SetOwn(RE::NiLight* a_light) noexcept
 		{
-			Write(a_light, { kFlag | kInitialised, 0u });
+			Write(a_light, { kFlag | kInitialised | kLinear, 0u });
 			a_light->GetLightRuntimeData().ambient.blue = 0.0f;
 		}
 		// the same light where Community Shaders draws every light linear: Light Limit Fix still reads the flag word, so it is
-		// Initialised alone, no cutoff and no record id - an ambient color there would read as flags (Dynamic Wards' LlfWords)
+		// Initialised and Linear alone, no cutoff and no record id - an ambient color there would read as flags (Dynamic Wards' LlfWords)
 		inline void SetOwnLinear(RE::NiLight* a_light) noexcept
 		{
-			Write(a_light, { kInitialised, 0u });
+			Write(a_light, { kInitialised | kLinear, 0u });
 			a_light->GetLightRuntimeData().ambient.blue = 0.0f;
 		}
 	}
@@ -433,6 +449,38 @@ namespace LightKit
 	// the game's shadow scene node, which every light of ours is registered with (none before the world is up)
 	[[nodiscard]] inline RE::ShadowSceneNode* Scene() { return RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0]; }
 
+	// The shadow lights of ours, each with the place it was last filed under the rooms round it (Look). In a turn
+	namespace Rooms
+	{
+		struct Filed
+		{
+			const RE::BSLight* light{ nullptr };  // compared only
+			RE::NiPoint3       at{};
+		};
+		inline std::vector<Filed>    gFiled;
+		inline std::atomic<bool>     gAny{ false };
+		inline constexpr std::size_t kMost = 256;  // past it the oldest goes: one that left the scene by another road is never let go of here
+		inline constexpr float       kStep = 64.0f;
+
+		inline void Forget(const RE::BSLight* a_light)
+		{
+			const auto turn = Turn();
+			std::erase_if(gFiled, [a_light](const Filed& a_one) { return a_one.light == a_light; });
+			gAny.store(!gFiled.empty(), std::memory_order_relaxed);
+		}
+
+		inline void Keep(const RE::BSLight* a_light, const RE::NiPoint3& a_at)
+		{
+			const auto turn = Turn();
+			Forget(a_light);
+			if (gFiled.size() >= kMost) {
+				gFiled.erase(gFiled.begin());
+			}
+			gFiled.push_back({ .light = a_light, .at = a_at });
+			gAny.store(true, std::memory_order_relaxed);
+		}
+	}
+
 	// Registers a light already attached under a node and updated once: a dynamic light, as ReLight registers its own. a_shadow:
 	// an omni shadow caster, added as the game's GenDynamic adds a light
 	// record with the omni shadow flag (her hand and staff shadow carriers, HandMerge.h; RELight's Candlelight with the Bottled
@@ -456,7 +504,11 @@ namespace LightKit
 		params.sceneGraphIndex = 0;
 		params.restrictedNode = nullptr;
 		params.lensFlareData = nullptr;
-		return a_scene && a_light ? a_scene->AddLight(a_light, params) : nullptr;
+		auto* bs = a_scene && a_light ? a_scene->AddLight(a_light, params) : nullptr;
+		if (bs && a_shadow) {
+			Rooms::Keep(bs, a_light->world.translate);
+		}
+		return bs;
 	}
 
 	// A new light hung under a_parent, updated once (its world place now, not when the parent next updates) and registered
@@ -488,6 +540,7 @@ namespace LightKit
 		if (!a_scene || !a_bs) {
 			return;
 		}
+		Rooms::Forget(a_bs.get());
 		auto&                     data = a_scene->GetRuntimeData();
 		const RE::BSSpinLockGuard guard(data.lightQueueLock);
 		const bool                queued = std::ranges::any_of(data.lightQueueAdd, [&](const RE::NiPointer<RE::BSLight>& a_one) { return a_one.get() == a_bs.get(); });
@@ -495,6 +548,65 @@ namespace LightKit
 			a_scene->RemoveLight(light);
 		} else {
 			a_scene->RemoveLight(a_bs);
+		}
+	}
+
+	// Filed under the rooms round it: the game files a shadow light only as it is added or picked, never while it is hidden, and picks
+	// only one filed under a room in view, so one shown or moved without this stays dark in a cell with rooms. Put in the scene's add
+	// queue once more it is not added twice: the light pass finds it in its list and files it anew (Signatures 106335 +0x101). From a
+	// task of its own, outside every lock of ours a caller may hold; the queue takes its own lock on any thread
+	inline void FileAgain(RE::NiLight* a_light)
+	{
+		const auto* tasks = a_light ? SKSE::GetTaskInterface() : nullptr;
+		if (!tasks) {
+			return;
+		}
+		tasks->AddTask([shown = RE::NiPointer<RE::NiLight>(a_light)]() {
+			Guarded("a light's rooms", [&shown]() {
+				auto* scene = Scene();
+				if (!scene || shown->GetAppCulled()) {
+					return;
+				}
+				auto&                     data = scene->GetRuntimeData();
+				const RE::BSSpinLockGuard guard(data.lightQueueLock);
+				const auto                it = std::ranges::find_if(data.activeShadowLights, [&shown](const auto& a_one) { return a_one && a_one->light.get() == shown.get(); });
+				if (it != data.activeShadowLights.end()) {
+					scene->AddLight(it->get());
+				}
+			});
+		});
+	}
+
+	inline void ShowAgain(RE::NiLight* a_light)
+	{
+		if (a_light && a_light->GetAppCulled()) {
+			a_light->SetAppCulled(false);
+			FileAgain(a_light);
+		}
+	}
+
+	namespace Rooms
+	{
+		// at the game's camera call on a shadow light (BSShadowLight::UpdateCamera, asked of every one each frame, a refused one too): a
+		// light of ours on something that walks is filed again a step from where it was. Nothing in the game says that a light left a room
+		inline void Look(const RE::BSLight* a_light)
+		{
+			if (!gAny.load(std::memory_order_relaxed)) {
+				return;
+			}
+			Guarded("a walking light's rooms", [a_light]() {
+				RE::NiPointer<RE::NiLight> moved;
+				{
+					const auto turn = Turn();
+					const auto it = std::ranges::find(gFiled, a_light, &Filed::light);
+					if (it == gFiled.end() || !a_light->light || a_light->light->world.translate.GetSquaredDistance(it->at) < kStep * kStep) {
+						return;
+					}
+					it->at = a_light->light->world.translate;
+					moved = a_light->light;
+				}
+				FileAgain(moved.get());
+			});
 		}
 	}
 

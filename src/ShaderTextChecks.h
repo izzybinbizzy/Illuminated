@@ -114,6 +114,7 @@ namespace ShaderTextChecks
 		SHADERTEXT_CHECK(ShaderText::AddOnLoadedPerLog("[info] Loading Feature: 'LightLimitFix'\n[info] InverseSquareLighting.ini 1-0-0 successfully loaded\n") ==
 						 std::optional<bool>(true));
 		SHADERTEXT_CHECK(ShaderText::AddOnLoadedPerLog("[info] InverseSquareLighting.ini failed to load, feature disabled\n") == std::optional<bool>(false));
+		SHADERTEXT_CHECK(ShaderText::AddOnLoadedPerLog("[info] InverseSquareLighting.ini failed to load, feature disabled\n", true) == std::optional<bool>(false));
 		SHADERTEXT_CHECK(ShaderText::AddOnLoadedPerLog("[info] Loading Feature: 'LightLimitFix'\n[info] LightLimitFix.ini 1-0 successfully loaded\n") ==
 						 std::optional<bool>(false));
 		// the same lines in a log cut at its start settle nothing: the add-on's line may come later

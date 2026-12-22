@@ -23,8 +23,7 @@
 // at the shadow step to where they hang now. The
 // engine tests three omni shadow lights a frame (Signatures row 79), so a light per spell light would take every slot: one shadow
 // for the spells, never more. It looks only while her hands are out or she is in combat.
-// Where the shader mod casts the mod's lights itself (Mod::castByShaders) each light keeps its own shadow, and only what stands side
-// by side is carried: her two lit hands, both hands' sprays, and the lights of their impacts (a fourth carrier).
+// Where the shader mod casts the mod's lights itself no carrier runs at all (the mods' own PlaceHerShadow).
 // A hand carrier's shadow leaves out the arm that holds it, from the elbow down, in any sleeve (ArmOut, at the light's shadow maps):
 // a flame in her hand is as wide as that arm and throws no shadow of it, a point light that close throws it many times its size. A
 // glow on a body leaves that body out (ShadowCut.h). Not on VR.
@@ -57,9 +56,8 @@
 
 namespace HandMerge
 {
-	// [0] the left hand's carrier, [1] the right hand's (and both hands' one), [2] the spell carrier, [3] the one for the lights two spells
-	// leave where they land, only where the shader mod casts (Mod::castByShaders)
-	inline constexpr std::size_t kCarriers = 4;
+	// [0] the left hand's carrier, [1] the right hand's (and both hands' one), [2] the spell carrier
+	inline constexpr std::size_t kCarriers = 3;
 
 	// the kinds of spell light a mod's spellKind answers with (0: no spell light of that mod); each is one tick on the Shadows page
 	inline constexpr std::uint32_t kStreams = 1;     // sprays, streams and bolts: a projectile's lights
@@ -330,9 +328,6 @@ namespace HandMerge
 		bool (*ours)(RE::NiPointLight*){ nullptr };
 		void (*mark)(RE::NiPointLight*){ nullptr };                // a carrier just made, marked as the mod marks a light of its own; may be null
 		std::uint32_t (*spellKind)(RE::NiPointLight*){ nullptr };  // a light's kind bits above, 0 when it is no spell light of the mod
-		bool (*castsOwn)(RE::NiPointLight*){ nullptr };            // the light casts its own shadow (a shadow light of the scene): carried only with another
-		bool castByShaders{ false };                               // the shader mod casts the mod's lights itself: only lights side by side are joined
-		bool onlyJoined{ false };                                  // a hand alone is left to the shader mod, its plain lights too
 	};
 
 	// the reference a_object belongs to: the first of it and its parents that carries one
@@ -425,7 +420,7 @@ namespace HandMerge
 			RE::NiLight::LIGHT_RUNTIME_DATA base{};  // the strongest light's values: its words and ambient as its route wrote them
 		};
 
-		// [0] the left hand bone's, [1] the right's, [2] and [3] the spell carriers on her third-person root; main thread only
+		// [0] the left hand bone's, [1] the right's, [2] the spell carrier on her third-person root; main thread only
 		inline std::array<Carrier, kCarriers> gCarriers;
 		// a carrier that carried nothing this long goes out of the scene (kept that long, dark and hidden, so a flicker to nothing or
 		// a quick swap of spells does not take it off and add it again)
@@ -446,12 +441,9 @@ namespace HandMerge
 			gUntaken[static_cast<std::size_t>(&a_carrier - gCarriers.data())].store(0, std::memory_order_relaxed);
 		}
 
-		// this carry's carrier is one the game draws. A shader mod that gives every light its own shadow keeps its own count
+		// this carry's carrier is one the game draws
 		[[nodiscard]] inline bool StandsIn(std::size_t a_index, const Mod& a_mod)
 		{
-			if (a_mod.castByShaders) {
-				return true;
-			}
 			auto&     untaken = gUntaken[a_index];
 			const int since = untaken.load(std::memory_order_relaxed);
 			if (since < kUntakenFrames) {
@@ -696,9 +688,7 @@ namespace HandMerge
 				RE::NiUpdateData update{};
 				light->Update(update);
 			}
-			if (light->GetAppCulled()) {
-				light->SetAppCulled(false);
-			}
+			LightKit::ShowAgain(light);  // hidden while it carried nothing: filed under the rooms she walked into since
 			a_carrier.idle = 0;
 			return true;
 		}
@@ -1016,13 +1006,14 @@ namespace HandMerge
 			}
 		}
 
-		// BSShadowLight::UpdateCamera on the omni shadow light: where a shadow light takes its node's place for its cameras. Idle: one
-		// float and one relaxed word, then the game's own call
+		// BSShadowLight::UpdateCamera on the omni shadow light: where a shadow light takes its node's place for its cameras, and where one
+		// of ours that walked is filed under its rooms again. Idle: one float and two relaxed words, then the game's own call
 		struct ShadowStep
 		{
 			static bool thunk(RE::BSShadowParabolicLight* a_this, const RE::NiCamera* a_camera)
 			{
 				GiveDepthBias(a_this);
+				LightKit::Rooms::Look(a_this);
 				if (!gAimArmed.load(std::memory_order_relaxed)) {
 					return func(a_this, a_camera);
 				}
@@ -1320,7 +1311,7 @@ namespace HandMerge
 			}
 			std::ranges::sort(gCandidates, std::ranges::greater{}, &Candidate::score);
 			for (auto& c : gCandidates) {
-				c.kind = a_mod.castsOwn && a_mod.castsOwn(c.light) ? 0 : a_mod.spellKind(c.light) & a_kinds;
+				c.kind = a_mod.spellKind(c.light) & a_kinds;
 				c.asked = true;
 				if (c.kind != 0 && Reaches(ReachOf(c.light))) {
 					gLastSpell = c.light;
@@ -1329,59 +1320,6 @@ namespace HandMerge
 			}
 			gLastSpell = nullptr;
 			return nullptr;
-		}
-
-		inline constexpr float kSideBySide = 128.0f;  // two lights of one kind no farther apart than this throw one shadow
-
-		// the lights the shader mod casts of the kinds a_kinds (the mod's own shadow lights in the scene) that stand side by side, round the
-		// one of them that lights her most: into a_group when there are two or more, else it stays empty
-		inline void SideBySide(RE::ShadowSceneNode* a_scene, const Mod& a_mod, std::uint32_t a_kinds, const RE::NiPoint3& a_her, const std::array<Hand, 2>& a_hands, Hand& a_group)
-		{
-			gCandidates.clear();
-			if (a_kinds == 0) {
-				return;
-			}
-			for (const auto& bs : a_scene->GetRuntimeData().activeShadowLights) {
-				auto* light = bs ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr;
-				if (!light || light->GetAppCulled()) {
-					continue;
-				}
-				const auto& rt = light->GetLightRuntimeData();
-				const float away = light->world.translate.GetSquaredDistance(a_her);
-				if (rt.fade <= 0.0f || rt.radius.x <= 0.0f || away > kSpellReach * kSpellReach) {
-					continue;
-				}
-				const auto mine = [light](const auto& a_list) { return std::ranges::find(a_list, light) != a_list.end(); };
-				if (mine(a_hands[0].lights) || mine(a_hands[1].lights) ||
-					std::ranges::any_of(gCarriers, [light](const Carrier& a_c) { return a_c.light.get() == light; }) || (a_mod.spellKind(light) & a_kinds) == 0) {
-					continue;
-				}
-				gCandidates.push_back({ .light = light, .score = rt.fade * rt.radius.x * rt.radius.x / std::max(away, kNearest * kNearest), .kind = a_kinds, .asked = true });
-			}
-			if (gCandidates.size() < 2) {
-				return;
-			}
-			// the strongest that has another beside it: one standing alone keeps the shadow it casts itself
-			const auto beside = [](const Candidate& a_a, const Candidate& a_b) {
-				return a_a.light->world.translate.GetSquaredDistance(a_b.light->world.translate) <= kSideBySide * kSideBySide;
-			};
-			const Candidate* pick = nullptr;
-			for (const auto& c : gCandidates) {
-				if ((!pick || c.score > pick->score) && std::ranges::any_of(gCandidates, [&](const Candidate& a_o) { return a_o.light != c.light && beside(c, a_o); })) {
-					pick = &c;
-				}
-			}
-			if (!pick) {
-				return;
-			}
-			for (const auto& c : gCandidates) {
-				if (beside(c, *pick)) {
-					Add(a_group, c.light);
-				}
-			}
-			if (a_group.lights.size() < 2) {
-				Clear(a_group);
-			}
 		}
 
 		// a glow on a person's body (a cloak, a burning body), not in a hand: that person's third-person body, which its shadow leaves
@@ -1500,7 +1438,6 @@ namespace HandMerge
 		}
 		if (!spells) {
 			TakeOff(gCarriers[2], scene);
-			TakeOff(gCarriers[3], scene);
 			if (!a_on) {
 				return;
 			}
@@ -1574,24 +1511,7 @@ namespace HandMerge
 			const RE::NiPoint3 between = first ? middle : OutInFront(body, middle);
 			Gather(both, between, body->world.translate.z);
 			used[1] = bones[1] && Carry(gCarriers[1], bones[1], both, between, a_mod, scene);
-		} else if (!a_mod.onlyJoined) {
-			// a light that casts its own shadow keeps it while its hand is the only one lit
-			if (a_mod.castsOwn) {
-				static std::vector<RE::NiPointLight*> plain;  // kept between frames, as the hands are
-				for (auto& hand : hands) {
-					plain.clear();
-					std::ranges::copy_if(hand.lights, std::back_inserter(plain), [&a_mod](auto* a_light) { return !a_mod.castsOwn(a_light); });
-					if (plain.size() != hand.lights.size()) {
-						Clear(hand);
-						for (auto* light : plain) {
-							Add(hand, light);
-						}
-						if (hand.total > 0.0f) {
-							hand.middle = hand.middle * (1.0f / hand.total);
-						}
-					}
-				}
-			}
+		} else {
 			for (std::size_t h = 0; h < 2; ++h) {
 				used[h] = a_on && lit(hands[h]) && bones[h] && Carry(gCarriers[h], bones[h], hands[h], place(handPoint(h)), a_mod, scene);
 			}
@@ -1622,33 +1542,8 @@ namespace HandMerge
 		if (spells && armed && root) {
 			static_cast<void>(BodyMiddle(body, her));
 		}
-		// the shader mod casts every spell light itself: what stands side by side is one light for the shadow, both hands' sprays and, where
-		// they land, their bursts and fires
-		if (a_mod.castByShaders && spells && armed && root) {
-			static std::array<Hand, 2>                                     groups;
-			constexpr std::array<std::pair<std::size_t, std::uint32_t>, 2> kinds{ { { 2, kStreams }, { 3, kExplosions | kGround } } };
-			for (std::size_t g = 0; g < groups.size(); ++g) {
-				const auto [slot, kind] = kinds[g];
-				auto& group = groups[g];
-				Clear(group);
-				SideBySide(scene, a_mod, kind & a_spellKinds, her, hands, group);
-				if (!lit(group)) {
-					continue;
-				}
-				group.middle = group.middle * (1.0f / group.total);
-				Gather(group, group.middle, body->world.translate.z);
-				used[slot] = Carry(gCarriers[slot], root, group, group.middle, a_mod, scene);
-				if (used[slot]) {
-					const auto turn = LightKit::Turn();
-					Keep(slot, gCarriers[slot], &group, nullptr, nullptr, body, {}, nullptr);
-					Darken(group);
-					gHolding.store(!gWritten.empty(), std::memory_order_release);
-					gAimArmed.store(true, std::memory_order_relaxed);
-				}
-			}
-		}
 		// the spell carrier: the one spell light that lights her most, carried as a hand of one light, out of its person's body
-		if (!a_mod.onlyJoined && !used[2] && spells && armed && root) {
+		if (spells && armed && root) {
 			auto*           pick = PickSpellLight(scene, a_mod, a_spellKinds, her, hands);
 			static Hand     spell;
 			RE::NiAVObject* glowCut = nullptr;
@@ -1664,7 +1559,7 @@ namespace HandMerge
 						continue;
 					}
 					if (!other.asked) {
-						other.kind = a_mod.castsOwn && a_mod.castsOwn(other.light) ? 0 : a_mod.spellKind(other.light) & a_spellKinds;
+						other.kind = a_mod.spellKind(other.light) & a_spellKinds;
 						other.asked = true;
 					}
 					if ((other.kind & kind) != 0) {
@@ -1705,7 +1600,7 @@ namespace HandMerge
 			}
 		}
 		// a carrier with nothing to carry this frame: dark and hidden, then out of the scene once it has been idle a while
-		const std::array<RE::NiNode*, kCarriers> hangs{ bones[0], bones[1], root, root };
+		const std::array<RE::NiNode*, kCarriers> hangs{ bones[0], bones[1], root };
 		for (std::size_t k = 0; k < kCarriers; ++k) {
 			auto& carrier = gCarriers[k];
 			if (used[k] || !carrier.light) {

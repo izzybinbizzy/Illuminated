@@ -1017,7 +1017,8 @@ namespace Fade
 			if (!(top > 0.02f) || !std::isfinite(top)) {
 				return std::nullopt;
 			}
-			return Glow::Rgb{ best->red / top, best->green / top, best->blue / top };
+			const auto shown = Glow::AsSeen({ best->red, best->green, best->blue });
+			return Glow::Rgb{ shown.r / top, shown.g / top, shown.b / top };
 		}
 
 		// the shout the player has ready: the light its first word's spell wears - an effect's own light, else the light of
@@ -1040,7 +1041,8 @@ namespace Fade
 				if (top <= 5.0f) {
 					return std::nullopt;
 				}
-				return Glow::Rgb{ c.red / top, c.green / top, c.blue / top };
+				const auto shown = Glow::AsSeen({ c.red / 255.0f, c.green / 255.0f, c.blue / 255.0f });
+				return Glow::Rgb{ shown.r * 255.0f / top, shown.g * 255.0f / top, shown.b * 255.0f / top };
 			};
 			for (const auto* effect : spell->effects) {
 				const auto* base = effect ? effect->baseEffect : nullptr;

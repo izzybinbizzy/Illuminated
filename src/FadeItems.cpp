@@ -27,6 +27,7 @@
 #include "LightKit.h"
 #include "Po3Tweaks.h"
 #include "SettingsFile.h"
+#include "StrangeRunes.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #	define WIN32_LEAN_AND_MEAN
@@ -464,13 +465,21 @@ namespace Fade::Items
 			NoteItemWrite(a_light, fadeBefore, d.fade, colorBefore, d.diffuse);
 		}
 
+		// Strange Runes' runes on the player, read once a frame with its switch on: a hand with a rune is the rune's to light
+		StrangeRunes::OnPlayer gRunes;
+		constexpr int          kRuneLooks = 120;  // the frames a rune's light gets to come before the pass may rest without it
+		int                    gRuneLooks{ 0 };
+		std::atomic<bool>      gRuneWait{ false };
+
 		void TouchUnder(RE::NiAVObject* a_root, const Choice& a_choice)
 		{
 			if (!a_root) {
 				return;
 			}
 			RE::BSVisit::TraverseScenegraphLights(a_root, [&](RE::NiPointLight* a_light) {
-				Touch(a_light, a_choice);
+				if (gRunes.count == 0 || !gRunes.Made(a_light)) {
+					Touch(a_light, a_choice);
+				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
 		}
@@ -585,10 +594,12 @@ namespace Fade::Items
 				if (!picked && gEnchantChosen && form && form->Is(RE::FormType::Weapon)) {
 					picked = EnchantChoice(HeldEnchantment(a_actor, left));  // no choice of its own: its enchantment's
 				}
-				if (!picked) {
+				const bool rune = player && gRunes.Lit(left) && form && form->As<RE::SpellItem>();
+				if (!picked && !rune) {
 					continue;
 				}
-				const auto& choice = *picked;
+				Choice choice = picked ? *picked : Choice{};
+				choice.off = choice.off || rune;
 				// the hand's magic nodes and casting light: a spell's lights - and a staff's in use (FadeSpells.cpp)
 				const auto magicHand = [&]() {
 					RE::NiAVObject*   nodes[2]{};
@@ -869,9 +880,12 @@ namespace Fade::Items
 			}
 		}
 		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (!gApplied.empty()) {
+		gRunes = StrangeRunes::Now(player);
+		gRuneLooks = gRunes.waiting ? (std::min)(gRuneLooks + 1, kRuneLooks) : 0;
+		gRuneWait.store(gRunes.waiting && gRuneLooks < kRuneLooks, std::memory_order_relaxed);
+		if (!gApplied.empty() || gRunes.hands != StrangeRunes::kNoHand) {
 			VisitActor(player);
-			if (auto* lists = RE::ProcessLists::GetSingleton()) {
+			if (auto* lists = gApplied.empty() ? nullptr : RE::ProcessLists::GetSingleton()) {
 				for (auto& handle : lists->highActorHandles) {
 					if (auto actor = handle.get(); actor && actor.get() != player) {
 						VisitActor(actor.get());
@@ -964,8 +978,8 @@ namespace Fade::Items
 
 	bool Holding() noexcept
 	{
-		// a changed choice too: the pass applies it, and saves it once it settles
-		return gHolding.load(std::memory_order_relaxed) || gDirty.load(std::memory_order_acquire);
+		// a changed choice too: the pass applies it, and saves it once it settles; and a rune whose light is still to come
+		return gHolding.load(std::memory_order_relaxed) || gDirty.load(std::memory_order_acquire) || gRuneWait.load(std::memory_order_relaxed);
 	}
 
 	std::optional<RE::NiColor> ChoiceColor(RE::FormID a_id)

@@ -16,6 +16,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "HandMerge.h"
+#include "HandRedress.h"
 
 #include "DevBenchGlue.h"
 
@@ -53,6 +54,7 @@ namespace Plugin
 			out["lighting"] = json::parse(LightingReport());
 			out["records"] = json::parse(RecordReport());                                             // the game's own light records, lit without Light Placer
 			out["groundLights"] = { { "now", GroundLightCount() }, { "made", GroundLightsMade() } };  // GroundLights.cpp
+			out["handsReadiedAgain"] = HandRedress::gDone.load(std::memory_order_relaxed);
 			out["copies"] = json::array();
 			for (const auto& c : LightCopies()) {
 				if (c.form) {

@@ -435,20 +435,25 @@ namespace Plugin
 	void LightSettings();                       // LightSettings.cpp
 	void CastingLights(const Coverage& a_cov);  // CastingLights.cpp
 	template <class T>
-	void                                     EffectLights(const Coverage& a_cov, std::string_view a_kind);  // EffectLights.cpp
-	void                                     PoisonRuneArt();                                               // PoisonRune.cpp
-	void                                     SprayLights();                                                 // SprayLights.cpp
-	void                                     ApplyCastingLights(bool a_log);                                // CastingLights.cpp: pass 1 again, for the settings as they are now
-	[[nodiscard]] bool                       NatureOff(std::string_view a_model);                           // CastingLights.cpp: a nature kind whose switch is off
-	void                                     ApplyEffectLights(bool a_log);                                 // EffectLights.cpp: pass 2 again
-	void                                     VaerSwirls();                                                  // VaerSwirls.cpp: pass 7, VAER Reborn's brighter strands and Thaumaturgy's copies
-	void                                     Wards();                                                       // Wards.cpp: one dome per ward, 360 Ward's sphere in the vanilla blue
-	[[nodiscard]] bool                       DynamicWardsLoaded();                                          // Wards.cpp: every ward is Dynamic Wards' then (this mod and pass 6 step down)
-	void                                     ApplyWardLook();                                               // Wards.cpp: the Ward look pick onto the dome art (main thread)
-	[[nodiscard]] bool                       StrangeWardsInstalled();                                       // Wards.cpp: Strange Wards' dome is the vanilla mesh
-	void                                     TintWardHands(RE::ActorMagicCaster* a_caster);                 // Wards.cpp: a recolored 360 Ward's color onto Light Placer's ward hand rows (caster update)
-	void                                     TintWardRecords();                                             // Wards.cpp: the same color onto the record route's ward hand lights (after MakeRecordLights)
-	[[nodiscard]] std::optional<RE::NiColor> StrangeWardColor();                                            // Wards.cpp: its pick's color, none = the vanilla blue-white
+	void EffectLights(const Coverage& a_cov, std::string_view a_kind);  // EffectLights.cpp
+	void PoisonRuneArt();                                               // PoisonRune.cpp
+	void SprayLights();                                                 // SprayLights.cpp
+	void ApplyCastingLights(bool a_log);                                // CastingLights.cpp: pass 1 again, for the settings as they are now
+	void ReadyOldHands();                                               // the player update: hands readied before a light switch moved (CastingLights.cpp, HandRedress.h)
+	// the game's own light call for an object, past the hidden lights Light Placer hung under it (LightCopies.cpp)
+	using RecordLightFn = RE::NiLight*(RE::TESObjectLIGH*, RE::TESObjectREFR*, RE::NiNode*, bool, bool, bool);
+	RE::NiLight*                             MakePastLightPlacer(const REL::Relocation<RecordLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node,
+		bool a_forceDynamic, bool a_useLightRadius, bool a_affectRequesterOnly);
+	[[nodiscard]] bool                       NatureOff(std::string_view a_model);            // CastingLights.cpp: a nature kind whose switch is off
+	void                                     ApplyEffectLights(bool a_log);                  // EffectLights.cpp: pass 2 again
+	void                                     VaerSwirls();                                   // VaerSwirls.cpp: pass 7, VAER Reborn's brighter strands and Thaumaturgy's copies
+	void                                     Wards();                                        // Wards.cpp: one dome per ward, 360 Ward's sphere in the vanilla blue
+	[[nodiscard]] bool                       DynamicWardsLoaded();                           // Wards.cpp: every ward is Dynamic Wards' then (this mod and pass 6 step down)
+	void                                     ApplyWardLook();                                // Wards.cpp: the Ward look pick onto the dome art (main thread)
+	[[nodiscard]] bool                       StrangeWardsInstalled();                        // Wards.cpp: Strange Wards' dome is the vanilla mesh
+	void                                     TintWardHands(RE::ActorMagicCaster* a_caster);  // Wards.cpp: a recolored 360 Ward's color onto Light Placer's ward hand rows (caster update)
+	void                                     TintWardRecords();                              // Wards.cpp: the same color onto the record route's ward hand lights (after MakeRecordLights)
+	[[nodiscard]] std::optional<RE::NiColor> StrangeWardColor();                             // Wards.cpp: its pick's color, none = the vanilla blue-white
 
 	// ------------------------------------------------------------------ VfxPacks.cpp: the VFX switcher
 	// OFF in this release, in the code but not playable: no pack list is read, no model is changed, no path is read as a pack's

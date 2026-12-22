@@ -5,6 +5,7 @@
 // Pass 0: Illuminated's own copies of the game's magic lights, carrying the look its lights were made with.
 
 #include "CreatureSpells.h"
+#include "FireColors.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -17,8 +18,8 @@ namespace Plugin
 	// effect, a creature's spell, a placed light) keeps them as the game made them. The two things a Light
 	// Placer config cannot state - the dynamic flag and the flicker strength - go onto the light copies made
 	// from these records (LightCopies.cpp MakeLightCopies, PassZeroLookOf), which are the lights our rows name.
-	// The table is read out of CS Light.esp and kept true by `lagen.py latables` (preflight; `--write` puts the
-	// rows back from the plugin).
+	// The table is read out of CS Light.esp, its three fire lights in our own fire color, and kept true by `lagen.py latables`
+	// (preflight; `--write` puts the rows back from the plugin).
 	namespace
 	{
 		struct LightSetting
@@ -33,8 +34,8 @@ namespace Plugin
 		};
 
 		const LightSetting kLightSettings[] = {
-			{ "Skyrim.esm", 0x0140EC, "MagicLightFireInHand", 36, 228, 125, 60, 0x4041, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.45f },
-			{ "Skyrim.esm", 0x01CBB3, "MagicLightFireball01", 300, 185, 110, 50, 0x4041, 1.0f, 2.0f, 0.0f, 0.5f, 1.8f, 1.8f },
+			{ "Skyrim.esm", 0x0140EC, "MagicLightFireInHand", 36, 228, 90, 52, 0x4041, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.45f },
+			{ "Skyrim.esm", 0x01CBB3, "MagicLightFireball01", 300, 185, 73, 42, 0x4041, 1.0f, 2.0f, 0.0f, 0.5f, 1.8f, 1.8f },
 			{ "Skyrim.esm", 0x02016B, "MagicLightTelekinesisHand01", 25, 120, 83, 58, 0x4000, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.15f },
 			{ "Skyrim.esm", 0x028530, "MagicLightInvisHand01", 25, 73, 73, 154, 0x4000, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.15f },
 			{ "Skyrim.esm", 0x03BA90, "MagicLightSummon01", 32, 68, 68, 144, 0x4001, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.225f },
@@ -52,7 +53,7 @@ namespace Plugin
 			{ "Skyrim.esm", 0x07479B, "MagicLightIllusionNegProjectile01", 200, 164, 78, 78, 0x4000, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
 			{ "Skyrim.esm", 0x075347, "MagicLightReanimateHand", 32, 55, 56, 119, 0x4001, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.165f },
 			{ "Skyrim.esm", 0x0D13E7, "MagicLightReanimate1", 300, 11, 75, 196, 0x4001, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.15f },
-			{ "Skyrim.esm", 0x10FBEC, "MagicLightFireball02", 400, 225, 156, 99, 0x4001, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
+			{ "Skyrim.esm", 0x10FBEC, "MagicLightFireball02", 400, 225, 89, 51, 0x4001, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
 		};
 
 		constexpr std::uint32_t kInverseSquare = LightKit::kRecordInverseSquare;
@@ -97,7 +98,8 @@ namespace Plugin
 			}
 			// ENB and Vanilla (Lighting.cpp): the inverse square flag means nothing there, so the light is made plain - the
 			// reach it has under Community Shaders, drawn by the game's own lighting
-			std::uint32_t radius = s.radius, flags = s.flags;
+			// an inverse-square copy wears its color as it is too, as every Light Placer row does (LightKit.h kRecordLinear)
+			std::uint32_t radius = s.radius, flags = s.flags | ((s.flags & kInverseSquare) ? LightKit::kRecordLinear : 0u);
 			float         fade = s.fade;
 			const bool    madePlain = !InverseSquare() && (flags & kInverseSquare);
 			if (madePlain) {
@@ -105,12 +107,14 @@ namespace Plugin
 				const auto plain = LightKit::PlainOf(s.fade, static_cast<float>(s.radius), s.falloff, LightKit::LightPlacerSize(s.fov));
 				radius = static_cast<std::uint32_t>(std::lround(plain.radius));
 				fade = plain.fade;
-				flags &= ~kInverseSquare;
+				flags &= ~(kInverseSquare | LightKit::kRecordLinear);
 			}
 			copy->data.radius = radius;
-			copy->data.color.red = static_cast<std::uint8_t>(s.r);
-			copy->data.color.green = static_cast<std::uint8_t>(s.g);
-			copy->data.color.blue = static_cast<std::uint8_t>(s.b);
+			const FireColors::Rgb own{ static_cast<std::uint8_t>(s.r), static_cast<std::uint8_t>(s.g), static_cast<std::uint8_t>(s.b) };
+			const auto            shown = LightingFound() == Lighting::kShaders ? own : FireColors::OnScreen(own);
+			copy->data.color.red = shown.r;
+			copy->data.color.green = shown.g;
+			copy->data.color.blue = shown.b;
 			copy->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags);
 			if (!madePlain) {
 				// made plain, the copy keeps the original's falloff and field of view (CopyLight): the game's own lighting reads

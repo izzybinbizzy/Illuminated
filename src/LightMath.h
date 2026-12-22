@@ -71,6 +71,8 @@ namespace LightKit
 	{
 		inline constexpr std::uint32_t kFlag = 1u << 10;
 		inline constexpr std::uint32_t kInitialised = 1u << 8;  // Light Limit Fix marks every light it makes so (LightFlags::Initialised)
+		// the color is used as it is: without it Open Shaders' Linear Lighting converts it once more and orange turns red
+		inline constexpr std::uint32_t kLinear = 1u << 11;
 		inline constexpr float         kLowestCutoff = 0.01f, kHighestCutoff = 0.99f;
 		// a light the game made (a spell's spray light) carries cutoff exactly 1, which Light Limit Fix reads as "none of its own"
 		// and draws at its default of 0.05, the value Open Shaders and Bottled Shaders document for a light that casts no shadow

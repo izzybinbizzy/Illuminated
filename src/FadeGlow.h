@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <numbers>
 
+#include "FireColors.h"
 #include "GlowScaled.h"
 
 namespace Glow
@@ -513,9 +514,22 @@ namespace Glow
 		return hue >= 10.0f && hue <= 50.0f;
 	}
 
-	// a light cools toward grey, unless its magic is fire AND the light itself is orange
+	// a light's color (0 to 1) as the eye sees it: a flame's or bound blade's drawn color is deeper than what it shows (FireColors.h)
+	[[nodiscard]] inline Rgb AsSeen(const Rgb& a_light) noexcept
+	{
+		const float top = (std::max)({ a_light.r, a_light.g, a_light.b });
+		if (!std::isfinite(a_light.r + a_light.g + a_light.b) || top > 1.0f) {
+			return a_light;
+		}
+		const auto            byte = [](float a_c) { return static_cast<std::uint8_t>(std::lround(Clamp01(a_c) * 255.0f)); };
+		const FireColors::Rgb own{ byte(a_light.r), byte(a_light.g), byte(a_light.b) };
+		const auto            shown = FireColors::OnScreen(own);
+		return shown == own ? a_light : Rgb{ shown.r / 255.0f, shown.g / 255.0f, shown.b / 255.0f };
+	}
+
+	// a light cools toward grey, unless its magic is fire AND the light itself is seen as orange
 	[[nodiscard]] inline CoolTint TintFor(bool a_fire, const Rgb& a_light) noexcept
 	{
-		return a_fire && IsOrange(a_light) ? CoolTint::kEmber : CoolTint::kGrey;
+		return a_fire && IsOrange(AsSeen(a_light)) ? CoolTint::kEmber : CoolTint::kGrey;
 	}
 }

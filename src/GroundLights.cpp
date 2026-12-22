@@ -67,7 +67,7 @@ namespace Plugin
 				a_twin.light->parent->DetachChild(a_twin.light.get());
 			}
 			if (a_twin.source && a_twin.source->parent && !a_twin.handsDown && !Ground::WantedDark(a_twin.source.get())) {
-				a_twin.source->SetAppCulled(false);  // the casting light shows again
+				LightKit::ShowAgain(a_twin.source.get());  // the casting light
 			}
 			a_twin = {};
 		}
@@ -104,7 +104,7 @@ namespace Plugin
 					return false;
 				}
 				if (!Ground::WantedDark(a_entry.second.get())) {
-					a_entry.second->SetAppCulled(false);  // a light wanted dark stays as Drop leaves it
+					LightKit::ShowAgain(a_entry.second.get());  // a light wanted dark stays as Drop leaves it
 				}
 				return true;
 			});

@@ -33,6 +33,7 @@
 // The lights are made once, at data load, and never reach a save: magic effects, projectiles, explosions and hazards
 // are base records the game does not write to a save, and they point at these lights only in memory.
 
+#include "FireColors.h"
 #include "Plugin.h"
 
 #include <atomic>
@@ -42,10 +43,6 @@ namespace Plugin
 {
 	namespace
 	{
-		// Community Shaders' Linear falloff flag on a light record; without it a row Light Placer draws Linear came out
-		// about twice as bright on the floor here
-		constexpr std::uint32_t kRecordLinear = 1u << 15;
-
 		// a flicker row's keys, played on the record light's live lights (the hands)
 		struct Flicker
 		{
@@ -354,7 +351,7 @@ namespace Plugin
 							// Community Shaders reads an inverse-square record's falloff as its cutoff (the sliders write it there,
 							// LightCopies.cpp) and its field of view as its size (Light Placer's GetSize)
 							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordInverseSquare |
-																				 (row.linear ? kRecordLinear : 0u));
+																				 (row.linear ? LightKit::kRecordLinear : 0u));
 							// the row's own size, as Light Placer reads it: the record's 1.414 drew a size-2 row's pool ~2x as bright
 							light->data.fov = row.size > 0.0f ? LightKit::LightPlacerSize(row.size) : LightKit::LightPlacerSize(light->data.fov);
 						}
@@ -435,7 +432,12 @@ namespace Plugin
 
 	RE::Color VanillaLook(RE::Color a_color)
 	{
-		if (LightingFound() == Lighting::kVanilla) {
+		const auto lighting = LightingFound();
+		if (lighting == Lighting::kVanilla || lighting == Lighting::kEnb) {
+			const auto shown = FireColors::OnScreen({ a_color.red, a_color.green, a_color.blue });
+			a_color = { shown.r, shown.g, shown.b, a_color.alpha };
+		}
+		if (lighting == Lighting::kVanilla) {
 			Deepen(a_color, gVanillaSaturation.load(std::memory_order_relaxed));
 		}
 		return a_color;

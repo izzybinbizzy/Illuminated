@@ -282,10 +282,11 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// 14 bytes per 5-byte call site: the three Light Placer update wraps, Burn'em's burn start and the projectile light call
-	// (StreamLights.cpp MadeLight); `trampoline check.py` counts them. VR writes none of them, so it asks for none
+	// 14 bytes per 5-byte call site: the three Light Placer update wraps, an explosion's and a hazard's light call (LightCopies.cpp),
+	// Burn'em's burn start and the projectile light call (StreamLights.cpp MadeLight); `trampoline check.py` counts them. VR writes
+	// none of them, so it asks for none
 	const bool            vr = REL::Module::IsVR();
-	constexpr std::size_t kSites = 5 * 14;
+	constexpr std::size_t kSites = 7 * 14;
 	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : kSites });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {

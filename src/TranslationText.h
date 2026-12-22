@@ -199,8 +199,8 @@ namespace TranslationText
 		return out;
 	}
 
-	// a menu page or section name as SKSE Menu Framework reads it: an unescaped '/' there splits a path, so a slash the
-	// translation brings is marked with a backslash (its header's rule); an English name with a slash of its own means a folder
+	// a menu page or section name as SKSE Menu Framework reads it: an unescaped '/' there splits a path, so a slash or a
+	// backslash the translation brings is marked with a backslash (its header's rule); an English name with a slash of its own means a folder
 	// on purpose and stays as it is
 	[[nodiscard]] inline std::string MenuName(std::string_view a_english, std::string_view a_shown)
 	{
@@ -227,7 +227,8 @@ namespace TranslationText
 		std::string out;
 		out.reserve(a_shown.size());
 		for (const char c : a_shown) {
-			if (c == '/') {
+			// a backslash it brings is marked too, or it would take the mark of the slash behind it ("A\/B")
+			if (c == '/' || c == '\\') {
 				out += '\\';
 			}
 			out += c;
