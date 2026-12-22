@@ -203,7 +203,7 @@ namespace Po3TweaksText
 		case State::kNoExport:
 			return "powerofthree's Tweaks is required, and the version installed is too old to share editor IDs - update it";
 		case State::kNoProof:
-			return "powerofthree's Tweaks is required, and it did not name a known form - its editor IDs are not used";
+			return "powerofthree's Tweaks is required, and it did not name a known form - forms named by editor ID may not be found";
 		case State::kAbsent:
 		default:
 			return "powerofthree's Tweaks is required and not installed - forms named by editor ID are not found";

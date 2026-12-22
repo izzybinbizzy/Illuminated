@@ -17,9 +17,13 @@
 #include <array>
 #include <cmath>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <unordered_map>
+#include <utility>
 
+#include "FireColors.h"
 #include "GlowScaled.h"
 
 namespace Glow
@@ -313,6 +317,41 @@ namespace Glow
 		       std::fabs(a_out.reach - 1.0f) < kSlack && a_out.cool <= 0.0f;
 	}
 
+	// the hand casters lit at their last update (a casting light or hand art on), by address, never read through. The caller holds a lock
+	class LitCasters
+	{
+	public:
+		// lit anew: not lit on the player update before this one, or with another light or art than then - a draw, an equip, an arrival
+		[[nodiscard]] bool Anew(const void* a_caster, const void* a_light, const void* a_art, std::uint32_t a_update)
+		{
+			const Seen now{ a_light, a_art, a_update };
+			const auto it = seen.find(a_caster);
+			if (it == seen.end()) {
+				if (seen.size() >= kMany) {
+					std::erase_if(seen, [a_update](const auto& a_kv) { return a_update - a_kv.second.update > 1; });
+				}
+				seen.emplace(a_caster, now);
+				return true;
+			}
+			const Seen was = std::exchange(it->second, now);
+			return a_update - was.update > 1 || was.light != a_light || was.art != a_art;
+		}
+
+		void Clear() noexcept { seen.clear(); }
+
+	private:
+		struct Seen
+		{
+			const void*   light{ nullptr };
+			const void*   art{ nullptr };
+			std::uint32_t update{ 0 };
+		};
+
+		static constexpr std::size_t kMany = 64;  // past this many, the casters no longer lit are let go first
+
+		std::unordered_map<const void*, Seen> seen;
+	};
+
 	// charge that fell by more than this counts as spent on a hit; rose by more, as a recharge
 	inline constexpr float kSpendStep = 0.0005f;
 	inline constexpr float kRefillStep = 0.01f;
@@ -513,9 +552,22 @@ namespace Glow
 		return hue >= 10.0f && hue <= 50.0f;
 	}
 
-	// a light cools toward grey, unless its magic is fire AND the light itself is orange
+	// a light's color (0 to 1) as the eye sees it: a flame's or bound blade's drawn color is deeper than what it shows (FireColors.h)
+	[[nodiscard]] inline Rgb AsSeen(const Rgb& a_light) noexcept
+	{
+		const float top = (std::max)({ a_light.r, a_light.g, a_light.b });
+		if (!std::isfinite(a_light.r + a_light.g + a_light.b) || top > 1.0f) {
+			return a_light;
+		}
+		const auto            byte = [](float a_c) { return static_cast<std::uint8_t>(std::lround(Clamp01(a_c) * 255.0f)); };
+		const FireColors::Rgb own{ byte(a_light.r), byte(a_light.g), byte(a_light.b) };
+		const auto            shown = FireColors::OnScreen(own);
+		return shown == own ? a_light : Rgb{ shown.r / 255.0f, shown.g / 255.0f, shown.b / 255.0f };
+	}
+
+	// a light cools toward grey, unless its magic is fire AND the light itself is seen as orange
 	[[nodiscard]] inline CoolTint TintFor(bool a_fire, const Rgb& a_light) noexcept
 	{
-		return a_fire && IsOrange(a_light) ? CoolTint::kEmber : CoolTint::kGrey;
+		return a_fire && IsOrange(AsSeen(a_light)) ? CoolTint::kEmber : CoolTint::kGrey;
 	}
 }

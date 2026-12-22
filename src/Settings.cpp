@@ -49,13 +49,11 @@ namespace Plugin
 		RE::TESGlobal*        gPraedy = nullptr;
 		std::atomic<bool>     gPraedyOn{ false };
 		const std::string     kPraedyClause = LightKit::Lower(kPraedyGlobal);  // a clause's global is stored lower case
-		// Strange Runes' switch (lagen.py strange_runes_switch): 1 = its runes light the casting hands and our hand rows wait on 0.
-		// Read as 0 while Strange Runes is not loaded, so no row waits on a mod that is not there
+		// Strange Runes' switch: 1 = a hand with a rune on it is the rune's to light (FadeItems.cpp); read as 0 while it is not loaded
 		constexpr std::string_view kStrangeRunes = "IlluminatedStrangeRunesLight";
-		// Lights > Hand lights (lagen.py strange_runes_switch puts our casting-art rows under it too): 0 = no hand light of ours
+		// Lights > Hand lights (lagen.py hand_lights_switch puts our casting-art rows under it): 0 = no hand light of ours
 		constexpr std::string_view kHandLightsOn = "IlluminatedHandLightsOn";
 		constexpr std::string_view kHerShadows = "IlluminatedHerShadows";
-		constexpr std::string_view kHandShadows = "IlluminatedHandShadowStyle";
 		// the Shadows page's Spells ticks, each with its kind bit (HandMerge.h)
 		constexpr std::array<std::pair<std::string_view, std::uint32_t>, 5> kSpellShadows{ {
 			{ "IlluminatedStreamShadows", HandMerge::kStreams },
@@ -65,7 +63,6 @@ namespace Plugin
 			{ "IlluminatedEnchantedShadows", HandMerge::kEnchanted },
 		} };
 		constexpr std::string_view                                          kBurnEm = "IlluminatedBurnEmBannersLight";
-		const std::string                                                   kStrangeClause = LightKit::Lower(kStrangeRunes);
 		// powerofthree's ENB Lights For Effect Shaders' switch (lagen.py enbl_shaders_switch): 1 = its lights glow on FEC's bodies and
 		// our rows there wait on 0 (EnbShaderLights.h gives its light back). Read as 0 while that DLL is not loaded
 		constexpr std::string_view kEnbShaderLights = "IlluminatedENBShaderLights";
@@ -411,9 +408,6 @@ namespace Plugin
 			if (a_c.global == kPraedyClause) {
 				return (gPraedyOn.load() ? 1 : 0) == a_c.value;
 			}
-			if (a_c.global == kStrangeClause && !StrangeRunes::Loaded()) {
-				return 0 == a_c.value;
-			}
 			if (a_c.global == kVibrantClause && !VibrantLights::Loaded()) {
 				return 0 == a_c.value;
 			}
@@ -537,8 +531,7 @@ namespace Plugin
 				// our Light Placer rows marked Shadow wait on these: with no shadow system in the shader mod they would go dark past the
 				// game's four slots, so the plain rows hold there and the carrier casts (HerShadow.cpp reads the settings, not these)
 				const bool out = (lean && LightKit::SameText(s.id, kHitGlows)) || (REL::Module::IsVR() && LightKit::SameText(s.id, "IlluminatedGlowShadows")) ||
-				                 (!ShadowSystem() && (LightKit::SameText(s.id, kHerShadows) ||
-														 std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); })));
+				                 (!ShadowSystem() && std::ranges::any_of(kSpellShadows, [&s](const auto& a_kind) { return LightKit::SameText(s.id, a_kind.first); }));
 				s.global->value = out ? 0.0f : static_cast<float>(s.value.load());
 			}
 		}
@@ -548,12 +541,11 @@ namespace Plugin
 		if (gPraedy) {
 			gPraedy->value = gPraedyOn.load() ? 1.0f : 0.0f;
 		}
-		const int strange = StrangeRunes::Loaded() ? SettingValue(kStrangeRunes, 0) : 0;
-		if (const auto it = gIndex.find(kStrangeClause); it != gIndex.end() && gSettings[it->second].global) {
-			gSettings[it->second].global->value = static_cast<float>(strange);
-		}
-		// the runes' own light: back with the switch on, or with every light of ours off
-		StrangeRunes::Apply(strange != 0 || LightsOff());
+		// the runes' own light: back with the switch on, or with every light of ours off. Its ward light is dark only while one of ours
+		// is on the ward: in the hand (those rows wait on Hand lights too) or on the raised ward
+		const bool wardLit = (HandLightsOn() && SettingValue(kWardsClause, 0) != 0) || SettingValue("IlluminatedWardLights", 0) != 0;
+		StrangeRunes::Apply(StrangeRunesHands() || LightsOff(), StrangeRunesHands() && !LightsOff(), wardLit && !LightsOff());
+		Fade::WakeHands();  // a rune on a hand now is the rune's, or ours again
 		const int vibrant = VibrantLights::Loaded() ? SettingValue(kVibrantLights, 0) : 0;
 		if (const auto it = gIndex.find(kVibrantClause); it != gIndex.end() && gSettings[it->second].global) {
 			gSettings[it->second].global->value = static_cast<float>(vibrant);
@@ -768,7 +760,6 @@ namespace Plugin
 	bool StrangeRunesHands() { return StrangeRunes::Loaded() && SettingValue(kStrangeRunes, 0) != 0; }
 	bool HandLightsOn() { return SettingValue(kHandLightsOn, 1) != 0; }
 	bool HandAndStaffShadows() { return SettingValue(kHerShadows, 1) != 0; }
-	bool HandShadowsAnchored() { return SettingValue(kHandShadows, 0) == 1; }
 
 	std::uint32_t SpellShadowKinds()
 	{

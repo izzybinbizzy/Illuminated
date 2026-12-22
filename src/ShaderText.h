@@ -422,6 +422,6 @@ namespace ShaderText
 			}
 			start = end + 1;
 		}
-		return (named || features) && !a_cut ? std::optional<bool>(false) : std::nullopt;
+		return ((named || features) && !a_cut) || RefusedPerLog(a_log, a_feature) ? std::optional<bool>(false) : std::nullopt;
 	}
 }

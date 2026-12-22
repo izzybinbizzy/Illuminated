@@ -10,11 +10,12 @@
 // art no config lights - another mod's spell Illuminated has no patch for - gets a light of ours too, behind the setting
 // "Spells without a patch", at the middle strength and reach of the tuned hand lights. Its color, for every spell:
 // its own casting light's, else the light of the projectile it fires, else its art's (the emissive colors of the art's
-// effect shaders, read once at load), else the color most of the tuned spells of its resistance group wear (every group).
+// effect shaders, read once at load), else the color of its resistance, every one of them (LightMath.h GroupColors).
 // A spell with none of them keeps what it has: no color is guessed.
 
 #include "CreatureSpells.h"
 #include "EffectElements.h"
+#include "HandRedress.h"
 #include "NatureKind.h"
 #include "Plugin.h"
 
@@ -101,9 +102,8 @@ namespace Plugin
 		};
 
 		// without Light Placer: the record light its art's rows give it now (an automatic light while that setting is on), or
-		// its own when no row lights the art; ENB Light's spells keep its light while Illuminated steps aside for it. With the Strange
-		// Runes switch on no casting light at all, as RELight: its own light is our pass-0 copy, and the rune is the hand's one light
-		void ApplyRecordRoute(CastingTarget& a_t, bool a_hands, bool a_autoOn, bool a_yield, bool a_runes, bool a_log, CastingCounts& a_n)
+		// its own when no row lights the art; ENB Light's spells keep its light while Illuminated steps aside for it
+		void ApplyRecordRoute(CastingTarget& a_t, bool a_hands, bool a_autoOn, bool a_yield, bool a_log, CastingCounts& a_n)
 		{
 			// a switched-off nature kind is dark: no automatic light, no row light, and not its own light back either
 			const bool dark = !LightsOff() && NatureOff(a_t.model);
@@ -111,8 +111,8 @@ namespace Plugin
 			// Hand lights off: no light of ours on the hand, so the spell's own casting light comes back
 			RE::TESObjectLIGH* lit = !a_hands ? nullptr : a_t.autoLight ? (autoOn ? a_t.autoLight : nullptr) :
 			                                                              RecordLightFor(a_t.model);
-			auto* const        record = (a_t.enbLight && a_yield) || a_runes ? nullptr : lit;
-			auto* const        want = record ? record : (a_runes || dark ? nullptr : a_t.own);
+			auto* const        record = a_t.enbLight && a_yield ? nullptr : lit;
+			auto* const        want = record ? record : (dark ? nullptr : a_t.own);
 			if (a_t.effect->data.light != want) {
 				a_t.effect->data.light = want;
 				++(record ? a_n.recorded : a_n.restored);
@@ -126,7 +126,7 @@ namespace Plugin
 		void ApplyLightPlacerRoute(CastingTarget& a_t, bool a_hands, bool a_log, CastingCounts& a_n)
 		{
 			// a switched-off nature kind keeps its follow light, which lights nothing, so the spell stays unlit; with Hand lights off
-			// Light Placer draws none of our hand rows (lagen.py strange_runes_switch), so the spell's own light comes back
+			// Light Placer draws none of our hand rows (lagen.py hand_lights_switch), so the spell's own light comes back
 			const bool lit = (a_hands && gCastingCoverage && gCastingCoverage->ModelLit(a_t.model)) || (!LightsOff() && NatureOff(a_t.model));
 			if (lit && a_t.effect->data.light != a_t.follow) {
 				a_t.effect->data.light = a_t.follow;
@@ -151,20 +151,37 @@ namespace Plugin
 		const bool record = RecordRoute();
 		const bool autoOn = SettingValue(kAutoSetting, 1) != 0 && !LightsOff();
 		const bool yield = record && YieldToENBLight();
-		// all lights off gives the runes their own light back (Settings.cpp), so the casting light comes back with it too
-		const bool runes = record && StrangeRunesHands() && !LightsOff();
 		const bool hands = HandLightsOn();
 		for (auto& t : gCastingTargets) {
 			if (record) {
-				ApplyRecordRoute(t, hands, autoOn, yield, runes, a_log, n);
+				ApplyRecordRoute(t, hands, autoOn, yield, a_log, n);
 			} else {
 				ApplyLightPlacerRoute(t, hands, a_log, n);
 			}
+		}
+		if (n.nulled + n.recorded + n.restored > 0) {
+			HandRedress::Note();  // a spell already out keeps the light it was readied with, or none: it is readied again
 		}
 		if (a_log) {
 			SKSE::log::info("casting lights for the settings as they are: {} taken off, {} pointed at a record light, {} given back, {} effects followed",
 				n.nulled, n.recorded, n.restored, gCastingTargets.size());
 		}
+	}
+
+	// the player update, only after ApplyCastingLights asked: a hand whose light is not the one a cast readied now would give it is readied
+	// again (HandRedress.h). Without Light Placer a lit hand follows its record's look by itself (RecordLights.cpp), so only a hand with no
+	// light is one
+	void ReadyOldHands()
+	{
+		HandRedress::Tick([](RE::Actor&, const RE::ActorMagicCaster& a_caster, const RE::TESObjectLIGH& a_record) {
+			const auto* light = a_caster.light ? a_caster.light->light.get() : nullptr;
+			if (!light || RecordRoute()) {
+				return !light;
+			}
+			// a follow light's reach is 1, and the sliders at most double it; no light of the game's own is that small
+			constexpr float kFollowReach = 4.0f;
+			return (light->GetLightRuntimeData().radius.x < kFollowReach) != (static_cast<float>(a_record.data.radius) < kFollowReach);
+		});
 	}
 
 	namespace
@@ -177,28 +194,26 @@ namespace Plugin
 			}
 			// what the tuned spells wear in the data: each art's strongest row, the one RecordLightFor gives it with every setting on,
 			// whatever the settings at load (a switch or "all lights off" then changes no group's color; CodeRabbit, RELight #27): the
-			// hand lights in the middle of which an automatic light sits, and the color most of the tuned spells of each group wear
-			std::vector<const RE::TESObjectLIGH*>                          tuned;
-			std::map<RE::ActorValue, std::map<std::uint32_t, std::size_t>> byElement;
-			const auto                                                     pack = [](const RE::Color& c) { return (static_cast<std::uint32_t>(c.red) << 16) | (static_cast<std::uint32_t>(c.green) << 8) | c.blue; };
+			// hand lights in the middle of which an automatic light sits, and the color of each resistance group
+			std::vector<const RE::TESObjectLIGH*> tuned;
+			LightKit::GroupColors                 groups;
+			const auto                            pack = [](const RE::Color& c) { return (static_cast<std::uint32_t>(c.red) << 16) | (static_cast<std::uint32_t>(c.green) << 8) | c.blue; };
 			for (const auto& t : gCastingTargets) {
 				if (auto* record = RecordLightOfData(t.model)) {
 					tuned.push_back(record);
-					++byElement[t.effect->data.resistVariable][pack(record->data.color)];
+					if (const auto resist = t.effect->data.resistVariable; resist != RE::ActorValue::kNone) {
+						groups.Add(t.model, static_cast<int>(resist), LightKit::GameFile(t.effect->GetFile(0)), pack(record->data.color));
+					}
 				}
 			}
 			// every resistance group's color, not fire, frost and shock only; a
 			// spell no resistance applies to (healing, wards, utility) is in no group and keeps the game's own light
 			const auto groupColor = [&](RE::ActorValue a_av) -> std::optional<RE::Color> {
-				if (a_av == RE::ActorValue::kNone) {
+				const auto rgb = groups.Of(static_cast<int>(a_av));
+				if (!rgb) {
 					return std::nullopt;
 				}
-				const auto it = byElement.find(a_av);
-				if (it == byElement.end() || it->second.empty()) {
-					return std::nullopt;
-				}
-				const auto best = std::ranges::max_element(it->second, {}, [](const auto& kv) { return kv.second; })->first;
-				return RE::Color(static_cast<std::uint8_t>(best >> 16), static_cast<std::uint8_t>(best >> 8), static_cast<std::uint8_t>(best), 0);
+				return RE::Color(static_cast<std::uint8_t>(*rgb >> 16), static_cast<std::uint8_t>(*rgb >> 8), static_cast<std::uint8_t>(*rgb), 0);
 			};
 			std::size_t own = 0, projectile = 0, art = 0, group = 0, noColor = 0, dark = 0, creature = 0;
 			// a spell only creatures cast is Creatures' to light (the paired drop): it gets no automatic light here

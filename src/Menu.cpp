@@ -62,8 +62,6 @@ namespace Plugin
 		// "Default to ENB Light Settings" sits under the Version heading, greyed where it does nothing: ENB Light not loaded, or
 		// Vanilla, which draws no ENB light
 		constexpr std::string_view kYieldENBId = "IlluminatedYieldENBLight";
-		// the hand shadow style means nothing while her lights cast no shadow
-		constexpr std::string_view kHandShadowsId = "IlluminatedHandShadowStyle";
 		constexpr std::string_view kVersionGroup = "Version";  // lagen.py: the first heading on Lights
 
 		bool YieldUsable() { return ENBLightLoaded() && LightingFound() != Lighting::kVanilla; }
@@ -179,9 +177,7 @@ namespace Plugin
 				ImGuiMCP::PopID();
 				return;
 			}
-			// on Community Shaders with Light Placer its own shadows cast from the hands: Dynamic only, the style cannot change it
-			const bool csStyle = is(kHandShadowsId) && ShadowSystem() && !RecordRoute();
-			const bool greyed = (is(kYieldENBId) && !YieldUsable()) || (is(kHandShadowsId) && (!HandAndStaffShadows() || csStyle));
+			const bool greyed = is(kYieldENBId) && !YieldUsable();
 			ImGuiMCP::BeginDisabled(greyed);
 			if (a_s.isSlider) {
 				// live while it is dragged, on its step, not only once the click is released - SetSetting queues one task however
@@ -208,13 +204,12 @@ namespace Plugin
 						tips.push_back(T(t.c_str()));
 					}
 				}
-				// the style shows what is drawn there (Dynamic), not a saved pick it cannot honor
-				int v = csStyle ? 0 : a_s.value.load();
+				int v = a_s.value.load();
 				if (ChoiceCombo(T(a_s.label.c_str()), v, items, tips)) {
 					SetSetting(a_index, v);
 				}
 				// the choice's own tip when the settings file gives one, else the setting's
-				const auto choice = static_cast<std::size_t>((std::max)(csStyle ? 0 : a_s.value.load(), 0));
+				const auto choice = static_cast<std::size_t>((std::max)(a_s.value.load(), 0));
 				SettingTip(a_s, choice < a_s.tips.size() && !a_s.tips[choice].empty() ? choice : 0);
 			} else {
 				bool on = a_s.value != 0;

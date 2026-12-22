@@ -56,7 +56,17 @@ namespace EnbShaderLightsText
 		std::optional<std::string> value;
 		bool                       first = true;
 		bool                       settings = false;
-		for (std::string line; std::getline(a_ini, line);) {
+		// a line ends at a CR, an LF or both, as CSimpleIni reads it
+		const auto next = [&a_ini](std::string& a_line) {
+			a_line.clear();
+			for (char c = 0; a_ini.get(c); a_line += c) {
+				if (c == '\r' || c == '\n') {
+					return true;
+				}
+			}
+			return !a_line.empty();
+		};
+		for (std::string line; next(line);) {
 			// a UTF-8 mark at the file's start is no part of its first line
 			if (std::exchange(first, false) && line.starts_with("\xEF\xBB\xBF")) {
 				line.erase(0, 3);

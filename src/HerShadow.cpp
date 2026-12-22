@@ -1,6 +1,6 @@
-// HerShadow.cpp - her hand and staff lights cast their shadow through lights of our own (the shared HandMerge.h): Dynamic, a
-// shadow that moves with her arms, or Anchored, one that holds its shape. With Light Placer and a shader mod that gives many lights
-// shadows of their own, that casts them instead, from our Light Placer rows marked Shadow, and only lights side by side are joined.
+// HerShadow.cpp - the light of the player's hands and of what they hold casts one shadow through one torch style shadow light (the
+// shared HandMerge.h), on every lighting. With Light Placer and a shader mod that gives many lights shadows of their own, that casts
+// the other spell lights itself, from our Light Placer rows marked Shadow; the hand and weapon rows are plain there.
 // A glowing weapon's light sits at the middle of the weapon, not in the fist at its grip: Light Placer 5.2.0 places our rows' lights
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 
@@ -203,6 +203,7 @@ namespace Plugin
 	void WatchWeaponGlows()
 	{
 		HandMerge::gBodyGlow = CastGlow;
+		HandMerge::gPlaced = [](const RE::NiLight* a_light) { return a_light->name.c_str() && StrayLights::IsOurs(a_light->name.c_str()); };
 		static GlowSinks sinks;
 		if (auto* actions = SKSE::GetActionEventSource()) {
 			actions->AddEventSink(&sinks);
@@ -232,16 +233,15 @@ namespace Plugin
 			const std::lock_guard lock(gGlowLock);
 			gGlowQueue.clear();
 		}
-		// the shader mod's own shadow system casts the shadows of the lights marked Shadow in our Light Placer files, and the carriers take
-		// only those side by side (both hands, both sprays); the record route has no such rows, so there every light is carried
-		const bool byShaders = ShadowSystem() && !RecordRoute();
 		// after the weapon glows are placed, so a staff's light is carried from its place this frame
 		static constexpr HandMerge::Mod mod{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf };
-		static constexpr HandMerge::Mod joined{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf, .castByShaders = true, .onlyJoined = true };
 		const bool                      off = LightsOff();
-		HandMerge::gAnchored.store(HandShadowsAnchored() && !byShaders, std::memory_order_relaxed);
 		HandMerge::gInverseSquare.store(InverseSquare(), std::memory_order_relaxed);
-		HandMerge::Carry(byShaders ? joined : mod, HandAndStaffShadows() && !off, off ? 0 : SpellShadowKinds());
+		HandMerge::gFlagWords.store(LightLimitFix(), std::memory_order_relaxed);
+		// a shader mod with a shadow system of its own casts the spell lights marked Shadow in our Light Placer files itself, so no spell
+		// carrier of ours stands beside it. The record route has no such rows
+		const bool castThere = ShadowSystem() && !RecordRoute();
+		HandMerge::Carry(mod, HandAndStaffShadows() && !off, off || castThere ? 0 : SpellShadowKinds());
 	}
 
 	void DropHerShadow()

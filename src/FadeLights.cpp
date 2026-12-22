@@ -19,9 +19,10 @@
 // (ReapplyAll, this frame's numbers again - every hand, as a light may be animated in a cell its actor has since left; RELight
 // 2.2's code review) - and each light keeps Glow::Scaled's
 // "what we wrote / what it was" pair, so running twice, or on a light nobody rewrites, never compounds. The Brightness
-// slider scales the same lights just before (the plugin's Brightness pass): each fade and each reach written here is
-// reported to it (Plugin::NoteFadeWrite, Plugin::NoteReachWrite), and it reports a slider change on a steady light back
-// (Rebase), so neither takes the other's write for a new value.
+// slider scales the same lights just before (the plugin's Brightness pass): each fade, reach, cutoff and color written here is
+// reported to it (Plugin::NoteFadeWrite and its kin), and it reports a slider change on a steady light back
+// (Rebase), so neither takes the other's write for a new value. A pass that keeps a light's values for its own asks for
+// a light it first meets whole (GiveBackHeld), or for its fade alone (OwnFadeHeld): this module may have scaled it before.
 //
 // When a light stops being under a tracked hand (weapon put away into the inventory, swapped, charge refilled on an
 // exempt weapon) it is put back as we found it, unless someone else has written it since.
@@ -70,6 +71,13 @@ namespace Fade
 				return touched && Same(a_current, written) ? base : a_current;
 			}
 		};
+
+		// a light's color without the choice of Lights by Item on it: a_now, unless that is the choice's own write. Under gLock
+		[[nodiscard]] RE::NiColor UnderChoice(RE::NiPointLight* a_light, const RE::NiColor& a_now)
+		{
+			const auto worn = Items::WornOn(a_light);
+			return worn && ColorKeep::Same(a_now, worn->choice) ? worn->own : a_now;
+		}
 
 		// the hand's numbers a light's last write was made with (ApplyLight): every value ApplyLight reads off the hand belongs
 		// here, as HoldsOurWrite skips a light only when all of them match
@@ -323,6 +331,11 @@ namespace Fade
 			const auto& t = a_hand.verdict.tuning;
 			const float brightness = a_hand.out.brightness * (a_light == a_hand.shareSkip ? 1.0f : a_hand.share);
 			const float before = data.fade;
+			if (!seen.fade.Written()) {
+				// first met, it may hold an item's Off: its own fade is the one under that 0, and the 0 is taken for a write of ours
+				(void)seen.fade.Apply(Items::UnderOff(a_light, before), 1.0f, gFrame);
+				seen.fade.written = before;
+			}
 			// the frame number: each cell's pass may meet this light again in one frame, which is no quiet frame more
 			data.fade = seen.fade.Apply(before, brightness, gFrame);
 			Plugin::NoteFadeWrite(a_light, before, data.fade);
@@ -350,7 +363,13 @@ namespace Fade
 				Plugin::NoteCutoffWrite(a_light, cutoffBefore, seen.cutoff.written);
 			}
 			if (a_hand.out.cool > 0.0f || seen.color.touched) {
-				data.diffuse = seen.color.Apply(data.diffuse, a_hand.fire, a_hand.out.cool);
+				const RE::NiColor colorBefore = data.diffuse;
+				if (!seen.color.touched) {
+					// no color of this light was kept so far, so a choice put on it was not told here either: the base is the color under it
+					seen.color = ColorKeep{ .base = UnderChoice(a_light, colorBefore), .written = colorBefore, .touched = true };
+				}
+				data.diffuse = seen.color.Apply(colorBefore, a_hand.fire, a_hand.out.cool);
+				Plugin::NoteColorWrite(a_light, colorBefore, data.diffuse);
 			}
 			seen.shownFade = data.fade;  // for LightsNow, which must not read the game's light off the main thread
 			seen.shownRadius = data.radius.x;
@@ -381,7 +400,11 @@ namespace Fade
 				LightKit::Isl::SetCutoff(a_seen.light.get(), a_seen.cutoff.Restore(cutoffBefore), LightKit::Isl::kLowestCutoff, LightKit::Isl::kUnsetCutoff);
 				Plugin::NoteCutoffWrite(a_seen.light.get(), cutoffBefore, LightKit::Isl::Cutoff(a_seen.light.get()));
 			}
-			data.diffuse = a_seen.color.Restore(data.diffuse);
+			if (a_seen.color.touched) {
+				const RE::NiColor colorBefore = data.diffuse;
+				data.diffuse = a_seen.color.Restore(colorBefore);
+				Plugin::NoteColorWrite(a_seen.light.get(), colorBefore, data.diffuse);
+			}
 		}
 
 		void RestoreShader(ShaderSeen& a_seen)
@@ -530,7 +553,7 @@ namespace Fade
 		}
 
 		// the hands' pass sleeps on this (under gLock): no light or glow of ours left to put back, and no hand active but a spell with the
-		// hands down, which has nothing to follow until a draw wakes the pass
+		// hands down, which has nothing to follow until its light is made again (HandLit, AfterCaster: a spell's draw sends no event)
 		[[nodiscard]] bool NothingHeld()
 		{
 			return gLights.empty() && gShaders.empty() && gArt.empty() && std::ranges::none_of(gHands, [](const auto& a_hand) {
@@ -555,11 +578,15 @@ namespace Fade
 		}
 
 		// what can put something of ours in a hand: an equip, a draw, sheathe or cast (SKSE's action events), an actor loading, her cell
-		// changing. Any thread: one flag, the main thread's pass reads the hands
+		// changing, a hand newly lit (a spell's draw sends no action event). Any thread: one flag, the main thread's pass reads the hands
 		std::atomic<bool> gHandsAsleep{ false }, gHandsWake{ false };
 		std::atomic<Who>  gWatched{ Who::kPlayer };   // Whose: another actor's value or leaving wakes the pass only when it follows others
 		std::atomic<bool> gNothingToFollow{ false };  // asleep with nothing held: a value write has no hand to wake it for
 		std::uint32_t     gRestPasses = 0;            // passes in a row with every hand at rest (main thread)
+
+		std::atomic<std::uint32_t> gUpdates{ 0 };  // player updates, asleep or not: what "the update before" means to gLit
+		std::mutex                 gLitLock;       // gLit's alone; nothing else is taken under it
+		Glow::LitCasters           gLit;           // the followed hands' casters lit at their last update (AfterCaster)
 
 		// an actor the pass follows (Whose): only its equip, action, hit or 3D can change a hand the pass reads. A Lights by Item choice reaches any
 		// actor's light, whoever Whose names, and only a wake takes it there. Any thread
@@ -837,7 +864,7 @@ namespace Fade
 		}
 
 		// the share of full another mod holds a hand's casting light at: its dimmer's (LightKit::ForeignDimShare), else 0 when the light's
-		// own value (our last write taken off) is 0 - Baked Goods lights a spell drawn while sneaking at fade 0 with no dimmer. Under gLock
+		// own value (OwnFadeHeld) is 0 - Baked Goods lights a spell drawn while sneaking at fade 0 with no dimmer. Under gLock
 		[[nodiscard]] float CasterShareNow(RE::NiPointLight* a_light)
 		{
 			if (!a_light) {
@@ -846,11 +873,7 @@ namespace Fade
 			if (a_light->controllers) {
 				return LightKit::ForeignDimShare(a_light);
 			}
-			float own = a_light->GetLightRuntimeData().fade;
-			if (const auto it = gLights.find(a_light); it != gLights.end() && it->second.fade.Written() && own == it->second.fade.written) {
-				own = it->second.fade.base;
-			}
-			return own > 0.0f ? 1.0f : 0.0f;
+			return OwnFadeHeld(a_light, a_light->GetLightRuntimeData().fade) > 0.0f ? 1.0f : 0.0f;
 		}
 
 		// the lights under a hand's magic node that the pass does not hold take a_share of their own value; at full they are given
@@ -874,6 +897,13 @@ namespace Fade
 					if (it != gShared.end()) {
 						UnShare(a_light, it->second);
 						gShared.erase(it);
+					}
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				// an item's Off holds it at 0: nothing to share, and that 0 is not its own value. Its entry keeps the base for the Auto
+				if (Items::OffHeld(a_light)) {
+					if (it != gShared.end()) {
+						it->second.frame = gFrame;
 					}
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
@@ -995,29 +1025,36 @@ namespace Fade
 			ApplyNoted(a_actor, h);
 		}
 
-		// a hand's color as its lights are made (before any cooling): the brightest light the pass scaled for that hand this
+		// a hand's color as its lights are made or chosen (before any cooling): the brightest light the pass scaled for that hand this
 		// frame, brought to a top channel of 1 - what Reticle Arcs' bars wear (FadeArcs.cpp). None: no lit light of the hand
 		// found this frame. Main thread, under gLock
 		std::optional<Glow::Rgb> HandColor(std::uint64_t a_key)
 		{
-			const RE::NiColor* best = nullptr;
-			float              most = 0.0f;
+			RE::NiColor best{};
+			float       most = 0.0f;
+			bool        chosen = false;  // the player's own color is shown as chosen
 			for (const auto& [light, seen] : gLights) {
 				if (!light || seen.hand != a_key || seen.frame != gFrame) {
 					continue;
 				}
-				const auto& c = seen.color.touched ? seen.color.base : light->GetLightRuntimeData().diffuse;
-				const float s = std::fabs(seen.shownFade) * (std::max)({ c.red, c.green, c.blue });
+				// Lights by Item writes after this: the color it chose is what the light shows, whatever the pass has just put under it
+				const auto        worn = Items::WornOn(light);
+				const RE::NiColor c = worn ? worn->choice : seen.color.touched ? seen.color.base :
+				                                                                 light->GetLightRuntimeData().diffuse;
+				const float       s = std::fabs(seen.shownFade) * (std::max)({ c.red, c.green, c.blue });
 				if (std::isfinite(s) && s > most) {
 					most = s;
-					best = &c;
+					best = c;
+					chosen = worn.has_value();
 				}
 			}
-			const float top = best ? (std::max)({ best->red, best->green, best->blue }) : 0.0f;
+			const float top = (std::max)({ best.red, best.green, best.blue });
 			if (!(top > 0.02f) || !std::isfinite(top)) {
 				return std::nullopt;
 			}
-			return Glow::Rgb{ best->red / top, best->green / top, best->blue / top };
+			const Glow::Rgb own{ best.red, best.green, best.blue };
+			const auto      shown = chosen ? own : Glow::AsSeen(own);
+			return Glow::Rgb{ shown.r / top, shown.g / top, shown.b / top };
 		}
 
 		// the shout the player has ready: the light its first word's spell wears - an effect's own light, else the light of
@@ -1040,7 +1077,8 @@ namespace Fade
 				if (top <= 5.0f) {
 					return std::nullopt;
 				}
-				return Glow::Rgb{ c.red / top, c.green / top, c.blue / top };
+				const auto shown = Glow::AsSeen({ c.red / 255.0f, c.green / 255.0f, c.blue / 255.0f });
+				return Glow::Rgb{ shown.r * 255.0f / top, shown.g * 255.0f / top, shown.b * 255.0f / top };
 			};
 			for (const auto* effect : spell->effects) {
 				const auto* base = effect ? effect->baseEffect : nullptr;
@@ -1202,6 +1240,13 @@ namespace Fade
 	void WakeHands() noexcept
 	{
 		gHandsWake.store(true, std::memory_order_relaxed);
+	}
+
+	void HandLit(const RE::TESObjectREFR* a_ref) noexcept
+	{
+		if (Followed(a_ref)) {
+			WakeHands();
+		}
 	}
 
 	bool HandsAsleep() noexcept
@@ -1435,7 +1480,8 @@ namespace Fade
 	void UpdateHands(float a_delta)
 	{
 		// asleep: nothing of ours in any hand and nothing to put back, or every hand at rest; only what can change that wakes the pass
-		// (HandWatch, ValueWrites, a setting, a load). A choice of Lights by Item or the fading preview keeps it awake
+		// (HandWatch, ValueWrites, a hand newly lit, a setting, a load). A choice of Lights by Item or the fading preview keeps it awake
+		gUpdates.fetch_add(1, std::memory_order_relaxed);
 		if (gHandsAsleep.load(std::memory_order_relaxed) && !(gHandsWake.load(std::memory_order_relaxed) && gHandsWake.exchange(false, std::memory_order_relaxed)) &&
 			!Items::Holding() && !PreviewState().on) {
 			gActors.clear();  // asleep: nothing is read until a wake, and no actor is held meanwhile
@@ -1583,6 +1629,13 @@ namespace Fade
 		using Source = RE::MagicSystem::CastingSource;
 		if (!a_caster || (a_caster->castingSource != Source::kLeftHand && a_caster->castingSource != Source::kRightHand)) {
 			return;
+		}
+		// a hand newly lit wakes the pass: a spell's draw sends no event, and its light and Light Placer's are both there once the art is on
+		if (const auto* owner = a_caster->GetCasterAsActor(); Followed(owner)) {
+			const std::lock_guard litLock(gLitLock);
+			if (gLit.Anew(a_caster, a_caster->light ? a_caster->light->light.get() : nullptr, a_caster->castingArtData.attachedArt.get(), gUpdates.load(std::memory_order_relaxed))) {
+				WakeHands();
+			}
 		}
 		// another mod's dim on this casting light (Baked Goods): asleep, a dimmer starting wakes the hands (a light with no controller is
 		// one read); a hand the pass does not follow takes the share here. Light Placer has just animated this hand's lights
@@ -1733,22 +1786,58 @@ namespace Fade
 		const RE::NiColor& a_colorAfter)
 	{
 		Plugin::NoteFadeWrite(a_light, a_fadeBefore, a_fadeAfter);
+		if (!ColorKeep::Same(a_colorBefore, a_colorAfter)) {
+			Plugin::NoteColorWrite(a_light, a_colorBefore, a_colorAfter);
+		}
 		const auto it = gLights.find(a_light);
 		if (it == gLights.end()) {
+			// a light another mod's dimmer shares (ShareUnder): our write there moves along, so its base stays the light's own
+			if (const auto shared = gShared.find(a_light); shared != gShared.end() && shared->second.written == a_fadeBefore) {
+				shared->second.written = a_fadeAfter;
+			}
 			return;
 		}
 		auto& seen = it->second;
 		seen.fromKnown = false;  // an item's write: the next pass writes this light again
-		if (seen.fade.touched && seen.fade.written == a_fadeBefore) {
-			seen.fade.written = a_fadeAfter;  // its base stays the light's own: the next pass scales that, not the item's write
+		// its base stays the light's own: the next pass scales that, not the item's write. A value the light's owner wrote since the pass is
+		// read here, as the pass would have: the item's write covers it, and the pass would take that write for it, or keep an old base
+		if (seen.fade.touched && a_fadeBefore != a_fadeAfter) {
+			if (seen.fade.written != a_fadeBefore) {
+				(void)seen.fade.Apply(a_fadeBefore, 1.0f, gFrame);
+			}
+			seen.fade.written = a_fadeAfter;
 			seen.shownFade = a_fadeAfter;
 		}
-		if (seen.color.touched && ColorKeep::Same(seen.color.written, a_colorBefore)) {
+		if (seen.color.touched && !ColorKeep::Same(a_colorBefore, a_colorAfter)) {
+			if (!ColorKeep::Same(seen.color.written, a_colorBefore)) {
+				seen.color.base = a_colorBefore;
+			}
 			seen.color.written = a_colorAfter;
 		}
 	}
 
 	std::unique_lock<std::mutex> Writing() { return std::unique_lock(gLock); }
+
+	float OwnFadeHeld(RE::NiPointLight* a_light, float a_now)
+	{
+		// an item's Off is told to the pass (NoteItemWrite), so its base answers for that 0 too; only a light it never took asks the item
+		const auto it = gLights.find(a_light);
+		return it != gLights.end() && it->second.fade.Written() ? it->second.fade.Restore(a_now) : Items::UnderOff(a_light, a_now);
+	}
+
+	void GiveBackHeld(RE::NiPointLight* a_light)
+	{
+		if (!a_light) {
+			return;
+		}
+		// the choice was written last, so it comes off first
+		Items::GiveBack(a_light);
+		if (const auto it = gLights.find(a_light); it != gLights.end()) {
+			RestoreLight(it->second);
+			// let go, not kept: what the plugin's pass writes next is the new base, even where it happens to equal our last write
+			gLights.erase(it);
+		}
+	}
 
 	void Rebase(RE::NiPointLight* a_light, float a_ratio, float a_now)
 	{
@@ -1758,6 +1847,12 @@ namespace Fade
 
 	void RebaseHeld(RE::NiPointLight* a_light, float a_ratio, float a_now)
 	{
+		Items::RebaseUnder(a_light, a_ratio);
+		// a light at another mod's dimmer's share moved from our own write: its base moves with it, or the share would count twice
+		if (const auto shared = gShared.find(a_light); shared != gShared.end() && shared->second.written * a_ratio == a_now) {
+			shared->second.base *= a_ratio;
+			shared->second.written = a_now;
+		}
 		const auto it = gLights.find(a_light);
 		if (it == gLights.end() || !it->second.fade.touched) {
 			return;
@@ -1788,6 +1883,10 @@ namespace Fade
 		gNotedLights.clear();
 		gShared.clear();  // the old game's lights by address: never read again, so a light made later at one of them starts clean
 		gAnyShared.store(false, std::memory_order_relaxed);
+		{
+			const std::lock_guard litLock(gLitLock);
+			gLit.Clear();  // the old game's casters by address
+		}
 	}
 
 	// a plugin's light for a hand that hangs away from the hand's 3D: the fading pass and Lights by Item take it as the hand's

@@ -15,7 +15,7 @@ namespace EnbShaderLightsChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 8;
+	inline constexpr int kCount = 9;
 
 #define ENBL_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -46,6 +46,8 @@ namespace EnbShaderLightsChecks
 				   valid("[Settings]\nValid Actors = 2147483647\n") == most);
 		// a name with the space dropped is another key
 		ENBL_CHECK(valid("[Settings]\nValidActors = 2\n") == 0);
+		// every line end CSimpleIni takes, and a last line with none
+		ENBL_CHECK(valid("[Settings]\rValid Actors=2\r") == 2 && valid("[Settings]\r\nValid Actors=1\r\n") == 1 && valid("[Settings]\nValid Actors=2") == 2);
 		// its own shader test
 		ENBL_CHECK(TakesShader(false, 40.0f) && !TakesShader(true, 40.0f) && !TakesShader(false, 0.0f));
 		// its light models, any case and slash, from the model root with or without the meshes folder; not another model, not its folder deeper

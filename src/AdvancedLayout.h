@@ -57,7 +57,7 @@ namespace AdvancedLayout
 		{ "Damage Bonus", "The damage bonus Heat and Surge give spells." },
 		{ "Hand and Hit Lights", "How the hand lights grow and how bright a hit's afterglow is." },
 		{ "Spell Growth", "How much spells grow with the Surge bar and act wild when hot." },
-		{ "Scorch and Frost Marks", "The marks Overheating fire and frost spells leave on the ground." },
+		{ "Scorch, Frost and Shock Marks", "The marks Overheating fire, frost and shock spells leave on the ground." },
 		{ "Performance Preset", "Which effects the menu's Performance visual preset turns off: 1 off." },
 	} };
 

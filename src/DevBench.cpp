@@ -16,6 +16,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "HandMerge.h"
+#include "HandRedress.h"
 
 #include "DevBenchGlue.h"
 
@@ -38,7 +39,11 @@ namespace Plugin
 			R"json({"description":"Illuminated - every setting's value, and every light copy (id, its own form id in hex, base light, flicker, the fade, radius and cutoff it holds now and the ones it was made with). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
 
 		constexpr const char* kTool =
-			R"json({"description":"Illuminated (spell, weapon and effect lights on Vanilla, ENB or Community Shaders, with an SKSE menu): change its settings. action=setting sets one setting by its id or INI key to a whole number exactly as the menu does (applied at the next frame, saved with the change unless the settings file could not be read - the reply says which) and replies with the value it now holds; action=settings lists every setting with its id, INI key, value, range and menu page; action=item sets one spell's or weapon's Lights by Item choice (form, choice = auto, off or r,g,b) as the page does; action=lights lists every light hung on the player (its place from her root, fade, radius x / y / size, diffuse, culled, the two words Community Shaders reads: flags and cutoff), read only; action=menupage value=<page index, -1 closes> draws one menu page in a window of its own for a test (never saved); action=settingspopup value=<n> opens the Settings popup of the n-th switch with one on that test page (never saved). Read the lights with inspect kind=illuminated.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["setting","settings","item","lights","menupage","settingspopup"]},"key":{"type":"string","description":"setting: a setting id or INI key (action=settings lists them)"},"value":{"type":"number","description":"setting: a whole number (a switch 0/1, a choice's index, a slider's percent)"},"form":{"type":"string","description":"item: the spell's or weapon's form id, e.g. 0x0002B96B"},"choice":{"type":"string","description":"item: auto, off, or a color r,g,b (0-255 each)"}},"required":["action"]}})json";
+			R"json({"description":"Illuminated (spell, weapon and effect lights on Vanilla, ENB or Community Shaders, with an SKSE menu): change its settings. action=setting sets one setting by its id or INI key to a whole number exactly as the menu does (applied at the next frame, saved with the change unless the settings file could not be read - the reply says which) and replies with the value it now holds; action=settings lists every setting with its id, INI key, value, range and menu page; action=item sets one spell's or weapon's Lights by Item choice (form, choice = auto, off or r,g,b) as the page does; action=lights lists every light hung on the player (its place from her root, fade, radius x / y / size, diffuse, culled, the two words Community Shaders reads: flags and cutoff), read only; action=menupage value=<page index, -1 closes> draws one menu page in a window of its own for a test (never saved); action=settingspopup value=<n> opens the Settings popup of the n-th switch with one on that test page (never saved). Read the lights with inspect kind=illuminated.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["setting","settings","item","lights","menupage","settingspopup")json"
+#ifdef FADE_DEBUG_PAGE
+			R"json(,"shadowplace")json"
+#endif
+			R"json(]},"key":{"type":"string","description":"setting: a setting id or INI key (action=settings lists them)"},"value":{"type":"number","description":"setting: a whole number (a switch 0/1, a choice's index, a slider's percent)"},"form":{"type":"string","description":"item: the spell's or weapon's form id, e.g. 0x0002B96B"},"choice":{"type":"string","description":"item: auto, off, or a color r,g,b (0-255 each)"}},"required":["action"]}})json";
 
 		constexpr const char* kMenu =
 			R"json({"description":"Illuminated - set=setting key=<setting id or INI key> value=<whole number> changes a setting exactly as the menu does: applied at the next frame, saved with the change unless the settings file could not be read - the reply says which. The same as the illuminated.control tool.","inputSchema":{"type":"object","properties":{"set":{"type":"string"},"key":{"type":"string"},"value":{"type":"number"}}}})json";
@@ -53,6 +58,7 @@ namespace Plugin
 			out["lighting"] = json::parse(LightingReport());
 			out["records"] = json::parse(RecordReport());                                             // the game's own light records, lit without Light Placer
 			out["groundLights"] = { { "now", GroundLightCount() }, { "made", GroundLightsMade() } };  // GroundLights.cpp
+			out["handsReadiedAgain"] = HandRedress::gDone.load(std::memory_order_relaxed);
 			out["copies"] = json::array();
 			for (const auto& c : LightCopies()) {
 				if (c.form) {
@@ -77,7 +83,7 @@ namespace Plugin
 				{ "lastShift", step.lastShift.load(std::memory_order_relaxed) }, { "worstShift", step.worstShift.load(std::memory_order_relaxed) },
 				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
 				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
-				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "armsFolded", step.folds.load(std::memory_order_relaxed) },
+				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) },
 				{ "leftLit", step.leftLit.load(std::memory_order_relaxed) },
 				{ "bodiesCut", ShadowCut::gCuts.load(std::memory_order_relaxed) },
 				{ "lastRoots", ShadowCut::gLastRoots.load(std::memory_order_relaxed) } };
@@ -175,6 +181,28 @@ namespace Plugin
 				}
 				return json{ { "ok", true }, { "button", n }, { "note", "opens on the test window's next frame" } };
 			}
+#ifdef FADE_DEBUG_PAGE
+			if (action == "shadowplace") {
+				// the testing DLL only: the held shadow light moved live, to compare places (key: ahead, height or sneak)
+				const auto what = Lower(DevBenchGlue::Text(a_args, "key"));
+				const auto v = DevBenchGlue::Number(a_args, "value");
+				if (what == "bothsides" && v) {
+					HandMerge::Detail::gBothSides.store(*v != 0.0);
+					return json{ { "ok", true }, { "bothSides", *v != 0.0 }, { "markedLast", HandMerge::Detail::gMarkedLast.load() } };
+				}
+				if (what == "markdark" && v) {
+					HandMerge::gMarkDark.store(*v != 0.0);
+					return json{ { "ok", true }, { "markDark", *v != 0.0 }, { "flagWords", HandMerge::gFlagWords.load() } };
+				}
+				auto* const place = what == "ahead" ? &HandMerge::Detail::gAhead : what == "height" ? &HandMerge::Detail::gHeight :
+				                                                               what == "sneak"      ? &HandMerge::Detail::gSneakHeight :
+				                                                                                      nullptr;
+				if (place && v && std::isfinite(*v)) {
+					place->store(static_cast<float>(std::clamp(*v, 1.0, 200.0)));
+				}
+				return json{ { "ok", place != nullptr }, { "ahead", HandMerge::Detail::gAhead.load() }, { "height", HandMerge::Detail::gHeight.load() }, { "sneak", HandMerge::Detail::gSneakHeight.load() }, { "standsAhead", HandMerge::Detail::gStand.y }, { "standsHigh", HandMerge::Detail::gStand.z } };
+			}
+#endif
 			if (action != "setting") {
 				return DevBenchGlue::Refusal("unknown action '" + action + "'", json::array({ "setting", "settings", "item", "lights", "menupage", "settingspopup" }));
 			}

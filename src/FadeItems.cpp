@@ -27,6 +27,7 @@
 #include "LightKit.h"
 #include "Po3Tweaks.h"
 #include "SettingsFile.h"
+#include "StrangeRunes.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #	define WIN32_LEAN_AND_MEAN
@@ -464,24 +465,23 @@ namespace Fade::Items
 			NoteItemWrite(a_light, fadeBefore, d.fade, colorBefore, d.diffuse);
 		}
 
+		// Strange Runes' runes on the player, read once a frame with its switch on: a hand with a rune is the rune's to light
+		StrangeRunes::OnPlayer gRunes;
+		constexpr int          kRuneLooks = 120;  // the frames a rune's light gets to come before the pass may rest without it
+		int                    gRuneLooks{ 0 };
+		std::atomic<bool>      gRuneWait{ false };
+
 		void TouchUnder(RE::NiAVObject* a_root, const Choice& a_choice)
 		{
 			if (!a_root) {
 				return;
 			}
 			RE::BSVisit::TraverseScenegraphLights(a_root, [&](RE::NiPointLight* a_light) {
-				Touch(a_light, a_choice);
+				if (gRunes.count == 0 || !gRunes.Made(a_light)) {
+					Touch(a_light, a_choice);
+				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
-		}
-
-		// the game's own files and the Creation Club's: every mod masters them, so a master link through one says nothing
-		[[nodiscard]] bool GameFile(const RE::TESFile* a_file)
-		{
-			constexpr std::array<std::string_view, 5> kGame{ "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
-			const std::string_view                    name = a_file->GetFilename();
-			const auto                                same = [name](std::string_view a_name) { return a_name.size() == name.size() && _strnicmp(a_name.data(), name.data(), a_name.size()) == 0; };
-			return std::ranges::any_of(kGame, same) || (name.size() > 2 && _strnicmp(name.data(), "cc", 2) == 0);
 		}
 
 		[[nodiscard]] bool Masters(const RE::TESFile* a_file, const RE::TESFile* a_master)
@@ -503,7 +503,8 @@ namespace Fade::Items
 			if (a_spell == a_shield) {
 				return true;
 			}
-			return !GameFile(a_spell) && !GameFile(a_shield) && (Masters(a_spell, a_shield) || Masters(a_shield, a_spell));
+			// every mod masters the game's files, so a master link through one says nothing
+			return !LightKit::GameFile(a_spell) && !LightKit::GameFile(a_shield) && (Masters(a_spell, a_shield) || Masters(a_shield, a_spell));
 		}
 
 		// the row an effect of a weapon's enchantment answers to, 0 for none
@@ -585,10 +586,12 @@ namespace Fade::Items
 				if (!picked && gEnchantChosen && form && form->Is(RE::FormType::Weapon)) {
 					picked = EnchantChoice(HeldEnchantment(a_actor, left));  // no choice of its own: its enchantment's
 				}
-				if (!picked) {
+				const bool rune = player && gRunes.Lit(left) && form && form->As<RE::SpellItem>();
+				if (!picked && !rune) {
 					continue;
 				}
-				const auto& choice = *picked;
+				Choice choice = picked ? *picked : Choice{};
+				choice.off = choice.off || rune;
 				// the hand's magic nodes and casting light: a spell's lights - and a staff's in use (FadeSpells.cpp)
 				const auto magicHand = [&]() {
 					RE::NiAVObject*   nodes[2]{};
@@ -869,9 +872,12 @@ namespace Fade::Items
 			}
 		}
 		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (!gApplied.empty()) {
+		gRunes = StrangeRunes::Now(player);
+		gRuneLooks = gRunes.waiting ? (std::min)(gRuneLooks + 1, kRuneLooks) : 0;
+		gRuneWait.store(gRunes.waiting && gRuneLooks < kRuneLooks, std::memory_order_relaxed);
+		if (!gApplied.empty() || gRunes.hands != StrangeRunes::kNoHand) {
 			VisitActor(player);
-			if (auto* lists = RE::ProcessLists::GetSingleton()) {
+			if (auto* lists = gApplied.empty() ? nullptr : RE::ProcessLists::GetSingleton()) {
 				for (auto& handle : lists->highActorHandles) {
 					if (auto actor = handle.get(); actor && actor.get() != player) {
 						VisitActor(actor.get());
@@ -964,8 +970,59 @@ namespace Fade::Items
 
 	bool Holding() noexcept
 	{
-		// a changed choice too: the pass applies it, and saves it once it settles
-		return gHolding.load(std::memory_order_relaxed) || gDirty.load(std::memory_order_acquire);
+		// a changed choice too: the pass applies it, and saves it once it settles; and a rune whose light is still to come
+		return gHolding.load(std::memory_order_relaxed) || gDirty.load(std::memory_order_acquire) || gRuneWait.load(std::memory_order_relaxed);
+	}
+
+	std::optional<Worn> WornOn(RE::NiPointLight* a_light)
+	{
+		const auto it = gHeld.find(a_light);
+		if (it == gHeld.end() || !it->second.colored) {
+			return std::nullopt;
+		}
+		return Worn{ it->second.ownColor, it->second.wroteColor };
+	}
+
+	float UnderOff(RE::NiPointLight* a_light, float a_now)
+	{
+		const auto it = gHeld.find(a_light);
+		return it != gHeld.end() && it->second.faded && a_now == it->second.wroteFade ? it->second.ownFade : a_now;
+	}
+
+	bool OffHeld(RE::NiPointLight* a_light)
+	{
+		const auto it = gHeld.find(a_light);
+		return it != gHeld.end() && it->second.faded && a_light->GetLightRuntimeData().fade == it->second.wroteFade;
+	}
+
+	void RebaseUnder(RE::NiPointLight* a_light, float a_ratio)
+	{
+		if (const auto it = gHeld.find(a_light); it != gHeld.end() && it->second.faded) {
+			it->second.ownFade *= a_ratio;
+		}
+	}
+
+	void GiveBack(RE::NiPointLight* a_light)
+	{
+		const auto it = gHeld.find(a_light);
+		if (it == gHeld.end()) {
+			return;
+		}
+		// the color stays noted, so the gems keep it this frame, and Touch reads the light's own anew when it puts the choice on again
+		auto&             h = it->second;
+		const auto        turn = LightKit::Turn();
+		auto&             d = a_light->GetLightRuntimeData();
+		const float       fadeBefore = d.fade;
+		const RE::NiColor colorBefore = d.diffuse;
+		if (h.faded && d.fade == h.wroteFade) {
+			d.fade = h.ownFade;
+		}
+		// the Off does not: a 0 the light's owner writes before Touch comes would read as the Off's (UnderOff)
+		h.faded = false;
+		if (h.colored && d.diffuse.red == h.wroteColor.red && d.diffuse.green == h.wroteColor.green && d.diffuse.blue == h.wroteColor.blue) {
+			d.diffuse = h.ownColor;
+		}
+		NoteItemWrite(a_light, fadeBefore, d.fade, colorBefore, d.diffuse);
 	}
 
 	std::optional<RE::NiColor> ChoiceColor(RE::FormID a_id)

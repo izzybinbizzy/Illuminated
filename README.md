@@ -7,11 +7,11 @@ The plugin of Illuminated - Spell Lighting NG; it ships with the mod and is requ
 ## What it does
 - Lights spells, enchanted weapons, staves, projectiles, explosions and hazards in each spell's own color. The lighting
   (Community Shaders, ENB or Vanilla) is detected automatically - nothing to pick.
-- **With Light Placer 5.1.0 or newer** (Community Shaders): Light Placer hangs the lights on the effect models; the plugin takes the
+- **With Light Placer 5.2.0 or newer** (Community Shaders): Light Placer hangs the lights on the effect models; the plugin takes the
   game's own magic lights off where the mod provides one, so nothing is lit twice.
 - **Without Light Placer**: lights through the game's own light records, with a ground light at the caster's feet.
 - **Sprays, streams and bolts**: each keeps its own light record and wears a row of small lights along it.
-- Fading, Dynamic Lighting, a light budget for big fights, Lights by Item, presets, Brightness and Reach, the charge
+- Fading, Dynamic Lighting, a light budget for big fights, Choose Your Own Color, presets, Brightness and Reach, the charge
   gems, VAER Reborn's swirls kept, and wards when Dynamic Wards is not installed.
 - The stream lights, the draw events and the flicker's keyframe maths follow [ReLight](https://github.com/TrumanGIT/ReLight)
   by Truman; the effect and update hooks follow [Light Placer](https://github.com/powerof3/LightPlacer) by powerof3 (both
@@ -20,7 +20,8 @@ The plugin of Illuminated - Spell Lighting NG; it ships with the mod and is requ
   an enchanted weapon's charge are offered to it as add-on bars (its published interface only); no reticle of its own.
 
 ## Requires
-SKSE, Address Library for SKSE Plugins and SKSE Menu Framework (the settings page and the HUD). Reticle Arcs is optional.
+SKSE, Address Library for SKSE Plugins, powerofthree's Tweaks and SKSE Menu Framework (the settings page and the HUD).
+Reticle Arcs is optional.
 
 ## Settings
 SKSE Menu Framework > Illuminated; every menu setting is live. Values the menu does not show are in

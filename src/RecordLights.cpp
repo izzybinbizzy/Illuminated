@@ -33,6 +33,7 @@
 // The lights are made once, at data load, and never reach a save: magic effects, projectiles, explosions and hazards
 // are base records the game does not write to a save, and they point at these lights only in memory.
 
+#include "FireColors.h"
 #include "Plugin.h"
 
 #include <atomic>
@@ -42,10 +43,6 @@ namespace Plugin
 {
 	namespace
 	{
-		// Community Shaders' Linear falloff flag on a light record; without it a row Light Placer draws Linear came out
-		// about twice as bright on the floor here
-		constexpr std::uint32_t kRecordLinear = 1u << 15;
-
 		// a flicker row's keys, played on the record light's live lights (the hands)
 		struct Flicker
 		{
@@ -328,10 +325,11 @@ namespace Plugin
 					// a fade controller's steady share of the fade the copy was made with
 					const float share = row.controller && row.meanFade > 0.0f && copy.fade > 0.0f ? row.meanFade / copy.fade : 1.0f;
 					const bool  flickers = row.controller && !row.flash && row.keys.size() > 1 && row.meanFade > 0.0f;
-					// size and Linear count only on the inverse-square records that take them
+					// size counts only on the inverse-square records that take it, Linear on every record Light Limit Fix reads
 					const bool isl = InverseSquare() && copy.startCutoff > 0.0f;
+					const bool linear = row.linear && LightLimitFix();
 					const auto key = std::format("{}|{}|{},{},{}|{}|{}|{:.3f}|{:.4f}|{}", copy.id, row.hasColor, row.r, row.g, row.b,
-						row.portalStrict, isl && row.linear, isl ? row.size : 0.0f, share, flickers ? KeysOf(row) : std::string());
+						row.portalStrict, linear, isl ? row.size : 0.0f, share, flickers ? KeysOf(row) : std::string());
 					auto [slot, isNew] = made.try_emplace(key, added.size());
 					if (isNew) {
 						auto* light = CopyLight(copy.form);
@@ -350,11 +348,12 @@ namespace Plugin
 						if (row.portalStrict) {
 							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | kRecordPortalStrict);
 						}
+						// the row's own Linear, not the one of the light it is copied from
+						light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>((light->data.flags.underlying() & ~LightKit::kRecordLinear) | (linear ? LightKit::kRecordLinear : 0u));
 						if (isl) {
 							// Community Shaders reads an inverse-square record's falloff as its cutoff (the sliders write it there,
 							// LightCopies.cpp) and its field of view as its size (Light Placer's GetSize)
-							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordInverseSquare |
-																				 (row.linear ? kRecordLinear : 0u));
+							light->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(light->data.flags.underlying() | LightKit::kRecordInverseSquare);
 							// the row's own size, as Light Placer reads it: the record's 1.414 drew a size-2 row's pool ~2x as bright
 							light->data.fov = row.size > 0.0f ? LightKit::LightPlacerSize(row.size) : LightKit::LightPlacerSize(light->data.fov);
 						}
@@ -435,7 +434,12 @@ namespace Plugin
 
 	RE::Color VanillaLook(RE::Color a_color)
 	{
-		if (LightingFound() == Lighting::kVanilla) {
+		const auto lighting = LightingFound();
+		if (lighting == Lighting::kVanilla || lighting == Lighting::kEnb) {
+			const auto shown = FireColors::OnScreen({ a_color.red, a_color.green, a_color.blue });
+			a_color = { shown.r, shown.g, shown.b, a_color.alpha };
+		}
+		if (lighting == Lighting::kVanilla) {
 			Deepen(a_color, gVanillaSaturation.load(std::memory_order_relaxed));
 		}
 		return a_color;
@@ -603,18 +607,21 @@ namespace Plugin
 			const RE::BSLight* holder{ nullptr };
 			const RE::NiLight* light{ nullptr };
 			bool               dark{ false };
+			double             seen{ 0.0 };  // FlickerClock at its caster's last update
 		};
 		static std::unordered_map<const RE::ActorMagicCaster*, Birth> births;  // under the turn
-		// only the lit verdicts are let go when the list is full: a dark one is the state itself, and judged again from our own
-		// write of 0 it would read the same, while a lit one judged again reads the light as it stands
+		// only the lit verdicts of casters gone a while are let go when the list is full: one judged again reads the light as it
+		// stands, and a light the hand budget or an item's Off holds at 0 would read as born dark
+		const double now = FlickerClock();
 		if (births.size() > 512) {
-			std::erase_if(births, [](const auto& a_entry) { return !a_entry.second.dark; });
+			std::erase_if(births, [now](const auto& a_entry) { return !a_entry.second.dark && now - a_entry.second.seen > kDressedGone; });
 		}
 		auto&       birth = births[a_caster];
 		const auto* holder = a_caster->light.get();
 		if (birth.holder != holder || birth.light != light) {
 			birth = { holder, light, !light->controllers && !(data.fade > 0.0f) };
 		}
+		birth.seen = now;
 		if (light->controllers) {
 			birth.dark = false;
 		}
