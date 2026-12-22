@@ -457,10 +457,15 @@ namespace LightKit
 			const RE::BSLight* light{ nullptr };  // compared only
 			RE::NiPoint3       at{};
 		};
-		inline std::vector<Filed>    gFiled;
-		inline std::atomic<bool>     gAny{ false };
 		inline constexpr std::size_t kMost = 256;  // past it the oldest goes: one that left the scene by another road is never let go of here
-		inline constexpr float       kStep = 64.0f;
+		// its whole room is taken as the DLL loads: a push that throws would lose a light the scene already holds
+		inline std::vector<Filed> gFiled = [] {
+			std::vector<Filed> room;
+			room.reserve(kMost);
+			return room;
+		}();
+		inline std::atomic<bool> gAny{ false };
+		inline constexpr float   kStep = 64.0f;
 
 		inline void Forget(const RE::BSLight* a_light)
 		{

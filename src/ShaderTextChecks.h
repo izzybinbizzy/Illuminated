@@ -16,7 +16,7 @@ namespace ShaderTextChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 74;
+	inline constexpr int kCount = 75;
 
 #define SHADERTEXT_CHECK(...) a_check((__VA_ARGS__), #__VA_ARGS__, __LINE__)
 

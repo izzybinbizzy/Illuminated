@@ -219,6 +219,9 @@ namespace Plugin
 	void               OfferToDevBench();                                                                // DevBench.cpp: the settings and the light copies, for a test bench
 	void               RefreshLights();                                                                  // EffectLights.cpp: the sliders and passes 1, 2 and 6 again, for the settings as they are now
 
+	// LightCopies.cpp: the fading module or an item's choice colored this light (nothing to do here)
+	void NoteColorWrite(const RE::NiPointLight* a_light, const RE::NiColor& a_before, const RE::NiColor& a_after);
+
 	// ------------------------------------------------------------------ Configs.cpp: each config light, for the game's own light records
 	struct ConfigLight
 	{

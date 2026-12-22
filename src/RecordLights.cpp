@@ -605,18 +605,21 @@ namespace Plugin
 			const RE::BSLight* holder{ nullptr };
 			const RE::NiLight* light{ nullptr };
 			bool               dark{ false };
+			double             seen{ 0.0 };  // FlickerClock at its caster's last update
 		};
 		static std::unordered_map<const RE::ActorMagicCaster*, Birth> births;  // under the turn
-		// only the lit verdicts are let go when the list is full: a dark one is the state itself, and judged again from our own
-		// write of 0 it would read the same, while a lit one judged again reads the light as it stands
+		// only the lit verdicts of casters gone a while are let go when the list is full: one judged again reads the light as it
+		// stands, and a light the hand budget or an item's Off holds at 0 would read as born dark
+		const double now = FlickerClock();
 		if (births.size() > 512) {
-			std::erase_if(births, [](const auto& a_entry) { return !a_entry.second.dark; });
+			std::erase_if(births, [now](const auto& a_entry) { return !a_entry.second.dark && now - a_entry.second.seen > kDressedGone; });
 		}
 		auto&       birth = births[a_caster];
 		const auto* holder = a_caster->light.get();
 		if (birth.holder != holder || birth.light != light) {
 			birth = { holder, light, !light->controllers && !(data.fade > 0.0f) };
 		}
+		birth.seen = now;
 		if (light->controllers) {
 			birth.dark = false;
 		}

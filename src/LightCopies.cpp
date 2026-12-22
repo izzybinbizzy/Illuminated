@@ -46,7 +46,8 @@
 // Placer: the fading module reports every fade it writes (NoteFadeWrite - taken only when it started from a value this
 // pass had scaled, or a light never scaled yet would look done), and a slider change tells it how far a
 // steady light moved (Fade::Rebase). Lock order is always the fading module's lock, then gFlickerLock - never the
-// other way round (Frame and DressVibrantBlade take Fade::Writing before gFlickerLock and tell it by Fade::RebaseHeld).
+// other way round (Frame and DressVibrantBlade take Fade::Writing before gFlickerLock and tell it by Fade::RebaseHeld;
+// ApplyHandBudget takes it before gBudgetLock and asks for a light's own fade by Fade::OwnFadeHeld).
 
 #include "Plugin.h"
 #include "Fade.h"
@@ -100,7 +101,13 @@ namespace Plugin
 		}
 		std::mutex                                     gBudgetLock;
 		std::unordered_map<std::uint64_t, PutOutLight> gPutOut;
-		std::unordered_map<std::uint64_t, PutOutLight> gPutOutParked;  // the old world's, while a save loads (ParkHandBudget)
+		std::unordered_map<std::uint64_t, PutOutLight> gPutOutParked;        // the old world's, while a save loads (ParkHandBudget)
+		std::atomic<bool>                              gAnyPutOut{ false };  // gPutOut holds a light: the caster hook reads it without the lock
+
+		void NotePutOut()  // under gBudgetLock, after every change of gPutOut
+		{
+			gAnyPutOut.store(!gPutOut.empty(), std::memory_order_relaxed);
+		}
 
 		// the light budget: a hand light the Hand lights for choice leaves out is put out after the game wrote it this frame.
 		// only WITHOUT Light Placer (the record route), as its hover text says - with Light Placer the
@@ -108,7 +115,8 @@ namespace Plugin
 		void ApplyHandBudget(RE::ActorMagicCaster* a_caster)
 		{
 			const int budget = gHandBudget.load(std::memory_order_relaxed);
-			if (budget == 0 || !a_caster || !RecordRoute()) {
+			// everyone: only the lights put out before the choice moved are left to give back
+			if ((budget == 0 && !gAnyPutOut.load(std::memory_order_relaxed)) || !a_caster || !RecordRoute()) {
 				return;
 			}
 			auto* actor = a_caster->GetCasterAsActor();
@@ -116,7 +124,7 @@ namespace Plugin
 			if (!actor || !light || actor->IsPlayerRef()) {
 				return;
 			}
-			bool keep = false;
+			bool keep = budget == 0;
 			if (budget == 1) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const float nearby = gNearby.load(std::memory_order_relaxed);
@@ -124,13 +132,19 @@ namespace Plugin
 			} else if (budget == 2) {
 				keep = actor->IsPlayerTeammate();
 			}
-			const auto       key = BudgetKey(actor->GetFormID(), a_caster->GetCastingSource());
-			const auto       turn = LightKit::Turn();  // before gBudgetLock (LightKit.h's order)
+			const auto key = BudgetKey(actor->GetFormID(), a_caster->GetCastingSource());
+			// the fading lock, the turn, then gBudgetLock (LightKit.h's order); the first only to put a light out, which asks for its own fade
+			std::unique_lock<std::mutex> fading;
+			if (!keep) {
+				fading = Fade::Writing();
+			}
+			const auto       turn = LightKit::Turn();
 			auto&            fade = light->GetLightRuntimeData().fade;
 			std::scoped_lock lock{ gBudgetLock };
 			if (!keep) {
 				if (fade > 0.0f) {
-					gPutOut[key] = { light, fade };  // what the game or RecordFlicker wrote this frame
+					// what the game or RecordFlicker gave it, never the fade the fading module scaled it to: given back, that would be scaled again
+					gPutOut[key] = { light, Fade::OwnFadeHeld(netimmerse_cast<RE::NiPointLight*>(light), fade) };
 				}
 				fade = 0.0f;
 			} else if (const auto it = gPutOut.find(key); it != gPutOut.end()) {
@@ -140,6 +154,7 @@ namespace Plugin
 				}
 				gPutOut.erase(it);
 			}
+			NotePutOut();
 		}
 
 		// what a lit light of a config's copy needs, by the copy's editor ID. Written at data load and on the main thread.
@@ -1398,6 +1413,7 @@ namespace Plugin
 		std::scoped_lock lock{ gBudgetLock };
 		gPutOut.clear();
 		gPutOutParked.clear();
+		NotePutOut();
 	}
 
 	// while a save loads the list waits aside until the load is known - a failed one gets it back (a far caster's light comes back
@@ -1407,6 +1423,7 @@ namespace Plugin
 		std::scoped_lock lock{ gBudgetLock };
 		gPutOutParked = std::move(gPutOut);
 		gPutOut.clear();
+		NotePutOut();
 	}
 
 	void UnparkHandBudget()
@@ -1414,6 +1431,7 @@ namespace Plugin
 		std::scoped_lock lock{ gBudgetLock };
 		gPutOut = std::move(gPutOutParked);
 		gPutOutParked.clear();
+		NotePutOut();
 	}
 
 	// a body left: a caster no longer in the world keeps no fade on the list (its next light is the game's anew), so the list holds
@@ -1425,6 +1443,7 @@ namespace Plugin
 			const auto* actor = RE::TESForm::LookupByID<RE::Actor>(static_cast<RE::FormID>(a_entry.first >> 8));
 			return !actor || !actor->Is3DLoaded();
 		});
+		NotePutOut();
 	}
 
 	// the configs name their base lights by editor ID, found in the game's own table: powerofthree's Tweaks (required) fills it
@@ -1518,6 +1537,8 @@ namespace Plugin
 	// scene, so there is nothing to note
 	void NoteReachWrite(const RE::NiPointLight*, float, float) {}
 	void NoteCutoffWrite(const RE::NiPointLight*, float, float) {}  // no pass here takes a cutoff it did not write for its base
+	// nor a color: what colors a hand's light here writes its record's or its pick's outright and keeps none it read (ArtLights.cpp, RecordLights.cpp, Wards.cpp)
+	void NoteColorWrite(const RE::NiPointLight*, const RE::NiColor&, const RE::NiColor&) {}
 
 	bool FlickerOn()
 	{

@@ -982,6 +982,57 @@ namespace Fade::Items
 		return gHolding.load(std::memory_order_relaxed) || gDirty.load(std::memory_order_acquire) || gRuneWait.load(std::memory_order_relaxed);
 	}
 
+	std::optional<Worn> WornOn(RE::NiPointLight* a_light)
+	{
+		const auto it = gHeld.find(a_light);
+		if (it == gHeld.end() || !it->second.colored) {
+			return std::nullopt;
+		}
+		return Worn{ it->second.ownColor, it->second.wroteColor };
+	}
+
+	float UnderOff(RE::NiPointLight* a_light, float a_now)
+	{
+		const auto it = gHeld.find(a_light);
+		return it != gHeld.end() && it->second.faded && a_now == it->second.wroteFade ? it->second.ownFade : a_now;
+	}
+
+	bool OffHeld(RE::NiPointLight* a_light)
+	{
+		const auto it = gHeld.find(a_light);
+		return it != gHeld.end() && it->second.faded && a_light->GetLightRuntimeData().fade == it->second.wroteFade;
+	}
+
+	void RebaseUnder(RE::NiPointLight* a_light, float a_ratio)
+	{
+		if (const auto it = gHeld.find(a_light); it != gHeld.end() && it->second.faded) {
+			it->second.ownFade *= a_ratio;
+		}
+	}
+
+	void GiveBack(RE::NiPointLight* a_light)
+	{
+		const auto it = gHeld.find(a_light);
+		if (it == gHeld.end()) {
+			return;
+		}
+		// the color stays noted, so the gems keep it this frame, and Touch reads the light's own anew when it puts the choice on again
+		auto&             h = it->second;
+		const auto        turn = LightKit::Turn();
+		auto&             d = a_light->GetLightRuntimeData();
+		const float       fadeBefore = d.fade;
+		const RE::NiColor colorBefore = d.diffuse;
+		if (h.faded && d.fade == h.wroteFade) {
+			d.fade = h.ownFade;
+		}
+		// the Off does not: a 0 the light's owner writes before Touch comes would read as the Off's (UnderOff)
+		h.faded = false;
+		if (h.colored && d.diffuse.red == h.wroteColor.red && d.diffuse.green == h.wroteColor.green && d.diffuse.blue == h.wroteColor.blue) {
+			d.diffuse = h.ownColor;
+		}
+		NoteItemWrite(a_light, fadeBefore, d.fade, colorBefore, d.diffuse);
+	}
+
 	std::optional<RE::NiColor> ChoiceColor(RE::FormID a_id)
 	{
 		const auto it = gApplied.find(a_id);

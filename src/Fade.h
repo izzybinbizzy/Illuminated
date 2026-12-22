@@ -149,10 +149,15 @@ namespace Fade
 	void ReapplyAll();                                                   // after a cell's light animation: this frame's numbers again, every hand's
 	void Rebase(RE::NiPointLight* a_light, float a_ratio, float a_now);  // the plugin's Brightness moved a steady light
 	// the fading lock, for a pass that writes lights and rebases them in one step, so no hand pass reads a light in between. Taken
-	// before a LightKit::Turn (LightKit.h's order); RebaseHeld only while it is held
+	// before a LightKit::Turn (LightKit.h's order); RebaseHeld, OwnFadeHeld and GiveBackHeld only while it is held
 	[[nodiscard]] std::unique_lock<std::mutex> Writing();
 	void                                       RebaseHeld(RE::NiPointLight* a_light, float a_ratio, float a_now);
-	void                                       ReleaseAll();  // every light back as we found it
+	// a light's fade as its owner left it: a_now, what it holds, unless that is the pass's own write or an item's Off
+	[[nodiscard]] float OwnFadeHeld(RE::NiPointLight* a_light, float a_now);
+	// a light whole as its owner left it (fade, reach, cutoff, color), the item's choice and the pass's writes off it, and let go. For a plugin's
+	// pass that takes a light's values for its own and may meet one after these two wrote it. It reports each write: never inside that pass's lock
+	void GiveBackHeld(RE::NiPointLight* a_light);
+	void ReleaseAll();  // every light back as we found it
 	// Lights by Item wrote this light (FadeItems.cpp, under gLock): the fading pass and Brightness keep their own base
 	void NoteItemWrite(RE::NiPointLight* a_light, float a_fadeBefore, float a_fadeAfter, const RE::NiColor& a_colorBefore,
 		const RE::NiColor& a_colorAfter);
@@ -237,6 +242,21 @@ namespace Fade
 	// FadeItems.cpp: Lights by Item
 	namespace Items
 	{
+		// a light that wears a choice's color: that color, and the light's own under it
+		struct Worn
+		{
+			RE::NiColor own{}, choice{};
+		};
+		[[nodiscard]] std::optional<Worn> WornOn(RE::NiPointLight* a_light);  // under gLock; none: no choice colors it
+		// under gLock: a light's fade without the 0 an Off wrote on it: a_now, what it holds, unless that is the Off's own write
+		[[nodiscard]] float UnderOff(RE::NiPointLight* a_light, float a_now);
+		// under gLock: an Off holds the light at the 0 it wrote
+		[[nodiscard]] bool OffHeld(RE::NiPointLight* a_light);
+		// under gLock: the plugin's Brightness moved a steady light, so the fade kept under its Off moves too (RebaseHeld)
+		void RebaseUnder(RE::NiPointLight* a_light, float a_ratio);
+		// under gLock: what a choice wrote on it comes off, until the next Apply puts the choice on again (GiveBackHeld)
+		void GiveBack(RE::NiPointLight* a_light);
+
 		void                                     BuildCatalog();                                                     // data load, main thread: every spell, staff and enchanted / bound weapon, for the search
 		void                                     Load();                                                             // data load: the choices in Mod::kItemsPath
 		void                                     Apply();                                                            // every frame, main thread, last in the fading pass: each choice onto the lights at its hand

@@ -58,6 +58,7 @@
 #include "Plugin.h"
 #include "RuntimeGuard.h"
 #include "ShieldWardWatch.h"
+#include "StrangeRunes.h"
 
 using namespace Plugin;
 
@@ -184,6 +185,7 @@ namespace
 				"the data-load work stopped part way: {} - the passes before it keep their work, the rest is not done "
 				"this session",
 				e.what());
+			LightKit::Guarded("Strange Runes' lights given back", []() { StrangeRunes::GiveBack(); });
 		}
 	}
 

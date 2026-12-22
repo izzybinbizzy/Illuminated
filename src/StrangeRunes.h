@@ -179,6 +179,13 @@ namespace StrangeRunes
 
 	[[nodiscard]] inline bool Loaded() { return !Runes().empty(); }
 
+	// the mod's load work stopped part way (main thread): its own lights may not be there, so the runes and the ward light keep theirs
+	[[nodiscard]] inline bool& Stopped()
+	{
+		static bool stopped = false;
+		return stopped;
+	}
+
 	// the switch for its hand rune lights asked of Strange Runes' author (no public repo, so asked through the mod page): once a
 	// release has it, the global is set and his records are left alone - the dark copies are only the stopgap until then
 	inline constexpr const char* kTheirSwitch = "po3_RUNE_HandLightsToggle";
@@ -188,6 +195,10 @@ namespace StrangeRunes
 	// a_wards = this mod lights the wards now, so Strange Runes' ward light is dark; with Dynamic Wards loaded they are its, and so are their records
 	inline void Apply(bool a_theirs, bool a_yield, bool a_wards)
 	{
+		if (Stopped()) {
+			a_theirs = a_yield = true;
+			a_wards = false;
+		}
 		Yielding().store(a_yield && Loaded(), std::memory_order_relaxed);
 		if (!REX::W32::GetModuleHandleW(L"DynamicWards.dll")) {
 			for (const auto& rune : Runes()) {
@@ -212,5 +223,11 @@ namespace StrangeRunes
 				rune.effect->data.associatedForm = a_theirs ? rune.light : rune.dark;
 			}
 		}
+	}
+
+	inline void GiveBack()
+	{
+		Stopped() = true;
+		Apply(true, true, false);
 	}
 }

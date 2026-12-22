@@ -199,9 +199,9 @@ namespace TranslationText
 		return out;
 	}
 
-	// a menu page or section name as SKSE Menu Framework reads it: an unescaped '/' there splits a path, so a slash or a
-	// backslash the translation brings is marked with a backslash (its header's rule); an English name with a slash of its own means a folder
-	// on purpose and stays as it is
+	// a menu page or section name as SKSE Menu Framework reads it: an unescaped '/' there splits a path, so a slash the translation brings
+	// is marked with a backslash (its header's rule; any other backslash is a plain character to it, version 3's MenuPath.cpp Parse); an
+	// English name with a slash of its own means a folder on purpose and stays as it is
 	[[nodiscard]] inline std::string MenuName(std::string_view a_english, std::string_view a_shown)
 	{
 		// SKSE Menu Framework 2 prints the name as a printf format (3 does not): one that brings a percent sign is not used
@@ -210,25 +210,29 @@ namespace TranslationText
 		}
 		if (a_english.find('/') != std::string_view::npos) {
 			// a path on purpose: its levels are the English's - a translation that would add or lose one is not used
-			// only the separators the framework splits on: a backslash makes the next character plain, so "\/" is a slash in a name
-			const auto levels = [](std::string_view a_s) {
+			// only the separators the framework splits on: "\/" is a slash in a name. -1: an empty part, a name it refuses whole
+			const auto levels = [](std::string_view a_s) -> std::ptrdiff_t {
 				std::ptrdiff_t n = 0;
+				bool           empty = true;
 				for (std::size_t i = 0; i < a_s.size(); ++i) {
-					if (a_s[i] == '\\') {
-						++i;
-					} else if (a_s[i] == '/') {
+					if (a_s[i] != '/') {
+						i += a_s[i] == '\\' && i + 1 < a_s.size() && a_s[i + 1] == '/' ? 1u : 0u;
+						empty = false;
+					} else if (empty) {
+						return -1;
+					} else {
 						++n;
+						empty = true;
 					}
 				}
-				return n;
+				return empty ? -1 : n;
 			};
 			return std::string(levels(a_shown) == levels(a_english) ? a_shown : a_english);
 		}
 		std::string out;
 		out.reserve(a_shown.size());
 		for (const char c : a_shown) {
-			// a backslash it brings is marked too, or it would take the mark of the slash behind it ("A\/B")
-			if (c == '/' || c == '\\') {
+			if (c == '/') {
 				out += '\\';
 			}
 			out += c;
