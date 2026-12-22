@@ -190,6 +190,10 @@ namespace Plugin
 					HandMerge::Detail::gBothSides.store(*v != 0.0);
 					return json{ { "ok", true }, { "bothSides", *v != 0.0 }, { "markedLast", HandMerge::Detail::gMarkedLast.load() } };
 				}
+				if (what == "markdark" && v) {
+					HandMerge::gMarkDark.store(*v != 0.0);
+					return json{ { "ok", true }, { "markDark", *v != 0.0 }, { "flagWords", HandMerge::gFlagWords.load() } };
+				}
 				auto* const place = what == "ahead" ? &HandMerge::Detail::gAhead : what == "height" ? &HandMerge::Detail::gHeight :
 				                                                               what == "sneak"      ? &HandMerge::Detail::gSneakHeight :
 				                                                                                      nullptr;

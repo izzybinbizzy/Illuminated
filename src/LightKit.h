@@ -667,7 +667,8 @@ namespace LightKit
 				{
 					const auto turn = Turn();
 					const auto it = std::ranges::find(gFiled, a_light, &Filed::light);
-					if (it == gFiled.end() || !a_light->light || a_light->light->world.translate.GetSquaredDistance(it->at) < kStep * kStep) {
+					// the game files none below this fade (Signatures 106342): asked for once it is brighter
+					if (it == gFiled.end() || !a_light->light || a_light->light->GetLightRuntimeData().fade < 0.05f || a_light->light->world.translate.GetSquaredDistance(it->at) < kStep * kStep) {
 						return;
 					}
 					it->at = a_light->light->world.translate;  // asked for once a step; the task sets the place it files it at

@@ -61,6 +61,7 @@ namespace HandMerge
 		float                           ownFade{ 0.0f };
 		float                           ownRadius{ 0.0f };
 		bool                            ownCulled{ false };
+		bool                            marked{ false };   // wears our Disabled mark (gFlagWords)
 		const RE::TESObjectREFR*        owner{ nullptr };  // the reference it hangs under, compared only (Lend)
 		std::array<std::uint32_t, 4>    lent{};            // the Lends it has its own values back for, 0 for none: updates on two threads may overlap
 
@@ -98,6 +99,21 @@ namespace HandMerge
 	// the lighting draws inverse square (each mod's InverseSquare, set before each Carry): only then are a light's first two runtime
 	// words Light Limit Fix's flag and cutoff; on Vanilla and ENB they are its ambient color, whose red can carry the flag's bit
 	inline std::atomic<bool> gInverseSquare{ false };
+	// a shader mod reads the first runtime word of every light as its flags (each mod's LightLimitFix, set before each Carry). A light held
+	// dark wears its Disabled bit there until TakeBack: Light Placer has it lit again for its own update (Lend) on a worker thread, and
+	// when that fell into the frame's drawing the hand's light shone through the player's shadow for a frame
+	inline std::atomic<bool>       gFlagWords{ false };
+	inline constexpr std::uint32_t kDisabled = 1u << 9;
+#ifdef FADE_DEBUG_PAGE
+	inline std::atomic<bool> gMarkDark{ true };  // the testing DLL: off, a lent light can shine while the frame is drawn
+#endif
+
+	inline void MarkDisabled(RE::NiLight* a_light, bool a_on) noexcept
+	{
+		auto words = LightKit::Isl::Read(a_light);
+		words[0] = a_on ? words[0] | kDisabled : words[0] & ~kDisabled;
+		LightKit::Isl::Write(a_light, words);
+	}
 
 	// where the shader mod casts the mod's glows on people itself, each a shadow light: whether a light is such a glow. Asked at every omni
 	// shadow light's walk, so its cheapest test comes first; set at data load, null for none
@@ -188,6 +204,9 @@ namespace HandMerge
 		const auto turn = LightKit::Turn();
 		for (auto it = gWritten.rbegin(); it != gWritten.rend(); ++it) {
 			auto& rt = it->light->GetLightRuntimeData();
+			if (it->marked) {
+				MarkDisabled(it->light.get(), false);
+			}
 			if (rt.fade == 0.0f) {
 				rt.fade = it->ownFade;
 			}
@@ -488,10 +507,11 @@ namespace HandMerge
 		}
 
 		// the light a ground point gets from a light of a_fade and a_reach a_away from it, a_height above it (BeamRow.h's measure)
-		// An inverse-square light (a_isl, of a_size) falls off as its shader draws it (LightMath.h)
+		// An inverse-square light (a_isl, of a_size) falls off as its shader draws it (LightMath.h), and is measured past its reach too: a
+		// held light flickers over that edge and back, and the strength of two hands would jump with it
 		[[nodiscard]] inline float GroundOf(float a_fade, float a_reach, float a_away, float a_height, bool a_isl, float a_size) noexcept
 		{
-			if (a_away >= a_reach || a_away <= 0.0f) {
+			if (a_away <= 0.0f || (!a_isl && a_away >= a_reach)) {
 				return 0.0f;
 			}
 			if (a_isl) {
@@ -708,11 +728,26 @@ namespace HandMerge
 		// each of a_hand's lights dark and hidden for the frame, its own values kept for TakeBack (in the caller's turn)
 		inline void Darken(const Hand& a_hand)
 		{
+#ifdef FADE_DEBUG_PAGE
+			const bool words = gFlagWords.load(std::memory_order_relaxed) && gMarkDark.load(std::memory_order_relaxed);
+#else
+			const bool words = gFlagWords.load(std::memory_order_relaxed);
+#endif
 			for (auto* light : a_hand.lights) {
-				auto& rt = light->GetLightRuntimeData();
-				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .owner = OwnerByParents(light), .lent = {} });
+				// noted already: lit again only for an update still running (Lend), whose end darkens it. Noted twice, the two would give each
+				// other the dark state for the light's own, and it would stay hidden
+				if (std::ranges::any_of(gWritten, [light](const Written& a_one) { return a_one.light.get() == light; })) {
+					continue;
+				}
+				// one marked already is another hold's to clear
+				const bool mark = words && (LightKit::Isl::Read(light)[0] & kDisabled) == 0;
+				auto&      rt = light->GetLightRuntimeData();
+				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .marked = mark, .owner = OwnerByParents(light), .lent = {} });
 				rt.fade = 0.0f;
 				light->SetAppCulled(true);
+				if (mark) {
+					MarkDisabled(light, true);
+				}
 			}
 		}
 
@@ -790,6 +825,9 @@ namespace HandMerge
 			const auto  turn = LightKit::Turn();
 			Clear(late);
 			Held(scene, *mod, player, body, player->Get3D(true), late);
+			for (auto* light : late.lights) {
+				gStood.push_back({ .light = light });
+			}
 			Darken(late);
 			gHolding.store(!gWritten.empty(), std::memory_order_release);
 		}
@@ -1461,7 +1499,9 @@ namespace HandMerge
 				const float reach = gInverseSquare.load(std::memory_order_relaxed) ? kReadyRadiusShaders : kReadyRadius;
 				held.radius = { reach, reach, reach };
 				used[kHeld] = Carry(gCarriers[kHeld], root, held, Stand(player, root), a_mod, scene);
-				gStoodFor.store(&a_mod, std::memory_order_relaxed);
+				if (used[kHeld]) {
+					gStoodFor.store(&a_mod, std::memory_order_relaxed);
+				}
 			}
 		}
 		if (used[kHeld]) {

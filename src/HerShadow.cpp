@@ -237,6 +237,7 @@ namespace Plugin
 		static constexpr HandMerge::Mod mod{ .name = "IlluminatedShadowLight", .ours = HerOwnLight, .mark = nullptr, .spellKind = SpellKindOf };
 		const bool                      off = LightsOff();
 		HandMerge::gInverseSquare.store(InverseSquare(), std::memory_order_relaxed);
+		HandMerge::gFlagWords.store(LightLimitFix(), std::memory_order_relaxed);
 		// a shader mod with a shadow system of its own casts the spell lights marked Shadow in our Light Placer files itself, so no spell
 		// carrier of ours stands beside it. The record route has no such rows
 		const bool castThere = ShadowSystem() && !RecordRoute();
