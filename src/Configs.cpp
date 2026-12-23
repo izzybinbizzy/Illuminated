@@ -40,10 +40,10 @@ namespace Plugin
 				return std::nullopt;
 			}
 			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
+			const auto* file = Po3Tweaks::FileNamed(dh, spec.plugin);
 			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
 			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
-			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), spec.plugin) : 0;
+			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), file->GetFilename()) : 0;
 			return id ? std::optional<RE::FormID>(id) : std::nullopt;
 		}
 
@@ -86,6 +86,13 @@ namespace Plugin
 		{
 			ConfigLight out;
 			out.test = std::move(a_test);
+			if (const auto* p = a_light.Get("points"); p && p->kind == Json::Kind::kArray && !p->items.empty() && p->items.front().items.size() == 3) {
+				const auto&        first = p->items.front().items;
+				const RE::NiPoint3 at{ Number(&first[0], 0.0f), Number(&first[1], 0.0f), Number(&first[2], 0.0f) };
+				if (at != RE::NiPoint3{}) {
+					out.at = at;
+				}
+			}
 			const auto* data = a_light.Get("data");
 			if (!data) {
 				return out;
@@ -163,6 +170,13 @@ namespace Plugin
 			if (r.bad || root.kind != Json::Kind::kArray) {
 				SKSE::log::warn("[CONFIG-UNREADABLE] {} | not a list of entries this plugin can read; its lights are not counted", Fade::PathText(a_file.filename()));
 				return;
+			}
+			// Light Placer stops at the list's end as well and lights what stands before it: such a file counts, only what follows is lost
+			r.Space();
+			if (r.i < text.size()) {
+				const auto line = 1 + std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(r.i), '\n');
+				SKSE::log::warn("[CONFIG-TEXT-AFTER-END] {} | the list of entries ends before line {}: what is written from there on is not read, by Light Placer neither",
+					Fade::PathText(a_file.filename()), line);
 			}
 			if (!a_stream) {
 				++a_cov.files;

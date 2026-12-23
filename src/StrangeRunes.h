@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "ActiveEffects.h"
 #include "Fade.h"
 #include "LightKit.h"
 
@@ -101,22 +102,17 @@ namespace StrangeRunes
 
 	[[nodiscard]] inline OnPlayer Now(RE::PlayerCharacter* a_player)
 	{
-		OnPlayer out;
-		auto*    target = a_player && Yielding().load(std::memory_order_relaxed) ? a_player->AsMagicTarget() : nullptr;
-		auto*    effects = target ? target->GetActiveEffectList() : nullptr;
-		if (!effects) {
-			return out;
-		}
+		OnPlayer    out;
 		const auto& known = EffectHands();
-		for (auto* effect : *effects) {
-			const auto it = effect ? known.find(effect->GetBaseObject()) : known.end();
-			if (it == known.end() || effect->flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled)) {
-				continue;
+		ActiveEffects::ForEach(a_player && Yielding().load(std::memory_order_relaxed) ? a_player->AsMagicTarget() : nullptr, [&](RE::ActiveEffect& a_effect) {
+			const auto it = known.find(a_effect.GetBaseObject());
+			if (it == known.end() || a_effect.flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled)) {
+				return true;
 			}
-			auto* const made = skyrim_cast<RE::LightEffect*>(effect);
+			auto* const made = skyrim_cast<RE::LightEffect*>(&a_effect);
 			if (!made || !made->light) {
 				out.waiting = true;  // the hand stays ours until its light is there
-				continue;
+				return true;
 			}
 			// one made from a dark copy (DarkCopy), the switch turned on since: it lights nothing to its end, so its hand stays ours
 			const auto& shown = made->light->GetLightRuntimeData();
@@ -126,7 +122,8 @@ namespace StrangeRunes
 			if (out.count < out.lights.size()) {
 				out.lights[out.count++] = made->light.get();
 			}
-		}
+			return true;
+		});
 		return out;
 	}
 
@@ -194,6 +191,46 @@ namespace StrangeRunes
 	// release has it, the global is set and his records are left alone - the dark copies are only the stopgap until then
 	inline constexpr const char* kTheirSwitch = "po3_RUNE_HandLightsToggle";
 
+	// main thread: a ward up as its record changed wears the light it was made with to its end, a dark copy's stays dark while no other
+	// light is on that ward any more: it takes the strength, reach and color of the record as it is now
+	inline void DressWardUp()
+	{
+		struct Visitor final : RE::MagicTarget::ForEachActiveEffectVisitor
+		{
+			RE::BSContainer::ForEachResult Accept(RE::ActiveEffect* a_effect) override
+			{
+				const auto* base = a_effect ? a_effect->GetBaseObject() : nullptr;
+				const auto& runes = Runes();
+				const auto  ward = std::ranges::find_if(runes, [base](const Rune& a_rune) { return a_rune.ward && a_rune.effect == base; });
+				auto* const made = ward != runes.end() ? skyrim_cast<RE::LightEffect*>(a_effect) : nullptr;
+				auto* const light = made ? made->light.get() : nullptr;
+				auto* const form = light ? base->data.associatedForm : nullptr;
+				if (const auto* record = form ? form->As<RE::TESObjectLIGH>() : nullptr) {
+					const auto  turn = LightKit::Turn();
+					const auto  words = LightKit::Isl::Read(light);
+					const float radius = static_cast<float>(record->data.radius);
+					light->SetLightAttenuation(radius);
+					// a shader mod reads these two words as the light's flags, which the call above wrote over
+					if (shaders) {
+						LightKit::Isl::Write(light, words);
+					}
+					auto& shown = light->GetLightRuntimeData();
+					shown.diffuse = { record->data.color.red / 255.0f, record->data.color.green / 255.0f, record->data.color.blue / 255.0f };
+					shown.radius = { radius, radius, radius };
+					shown.fade = record->fade;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			}
+
+			bool shaders{ REX::W32::GetModuleHandleW(L"CommunityShaders.dll") != nullptr };
+		};
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (auto* target = player ? player->AsMagicTarget() : nullptr) {
+			Visitor visitor;
+			target->VisitEffects(visitor);
+		}
+	}
+
 	// main thread: a_theirs = the runes light the hands as Strange Runes made them; false = their dark copies. A rune already
 	// on a hand keeps the light it had until it ends. a_yield = the mod's switch: a hand with a rune on it is the rune's to light.
 	// a_wards = this mod lights the wards now, so Strange Runes' ward light is dark; with Dynamic Wards loaded they are its, and so are their records
@@ -205,10 +242,17 @@ namespace StrangeRunes
 		}
 		Yielding().store(a_yield && Loaded(), std::memory_order_relaxed);
 		if (!REX::W32::GetModuleHandleW(L"DynamicWards.dll")) {
+			bool moved = false;
 			for (const auto& rune : Runes()) {
 				if (rune.ward) {
-					rune.effect->data.associatedForm = a_wards ? rune.dark : rune.light;
+					RE::TESForm* const want = a_wards ? rune.dark : rune.light;
+					moved = moved || rune.effect->data.associatedForm != want;
+					rune.effect->data.associatedForm = want;
 				}
+			}
+			// from a task of its own: the caller may hold a lock of ours, and the game's walk is never asked for inside one
+			if (const auto* tasks = moved ? SKSE::GetTaskInterface() : nullptr) {
+				tasks->AddTask([]() { LightKit::Guarded("a ward up as its rune's light changed", []() { DressWardUp(); }); });
 			}
 		}
 		static bool told = false;

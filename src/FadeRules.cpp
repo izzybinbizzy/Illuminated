@@ -76,9 +76,9 @@ namespace Fade
 		std::optional<std::uint32_t> ResolveForm(std::string_view a_plugin, std::uint32_t a_id)
 		{
 			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = dh ? dh->LookupModByName(a_plugin) : nullptr;
+			const auto* file = Po3Tweaks::FileNamed(dh, a_plugin);
 			// LookupForm adds the local ID to the file's index, so it must be the plugin's own part only
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(a_id, Po3Tweaks::LoadedLight(file)), a_plugin) : nullptr;
+			const auto* form = file ? dh->LookupForm(FormText::LocalID(a_id, Po3Tweaks::LoadedLight(file)), file->GetFilename()) : nullptr;
 			return form ? std::optional<std::uint32_t>(form->GetFormID()) : std::nullopt;
 		}
 

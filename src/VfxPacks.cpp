@@ -77,22 +77,25 @@ namespace Plugin
 
 		[[maybe_unused]] void ReadPacks()  // used only while kSwitcherOn
 		{
-			const auto      folder = fs::current_path() / "Data" / "SKSE" / "Plugins" / std::string(kPackFolder);
 			std::error_code ec;
-			if (!fs::is_directory(folder, ec)) {
+			const auto      folder = fs::current_path(ec) / "Data" / "SKSE" / "Plugins" / std::string(kPackFolder);
+			if (ec || !fs::is_directory(folder, ec)) {
 				return;
 			}
-			for (const auto& entry : fs::directory_iterator(folder, ec)) {
+			for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+				const auto&     path = it->path();
+				std::error_code one;  // an entry that cannot be looked at ends no walk
 				// the path's own UTF-8, as every other reader takes it: a name the code page cannot hold throws in string()
-				if (!entry.is_regular_file(ec) || Lower(Fade::PathText(entry.path().extension())) != ".json") {
+				if (!it->is_regular_file(one) || Lower(Fade::PathText(path.extension())) != ".json") {
 					continue;
 				}
+				const auto name = Fade::PathText(path.filename());
 				try {
-					std::ifstream     file(entry.path(), std::ios::binary);
+					std::ifstream     file(path, std::ios::binary);
 					const std::string text{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
 					// nlohmann's lexer ends the input at a NUL byte, so a file holding one would read only up to it; no JSON text holds one
 					if (text.find('\0') != std::string::npos) {
-						SKSE::log::warn("[VFX-PACK] {}: a NUL byte in it, not JSON - left out", entry.path().filename().string());
+						SKSE::log::warn("[VFX-PACK] {}: a NUL byte in it, not JSON - left out", name);
 						continue;
 					}
 					const auto doc = nlohmann::json::parse(text);
@@ -101,7 +104,7 @@ namespace Plugin
 					pack.choice = doc.at("choice").get<std::string>();
 					const auto pick = PickOf(doc.at("element").get<std::string>());
 					if (!pick || pack.choice.empty()) {
-						SKSE::log::warn("[VFX-PACK] {}: no art pick for its element or no choice word - left out", entry.path().filename().string());
+						SKSE::log::warn("[VFX-PACK] {}: no art pick for its element or no choice word - left out", name);
 						continue;
 					}
 					pack.pick = *pick;
@@ -112,8 +115,11 @@ namespace Plugin
 						pack.models.size());
 					gPacks.push_back(std::move(pack));
 				} catch (const std::exception& e) {
-					SKSE::log::warn("[VFX-PACK] {} could not be read ({}) - left out", entry.path().filename().string(), e.what());
+					SKSE::log::warn("[VFX-PACK] {} could not be read ({}) - left out", name, e.what());
 				}
+			}
+			if (ec) {
+				SKSE::log::warn("[VFX-PACK] the packs' folder could not be read to its end ({}): the packs after that are left out", ec.message());
 			}
 		}
 

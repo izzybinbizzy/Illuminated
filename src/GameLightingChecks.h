@@ -169,6 +169,28 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(fs::is_directory(GameLighting::GameFolder(ec)) && !ec);
 		}
 		{
+			// the shader mod saved with its shaders off: the player's own value first, then the default, then on
+			const auto root = Game("shaders off", true, false);
+			bool       unread = false;
+			const auto off = [&] { return GameLighting::Detail::ShadersOff(root, unread); };
+			GAMELIGHTING_CHECK(!off());
+			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
+			GAMELIGHTING_CHECK(off());
+			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Async":true}})");
+			GAMELIGHTING_CHECK(off());
+			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Shaders":true}})");
+			GAMELIGHTING_CHECK(!off());
+			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Shaders":false}})");
+			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":true}})");
+			GAMELIGHTING_CHECK(off() && !unread);
+			for (const char* odd : { R"({"General":{"Enable Shaders":0}})", R"({"General":[]})", "{}" }) {
+				Put(root / cs / "SettingsUser.json", odd);
+				GAMELIGHTING_CHECK(!off() && !unread);
+			}
+			Put(root / cs / "SettingsUser.json", R"({"General":)");
+			GAMELIGHTING_CHECK(!off() && unread);
+		}
+		{
 			using GameLighting::Detail::DisabledAtBoot;
 			using GameLighting::Detail::ForEveryFeature;
 			// b99a8a319d

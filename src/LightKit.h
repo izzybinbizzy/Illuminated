@@ -466,6 +466,7 @@ namespace LightKit
 		{
 			const RE::BSLight* light{ nullptr };  // compared only
 			RE::NiPoint3       at{};
+			bool               filed{ false };  // false: it did not shine when its turn came, so it lies under no room yet
 		};
 		inline constexpr std::size_t kMost = 256;  // past it the oldest goes: one that left the scene by another road is never let go of here
 		// its whole room is taken as the DLL loads: a push that throws would lose a light the scene already holds
@@ -476,6 +477,9 @@ namespace LightKit
 		}();
 		inline std::atomic<bool> gAny{ false };
 		inline constexpr float   kStep = 64.0f;
+
+		// the game files no hidden light and none below this fade (Signatures 106342)
+		[[nodiscard]] inline bool Files(RE::NiLight* a_light) { return a_light && !a_light->GetAppCulled() && a_light->GetLightRuntimeData().fade >= 0.05f; }
 
 		inline void Forget(const RE::BSLight* a_light)
 		{
@@ -491,16 +495,17 @@ namespace LightKit
 			if (gFiled.size() >= kMost) {
 				gFiled.erase(gFiled.begin());
 			}
-			gFiled.push_back({ .light = a_light, .at = a_at });
+			gFiled.push_back({ .light = a_light, .at = a_at, .filed = Files(a_light->light.get()) });
 			gAny.store(true, std::memory_order_relaxed);
 		}
 
-		// one kept here was filed again, at that place
-		inline void Refiled(const RE::BSLight* a_light, const RE::NiPoint3& a_at)
+		// one kept here was filed again, at that place; a_filed false: it no longer shone when its turn came
+		inline void Refiled(const RE::BSLight* a_light, const RE::NiPoint3& a_at, bool a_filed)
 		{
 			const auto turn = Turn();
 			if (const auto it = std::ranges::find(gFiled, a_light, &Filed::light); it != gFiled.end()) {
 				it->at = a_at;
+				it->filed = a_filed;
 			}
 		}
 	}
@@ -619,11 +624,12 @@ namespace LightKit
 		tasks->AddTask([shown = RE::NiPointer<RE::NiLight>(a_light)]() {
 			Guarded("a light's rooms", [&shown]() {
 				auto* scene = Scene();
-				if (!scene || shown->GetAppCulled()) {
+				if (!scene) {
 					return;
 				}
 				const auto         at = shown->world.translate;
-				const RE::BSLight* filed = nullptr;  // compared only
+				const bool         files = Rooms::Files(shown.get());
+				const RE::BSLight* asked = nullptr;  // compared only
 				{
 					auto&                     data = scene->GetRuntimeData();
 					const RE::BSSpinLockGuard guard(data.lightQueueLock);
@@ -633,13 +639,15 @@ namespace LightKit
 					// one Open Shaders has turned plain answers no: before its 2.28.0 the light pass would add it to the plain lights as well, and
 					// Open Shaders enables such a light itself
 					if (it != data.activeShadowLights.end() && (*it)->IsShadowLight() && std::ranges::none_of(data.lightQueueRemove, going)) {
-						scene->AddLight(it->get());
-						filed = it->get();
+						if (files) {
+							scene->AddLight(it->get());
+						}
+						asked = it->get();
 					}
 				}
 				// after the queue's lock: the turn is never asked for inside it
-				if (filed) {
-					Rooms::Refiled(filed, at);
+				if (asked) {
+					Rooms::Refiled(asked, at, files);
 				}
 			});
 		});
@@ -667,11 +675,11 @@ namespace LightKit
 				{
 					const auto turn = Turn();
 					const auto it = std::ranges::find(gFiled, a_light, &Filed::light);
-					// the game files none below this fade (Signatures 106342): asked for once it is brighter
-					if (it == gFiled.end() || !a_light->light || a_light->light->GetLightRuntimeData().fade < 0.05f || a_light->light->world.translate.GetSquaredDistance(it->at) < kStep * kStep) {
+					if (it == gFiled.end() || !Files(a_light->light.get()) || (it->filed && a_light->light->world.translate.GetSquaredDistance(it->at) < kStep * kStep)) {
 						return;
 					}
 					it->at = a_light->light->world.translate;  // asked for once a step; the task sets the place it files it at
+					it->filed = true;
 					moved = a_light->light;
 				}
 				FileAgain(moved.get());

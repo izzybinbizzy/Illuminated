@@ -225,6 +225,14 @@ namespace Po3TweaksText
 		return text;
 	}
 
+	// the error line when names are kept, but not by Tweaks, and a mod this one lights through asks Tweaks only (a_state: Tweaks' own)
+	[[nodiscard]] inline std::string AloneText(std::string_view a_mod, std::string_view a_reader, State a_state)
+	{
+		std::string text(a_reader);
+		text += " reads the name of an enchantment's effect from powerofthree's Tweaks alone, so enchanted weapons get no light without it - ";
+		return text + BoxText(a_mod, a_state);
+	}
+
 	// what a log line adds when a form named by editor ID was not found: the hint that Tweaks, which the mod requires, is not keeping them
 	[[nodiscard]] inline std::string_view MissingHint(const FormKey& a_key, bool a_keeps) noexcept
 	{

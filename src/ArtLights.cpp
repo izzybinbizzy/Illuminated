@@ -42,6 +42,7 @@ namespace Plugin
 			const RE::TESObjectLIGH*        record{ nullptr };
 			const RE::NiColor*              hue{ nullptr };  // FleshFX's hue for a flesh spell's light (LightKit.h), or none
 			float                           fec{ 1.0f };     // a body shader's FEC fade (FecBodyFade), read off the live effect at its visit
+			std::optional<RE::NiPoint3>     at;              // its row's measured point on the weapon (a staff's tip)
 			bool                            seen{ false };
 			bool                            hers{ false };  // on the player: never put out by the cap
 			std::uint32_t                   wait{ 0 };      // frames until a light the scene refused is made again
@@ -151,6 +152,9 @@ namespace Plugin
 			}
 			light->name = kName;
 			light->GetLightRuntimeData().radius.x = -1.0f;  // the clone's own may equal the record's: Follow attenuates it at once
+			if (a_kept.at) {
+				light->local.translate = *a_kept.at;
+			}
 			a_root->AttachChild(light, true);
 			a_kept.light.reset(light);
 			a_kept.root.reset(a_root);
@@ -176,7 +180,7 @@ namespace Plugin
 		// a_key is its owner's address; a_hold the owner to hold while it is kept - a weapon part, never an art or shader effect: the
 		// game tears a finished effect down at once and a hold of ours could be its last reference (the audit's I10)
 		void Keep(const void* a_key, RE::NiRefObject* a_hold, RE::NiAVObject* a_model, const RE::TESObjectLIGH* a_record, RE::ShadowSceneNode* a_scene,
-			bool a_hers, const RE::NiColor* a_hue = nullptr, float a_fec = 1.0f)
+			bool a_hers, const RE::NiColor* a_hue = nullptr, float a_fec = 1.0f, const std::optional<RE::NiPoint3>& a_at = std::nullopt)
 		{
 			auto* root = a_model ? a_model->AsNode() : nullptr;
 			// a model with no parent left the world (its art finished after the game's lock was let go): nothing is hung on it
@@ -187,6 +191,10 @@ namespace Plugin
 			if (kept.light && (kept.root.get() != root || kept.light->parent != root)) {
 				Drop(kept, a_scene);  // the model was rebuilt (a draw, a view change): a new one
 			}
+			if (kept.light && kept.at != a_at) {
+				Drop(kept, a_scene);  // another row lights it now, at another place
+			}
+			kept.at = a_at;
 			kept.hue = a_hue;  // before Make, which draws the light's first color
 			kept.fec = a_fec;
 			kept.hers = a_hers;
@@ -324,6 +332,7 @@ namespace Plugin
 			const RE::TESObjectLIGH*      record{ nullptr };
 			RE::FormID                    actor{ 0 };  // its actor by form id, looked up when used: an address can be reused
 			bool                          left{ false }, firstPerson{ false }, hers{ false };
+			std::optional<RE::NiPoint3>   at;  // its row's measured point on the part
 		};
 		std::vector<WeaponWant> gWeaponWants;  // main thread only
 		bool                    gWeaponWaits{ false };
@@ -478,6 +487,15 @@ namespace Plugin
 			return false;
 		}
 
+		// a held staff wears its spell's casting light (CastingLights.cpp): only one whose spell can have none (Miraak's) or that casts nothing
+		// (the Hand of Glory) is lit by its own row, or it would shine twice
+		[[nodiscard]] bool LitByItsSpell(const RE::TESObjectWEAP& a_weapon)
+		{
+			const auto* item = a_weapon.IsStaff() && a_weapon.formEnchanting ? a_weapon.formEnchanting->GetCostliestEffectItem() : nullptr;
+			const auto* effect = item ? item->baseEffect : nullptr;
+			return effect && (effect->data.castingArt || effect->data.light);
+		}
+
 		void CollectWeapons(RE::Actor* a_actor)
 		{
 			const auto* state = a_actor ? a_actor->AsActorState() : nullptr;
@@ -501,10 +519,14 @@ namespace Plugin
 				if (!weapon && !shield) {
 					continue;
 				}
-				RE::TESObjectLIGH* record = nullptr;
+				RE::TESObjectLIGH*          record = nullptr;
+				std::optional<RE::NiPoint3> at;
 				if (weapon) {
-					const auto& model = ModelKey(weapon, weapon->GetModel());
-					record = model.empty() ? nullptr : RecordLightFor(model, artifact);
+					// a row on the weapon's own record (the staves, mostly) before one on its model
+					record = LitByItsSpell(*weapon) ? nullptr : RecordLightFor(FormIdKey(weapon->GetFormID()), artifact, &at);
+					if (const auto& model = ModelKey(weapon, weapon->GetModel()); !record && !model.empty()) {
+						record = RecordLightFor(model, artifact, &at);
+					}
 				} else {
 					for (const auto& key : ShieldKeys(shield)) {
 						if ((record = RecordLightFor(key, artifact))) {
@@ -532,7 +554,8 @@ namespace Plugin
 					const auto* camera = RE::PlayerCamera::GetSingleton();
 					const bool  firstPerson = a_actor->IsPlayerRef() && camera && camera->IsInFirstPerson();
 					auto*       node = firstPerson ? BodyNode(a_actor->Get3D(false)) : part;
-					gWeaponWants.push_back({ RE::NiPointer<RE::NiAVObject>(part), RE::NiPointer<RE::NiAVObject>(node), record, a_actor->GetFormID(), left, firstPerson, a_actor->IsPlayerRef() });
+					gWeaponWants.push_back({ RE::NiPointer<RE::NiAVObject>(part), RE::NiPointer<RE::NiAVObject>(node), record, a_actor->GetFormID(), left, firstPerson, a_actor->IsPlayerRef(),
+						firstPerson ? std::nullopt : at });
 				}
 			}
 		}
@@ -721,7 +744,7 @@ namespace Plugin
 			}
 			for (const auto& w : gWeaponWants) {
 				const auto made = gMade.load(std::memory_order_relaxed);
-				Keep(w.part.get(), w.part.get(), w.node.get(), w.record, scene, w.hers);
+				Keep(w.part.get(), w.part.get(), w.node.get(), w.record, scene, w.hers, nullptr, 1.0f, w.at);
 				// a light made anew (its model rebuilt) hangs at the part's origin: the glow watch puts it at the weapon's middle again
 				if (w.actor && gMade.load(std::memory_order_relaxed) != made) {
 					NoteWeaponGlow(w.actor);
@@ -776,6 +799,11 @@ namespace Plugin
 		gModelKey.clear();  // keyed by form address: a form made in memory and freed could hand its address to another
 		gShieldKeys.clear();
 		ForgetArts();
+	}
+
+	bool OnItsPoint(const RE::NiLight* a_light)
+	{
+		return std::ranges::any_of(gKept, [a_light](const auto& a_kv) { return a_kv.second.at && a_kv.second.light.get() == a_light; });
 	}
 
 	std::size_t ArtLightCount() { return gKeptCount.load(); }

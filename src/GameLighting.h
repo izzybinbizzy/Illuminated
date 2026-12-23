@@ -54,6 +54,7 @@ namespace GameLighting
 		// before Read: Vanilla, the only value that agrees with every flag below at its default (no DLL, no shader, no ENB)
 		Lighting lighting{ Lighting::kVanilla };
 		bool     communityShaders{ false };       // CommunityShaders.dll loaded: Light Limit Fix reads every light's first words
+		bool     shadersOff{ false };             // ... saved with its shaders switched off: the game's own draw until they are switched on
 		bool     inverseSquare{ false };          // ... and one of its shaders draws inverse square
 		bool     shaderAddOn{ false };            // the 1.4.6 add-on's shader file is in Data (logged; it counts only with the DLL)
 		bool     shaderAddOnOff{ false };         // ... it is there with code, but Community Shaders does not load it (logged)
@@ -356,6 +357,20 @@ namespace GameLighting
 			return false;
 		}
 
+		// whether the shader mod was saved with its shaders switched off ("Enable Shaders"). The answer of the start stands for the session:
+		// switched on in the game, a light made plain is still drawn right (Light Limit Fix draws one without the inverse-square flag linear), and
+		// the switch in the game is mostly a short look at the difference, saved by nobody
+		[[nodiscard]] inline bool ShadersOff(const std::filesystem::path& a_root, bool& a_unread)
+		{
+			for (const auto* file : { "SettingsUser.json", "SettingsDefault.json" }) {
+				const auto on = Part(Part(CsSettings(a_root / "Data/SKSE/Plugins/CommunityShaders" / file, &a_unread), "General"), "Enable Shaders");
+				if (on.is_boolean()) {
+					return !on.get<bool>();
+				}
+			}
+			return false;
+		}
+
 		// whether the shader mod schedules local shadows itself: Open Shaders (its demand shader, its scheduler not switched off) or
 		// Bottled Shaders with Local Light Shadows on. Elsewhere a shadow light lives off the game's four slots and one past them is
 		// drawn by nobody, so a light handed over as a shadow light would go dark. a_unread: a file this rests on could not be read; with no
@@ -517,6 +532,7 @@ namespace GameLighting
 		bool shaderUnread = static_cast<bool>(rootError);
 		bool enbUnread = shaderUnread;
 		if (!rootError) {
+			out.shadersOff = out.communityShaders && Detail::ShadersOff(root, shaderUnread);
 			// a file that could not be read counts as not there (no inverse square from it) and is logged as unread
 			// the add-on counts only when its contents can be read (a file the shader compiler cannot open draws nothing): a file
 			// that is there and unreadable is logged as unread, never taken as inverse square
@@ -564,7 +580,7 @@ namespace GameLighting
 			// the scheduler is Light Limit Fix's own: none where that is not loaded. Intellightent beside Open Shaders: Open Shaders leaves the game's shadow lights to it and schedules none itself. A setting that
 			// could not be read is no yes either: a light handed over as a shadow light nobody draws goes dark, a plain one only casts none
 			bool       shadowUnread = false;
-			const bool scheduled = out.communityShaders && llf && !::GetModuleHandleW(L"intellightent-ng.dll") && Detail::ShadowSystem(root, shadowUnread).value_or(false);
+			const bool scheduled = out.communityShaders && !out.shadersOff && llf && !::GetModuleHandleW(L"intellightent-ng.dll") && Detail::ShadowSystem(root, shadowUnread).value_or(false);
 			out.shadowSystem = scheduled && !shadowUnread;
 			if (!shadowUnread) {
 				gSettingsWritten = written;
@@ -576,11 +592,11 @@ namespace GameLighting
 		}
 		out.shadersRead = !shaderUnread;
 		out.enbFilesChecked = !enbUnread;
-		out.inverseSquare = out.communityShaders && (out.shaderAddOn || out.shaderInLightLimitFix);
+		out.inverseSquare = out.communityShaders && !out.shadersOff && (out.shaderAddOn || out.shaderInLightLimitFix);
 		const auto enb = Detail::EnbLoaded();
 		out.modulesListed = enb.has_value();
 		out.enb = enb.value_or(false);
-		out.lighting = Decide(out.communityShaders, out.enb);
+		out.lighting = Decide(out.communityShaders && !out.shadersOff, out.enb);
 		return out;
 	}
 
@@ -641,7 +657,12 @@ namespace GameLighting
 		if (!a_found.modulesListed) {
 			out.warnings.emplace_back("lighting: the loaded modules could not be listed - no ENB assumed");
 		}
-		if (a_found.communityShaders && !a_found.inverseSquare && a_found.shadersRead) {
+		if (a_found.shadersOff) {
+			out.warnings.emplace_back(
+				"lighting: the shader mod is saved with its shaders switched off (Enable Shaders), so every light of ours is made for the game's own "
+				"- switched on and saved, they count from the next start");
+		}
+		if (a_found.communityShaders && !a_found.shadersOff && !a_found.inverseSquare && a_found.shadersRead) {
 			out.warnings.emplace_back("lighting: CommunityShaders.dll is loaded but no shader of it names inverse square - every light of ours is drawn plain (linear)");
 		}
 		return out;

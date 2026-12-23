@@ -11,6 +11,7 @@
 // Also here: the kind of an enchantment's or a spell's strongest effect (element and school), which the category
 // switches in the settings read, for weapons and spells alike.
 
+#include "ActiveEffects.h"
 #include "Fade.h"
 
 namespace Fade
@@ -125,14 +126,12 @@ namespace Fade
 			auto* data = RE::TESDataHandler::GetSingleton();
 			return data ? data->LookupForm<RE::EffectSetting>(0x00AA04, "Rite of Arcana.esp") : nullptr;
 		}();
-		auto* target = ritual ? a_actor->AsMagicTarget() : nullptr;
-		auto* effects = target ? target->GetActiveEffectList() : nullptr;
-		if (!effects) {
-			return false;
-		}
-		return std::ranges::any_of(*effects, [](const RE::ActiveEffect* a_effect) {
-			return a_effect && a_effect->GetBaseObject() == ritual && !a_effect->flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled);
+		bool on = false;
+		ActiveEffects::ForEach(ritual ? a_actor->AsMagicTarget() : nullptr, [&on](const RE::ActiveEffect& a_effect) {
+			on = a_effect.GetBaseObject() == ritual && !a_effect.flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled);
+			return !on;
 		});
+		return on;
 	}
 
 	bool ReadSpellHand(RE::Actor* a_actor, bool a_left, SpellHand& a_out)

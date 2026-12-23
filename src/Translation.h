@@ -119,13 +119,8 @@ namespace Translation
 				found.tooBig = true;
 				return found;
 			}
-			// UTF-16 comes in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
-			if (found.bytes % sizeof(char16_t) != 0) {
-				found.shortRead = true;
-				return found;
-			}
 			// the whole file in one read: the log's scan and the import walk the same units, so the log describes what is imported
-			std::u16string all(static_cast<std::size_t>(found.bytes / sizeof(char16_t)), u'\0');
+			std::u16string all(static_cast<std::size_t>((found.bytes + 1) / sizeof(char16_t)), u'\0');
 			std::uint64_t  got = 0;
 			// read until whole or a read gives nothing: an archive's stream may hand the file over in parts
 			for (std::uint64_t step = 1; got < all.size() * sizeof(char16_t) && step > 0;) {
@@ -133,10 +128,14 @@ namespace Translation
 				file.stream->DoRead(reinterpret_cast<std::byte*>(all.data()) + got, all.size() * sizeof(char16_t) - got, step);
 				got += step;
 			}
-			if (got != all.size() * sizeof(char16_t)) {
+			// an uncompressed file in an archive that stores names counts its name in its size (a length byte and up to 255 more). UTF-16 comes
+			// in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
+			if (got + 256 < found.bytes || got % sizeof(char16_t) != 0 || (got == 0 && found.bytes > 0)) {
 				found.shortRead = true;
 				return found;
 			}
+			found.bytes = got;
+			all.resize(static_cast<std::size_t>(got / sizeof(char16_t)));
 			found.marked = !all.empty() && all.front() == 0xFEFF;
 			if (!found.marked) {
 				return found;

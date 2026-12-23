@@ -1726,6 +1726,12 @@ namespace Fade
 		seen.rim.written = data->rimColor.alpha;
 		// ENB Lights For Effect Shaders lights a glow through a particle add-on; ENB's light follows the particles' size, late
 		// and only once they are small (measured), so the size falls with the cube of the fade
+		// an effect that made its add-ons anew let go of the old node: the new one is looked for, with a scale of its own
+		if (seen.enbGlow && !seen.enbGlow->parent) {
+			seen.enbGlow.reset();
+			seen.glowScale = {};
+			seen.enbSearched = false;
+		}
 		if (!seen.enbSearched) {
 			seen.enbSearched = true;
 			for (const auto& addon : a_effect->addonObjects) {

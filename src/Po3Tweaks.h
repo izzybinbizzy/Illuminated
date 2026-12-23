@@ -19,6 +19,7 @@
 #include "RE/Skyrim.h"
 #include "SKSE/SKSE.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -102,20 +103,27 @@ namespace Po3Tweaks
 		}
 	}
 
+	namespace Detail
+	{
+		// a_native: the game naming its own forms counts too
+		[[nodiscard]] inline Po3TweaksText::State Look(bool a_native)
+		{
+			const bool  dll = REX::W32::GetModuleHandleW(L"po3_Tweaks") != nullptr;
+			const auto  fn = dll ? Export() : nullptr;
+			const bool  on = fn && IniOn();
+			const auto* proof = a_native ? RE::TESForm::LookupByID(Po3TweaksText::kProofForm) : nullptr;
+			const char* neif = NeifEditorID(proof);
+			const char* native = neif && *neif ? neif : proof ? proof->GetFormEditorID() :
+			                                                    nullptr;
+			return Po3TweaksText::Judge(dll, fn != nullptr, on, on ? fn(Po3TweaksText::kProofForm) : nullptr, native);
+		}
+	}
+
 	// judged the first time it is asked, which must be after the data has loaded (the proof form must be there): each plugin asks first
 	// at its data-loaded message through Judge()
 	[[nodiscard]] inline Po3TweaksText::State StateNow()
 	{
-		static const Po3TweaksText::State state = [] {
-			const bool  dll = REX::W32::GetModuleHandleW(L"po3_Tweaks") != nullptr;
-			const auto  fn = dll ? Detail::Export() : nullptr;
-			const bool  on = fn && Detail::IniOn();
-			const auto* proof = RE::TESForm::LookupByID(Po3TweaksText::kProofForm);
-			const char* neif = Detail::NeifEditorID(proof);
-			const char* native = neif && *neif ? neif : proof ? proof->GetFormEditorID() :
-			                                                    nullptr;
-			return Po3TweaksText::Judge(dll, fn != nullptr, on, on ? fn(Po3TweaksText::kProofForm) : nullptr, native);
-		}();
+		static const Po3TweaksText::State state = Detail::Look(true);
 		return state;
 	}
 
@@ -123,13 +131,17 @@ namespace Po3Tweaks
 	[[nodiscard]] inline bool KeepsEditorIDs() { return Po3TweaksText::NamesKept(StateNow()); }
 
 	// at the data-loaded message, before anything reads a form by editor ID: judged once and logged; when Tweaks does not keep them,
-	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement)
-	inline void Judge(std::string_view a_mod) noexcept
+	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement).
+	// a_byTweaksAlone: a mod this one lights through that reads names from Tweaks only, so names kept by another mod do not do for it
+	inline void Judge(std::string_view a_mod, std::string_view a_byTweaksAlone = {}) noexcept
 	{
 		try {
 			const auto state = StateNow();
 			if (Po3TweaksText::NamesKept(state)) {
 				SKSE::log::info("{}", Po3TweaksText::Describe(state));
+				if (state == Po3TweaksText::State::kNativeNames && !a_byTweaksAlone.empty()) {
+					SKSE::log::error("{}", Po3TweaksText::AloneText(a_mod, a_byTweaksAlone, Detail::Look(false)));
+				}
 				return;
 			}
 			SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
@@ -172,6 +184,40 @@ namespace Po3Tweaks
 		return a_file->compileIndex == 0xFE && (!REL::Module::IsVR() || RE::TESDataHandler::GetVRCompiledFileCollection(false) != nullptr);
 	}
 
+	// a plugin's file name as our own files hold it, in UTF-8: the game keeps it in Windows' own code page (a_codePage 0), and a
+	// settings file with such a byte in it is read back as other letters. The name as it is when Windows cannot turn it
+	[[nodiscard]] inline std::string FileText(std::string_view a_name, std::uint32_t a_codePage = 0)
+	{
+		if (std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
+			return std::string(a_name);
+		}
+		const auto   size = static_cast<std::int32_t>(a_name.size());
+		std::wstring wide(a_name.size(), L'\0');  // never more units than bytes
+		const auto   units = REX::W32::MultiByteToWideChar(a_codePage, 0, a_name.data(), size, wide.data(), size);
+		std::string  out(static_cast<std::size_t>((std::max)(units, 0)) * 3, '\0');  // never more than 3 bytes a unit
+		const auto   bytes = units > 0 ? REX::W32::WideCharToMultiByte(65001, 0, wide.data(), units, out.data(), static_cast<std::int32_t>(out.size()), nullptr, nullptr) : 0;
+		if (bytes <= 0) {
+			return std::string(a_name);
+		}
+		out.resize(static_cast<std::size_t>(bytes));
+		return out;
+	}
+
+	// the plugin a text names, its name as the game holds it or as FileText gives it
+	[[nodiscard]] inline const RE::TESFile* FileNamed(RE::TESDataHandler* a_data, std::string_view a_name)
+	{
+		const auto* file = a_data ? a_data->LookupModByName(a_name) : nullptr;
+		if (file || !a_data || std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
+			return file;
+		}
+		for (const auto* one : a_data->files) {
+			if (const auto text = one ? FileText(one->GetFilename()) : std::string(); text.size() == a_name.size() && _strnicmp(text.data(), a_name.data(), text.size()) == 0) {
+				return one;
+			}
+		}
+		return nullptr;
+	}
+
 	// a form our files name, by either spelling (Po3TweaksText::ParseKey); an editor ID through the game's own map, which Tweaks fills for
 	// the kinds it keeps (the game itself keeps races, keywords, globals and a few more)
 	[[nodiscard]] inline RE::TESForm* FormOf(const Po3TweaksText::FormKey& a_key)
@@ -181,8 +227,8 @@ namespace Po3Tweaks
 			{
 				// LookupForm adds the number to the file's index, so it must be the plugin's own part only
 				auto*       dh = RE::TESDataHandler::GetSingleton();
-				const auto* file = dh ? dh->LookupModByName(a_key.plugin) : nullptr;
-				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, LoadedLight(file)), a_key.plugin) : nullptr;
+				const auto* file = FileNamed(dh, a_key.plugin);
+				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, LoadedLight(file)), file->GetFilename()) : nullptr;
 			}
 		case Po3TweaksText::Key::kEditorID:
 			// its own copy: a trimmed key is a view into a longer line, and the lookup reads to a NUL

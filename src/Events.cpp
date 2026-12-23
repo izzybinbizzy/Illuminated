@@ -42,6 +42,7 @@ namespace Plugin
 			DropHerShadow();       // her shadow carriers too: the next player update hangs new ones
 			DropSheathedGlow();    // the Flame Thrall's glow while put away, hung again at the next player update
 			DropBurningBanners();  // a loading screen took them out of the scene; a banner lights again at its next stage
+			DropGroundWeapons(false);
 		}
 
 		// a menu closed: the shader mod's shadows may have been switched off and saved meanwhile. The lights it would now leave out are made
@@ -149,6 +150,9 @@ namespace Plugin
 			{
 				const bool hadBody = a_this->Get3D() != nullptr;
 				set(a_this, a_object, a_queue3DTasks);
+				if constexpr (std::is_same_v<T, RE::PlayerCharacter>) {
+					NoteSheathedGlow();  // the glow hangs on the old body's hand
+				}
 				// a load clears thousands of empty slots: nothing came and nothing went, so nothing is noted
 				if (!a_object && !hadBody) {
 					return;

@@ -203,7 +203,7 @@ namespace Fade::Items
 				return {};
 			}
 			const auto local = a_form->GetLocalFormID();
-			return std::format("{}|0x{:06X}", file->GetFilename(), local);
+			return std::format("{}|0x{:06X}", Po3Tweaks::FileText(file->GetFilename()), local);
 		}
 
 		// FormText::Parse: the plugin and the id both trimmed, an empty plugin refused, the whole id text the number
@@ -224,9 +224,9 @@ namespace Fade::Items
 			}
 			const auto  spec = FormText::Parse(a_key);
 			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
+			const auto* file = Po3Tweaks::FileNamed(dh, spec.plugin);
 			// the plugin's own part of the id: a load-order prefix copied from a record editor named another form (L11)
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), spec.plugin) : nullptr;
+			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), file->GetFilename()) : nullptr;
 			return form ? form->GetFormID() : 0;
 		}
 

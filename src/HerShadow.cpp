@@ -4,6 +4,7 @@
 // A glowing weapon's light sits at the middle of the weapon, not in the fist at its grip: Light Placer 5.2.0 places our rows' lights
 // so itself (CenterOnBounds), and the record route's own light is moved here (PlaceWeaponGlows).
 
+#include "ArrowLanded.h"
 #include "Plugin.h"
 #include "GroundConfig.h"
 #include "HandMerge.h"
@@ -152,6 +153,10 @@ namespace Plugin
 				if (!a_light->parent || !name || std::string_view(name) != kArtLightName) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
+				if (OnItsPoint(a_light)) {
+					placed = true;
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
 				a_light->local.translate = a_light->parent->world.Invert() * centre;
 				a_light->world.translate = centre;
 				placed = true;
@@ -202,6 +207,8 @@ namespace Plugin
 
 	void WatchWeaponGlows()
 	{
+		// the record route's light on an arrow is the game's own, made from our record
+		ArrowLanded::Watch([](RE::NiPointLight* a_light) { return RecordRoute() || (a_light->name.c_str() && StrayLights::IsOurs(a_light->name.c_str())); });
 		HandMerge::gBodyGlow = CastGlow;
 		HandMerge::gPlaced = [](const RE::NiLight* a_light) { return a_light->name.c_str() && StrayLights::IsOurs(a_light->name.c_str()); };
 		static GlowSinks sinks;
