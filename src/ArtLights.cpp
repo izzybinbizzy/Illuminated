@@ -525,7 +525,7 @@ namespace Plugin
 					// a row on the weapon's own record (the staves, mostly) before one on its model
 					record = LitByItsSpell(*weapon) ? nullptr : RecordLightFor(FormIdKey(weapon->GetFormID()), artifact, &at);
 					if (const auto& model = ModelKey(weapon, weapon->GetModel()); !record && !model.empty()) {
-						record = RecordLightFor(model, artifact, &at);
+						record = ModelLightFor(*weapon, model, artifact, &at);
 					}
 				} else {
 					for (const auto& key : ShieldKeys(shield)) {

@@ -291,6 +291,8 @@ namespace Plugin
 	void                      RecordTablesReady();                                                // the data load is done: RecordFlicker may read the tables
 	// nullptr: no row lights that model now. a_at: that row's measured point on the model, if it has one
 	[[nodiscard]] RE::TESObjectLIGH* RecordLightFor(const std::string& a_model, bool a_artifact = false, std::optional<RE::NiPoint3>* a_at = nullptr);
+	// the same for a_form's model, none when every row on it leaves a_form out (a blackList), as with Light Placer
+	[[nodiscard]] RE::TESObjectLIGH* ModelLightFor(const RE::TESForm& a_form, const std::string& a_model, bool a_artifact, std::optional<RE::NiPoint3>* a_at);
 	[[nodiscard]] RE::TESObjectLIGH* RecordLightOfData(const std::string& a_model);                          // its strongest row's light, whatever the settings
 	[[nodiscard]] float              RecordFadeNow(const RE::TESObjectLIGH* a_record, const void* a_light);  // its fade now, a flicker's keys played
 	// ArtLights.cpp: a light of ours on every art effect and

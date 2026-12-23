@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 34;
+	inline constexpr int kCount = 49;
 
 	namespace fs = std::filesystem;
 
@@ -169,26 +169,40 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(fs::is_directory(GameLighting::GameFolder(ec)) && !ec);
 		}
 		{
-			// the shader mod saved with its shaders off: the player's own value first, then the default, then on
+			// the shader mod saved with its shaders off: the player's General section alone when there is one, else an override, else the default
 			const auto root = Game("shaders off", true, false);
 			bool       unread = false;
-			const auto off = [&] { return GameLighting::Detail::ShadersOff(root, unread); };
-			GAMELIGHTING_CHECK(!off());
+			const auto shadersOff = [&] { return GameLighting::Detail::ShadersOff(root, unread); };
+			GAMELIGHTING_CHECK(!shadersOff());
 			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
-			GAMELIGHTING_CHECK(off());
+			GAMELIGHTING_CHECK(shadersOff());
+			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Shaders":true}})");
+			GAMELIGHTING_CHECK(!shadersOff());
+			// b482ad9dac: a value that is no switch takes the default's place all the same, and the shader mod passes over it
+			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Shaders":0}})");
+			GAMELIGHTING_CHECK(!shadersOff());
+			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":true}})");
+			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Shaders":false}})");
+			GAMELIGHTING_CHECK(shadersOff());
 			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Async":true}})");
-			GAMELIGHTING_CHECK(off());
+			GAMELIGHTING_CHECK(!shadersOff());
+			fs::remove_all(root / cs / "Overrides");
+			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
+			GAMELIGHTING_CHECK(!shadersOff());
 			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Shaders":true}})");
-			GAMELIGHTING_CHECK(!off());
+			GAMELIGHTING_CHECK(!shadersOff());
 			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Shaders":false}})");
 			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":true}})");
-			GAMELIGHTING_CHECK(off() && !unread);
+			GAMELIGHTING_CHECK(shadersOff() && !unread);
 			for (const char* odd : { R"({"General":{"Enable Shaders":0}})", R"({"General":[]})", "{}" }) {
 				Put(root / cs / "SettingsUser.json", odd);
-				GAMELIGHTING_CHECK(!off() && !unread);
+				GAMELIGHTING_CHECK(!shadersOff() && !unread);
 			}
 			Put(root / cs / "SettingsUser.json", R"({"General":)");
-			GAMELIGHTING_CHECK(!off() && unread);
+			GAMELIGHTING_CHECK(!shadersOff() && unread);
+			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
+			unread = false;
+			GAMELIGHTING_CHECK(!shadersOff() && unread);
 		}
 		{
 			using GameLighting::Detail::DisabledAtBoot;
@@ -214,6 +228,9 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(!asked());
 			record("another content");
 			GAMELIGHTING_CHECK(asked());
+			Put(root / cs / "SettingsDefault.json", override);
+			Put(root / cs / "Overrides/LightingPatch_.json", R"({"Disable at Boot": {"InverseSquareLighting": 0}})");
+			GAMELIGHTING_CHECK(!asked());
 			GAMELIGHTING_CHECK(!unread);
 		}
 		std::error_code ec;

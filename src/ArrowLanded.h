@@ -34,7 +34,9 @@ namespace ArrowLanded
 		const RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(a_arrow));
 		const auto*                            base = ref ? ref->GetBaseObject() : nullptr;
 		auto*                                  root = base && gArrows.contains(base->GetFormID()) ? ref->Get3D() : nullptr;
-		if (!root) {
+		// its number may be another arrow's by now: one still in flight has hit nothing
+		const auto* arrow = root ? ref->As<RE::Projectile>() : nullptr;
+		if (!arrow || arrow->GetProjectileRuntimeData().impacts.empty()) {
 			return;
 		}
 		const auto turn = LightKit::Turn();

@@ -17,6 +17,7 @@
 #include "REX/W32/KERNEL32.h"
 #include "SKSE/SKSE.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -128,9 +129,11 @@ namespace Translation
 				file.stream->DoRead(reinterpret_cast<std::byte*>(all.data()) + got, all.size() * sizeof(char16_t) - got, step);
 				got += step;
 			}
-			// an uncompressed file in an archive that stores names counts its name in its size (a length byte and up to 255 more). UTF-16 comes
-			// in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
-			if (got + 256 < found.bytes || got % sizeof(char16_t) != 0 || (got == 0 && found.bytes > 0)) {
+			// an uncompressed file in an archive that stores names counts its name in its size: a length byte and the name, with its folders or without.
+			// UTF-16 comes in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
+			const auto missing = found.bytes - (std::min)(got, found.bytes);
+			const bool whole = missing == 0 || missing == found.path.size() + 1 || missing == found.path.size() - found.path.rfind('\\');
+			if (!whole || got % sizeof(char16_t) != 0 || (got == 0 && found.bytes > 0)) {
 				found.shortRead = true;
 				return found;
 			}

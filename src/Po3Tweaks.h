@@ -184,6 +184,29 @@ namespace Po3Tweaks
 		return a_file->compileIndex == 0xFE && (!REL::Module::IsVR() || RE::TESDataHandler::GetVRCompiledFileCollection(false) != nullptr);
 	}
 
+	namespace Detail
+	{
+		// a text in a code page as Windows' own letters; empty when it cannot be turned
+		[[nodiscard]] inline std::wstring Wide(std::string_view a_text, std::uint32_t a_codePage)
+		{
+			const auto   size = static_cast<std::int32_t>(a_text.size());
+			std::wstring out(a_text.size(), L'\0');  // never more units than bytes
+			const auto   units = REX::W32::MultiByteToWideChar(a_codePage, 0, a_text.data(), size, out.data(), size);
+			out.resize(static_cast<std::size_t>((std::max)(units, 0)));
+			return out;
+		}
+
+		// the same in small letters, accented ones too, to compare two names
+		[[nodiscard]] inline std::wstring Small(std::string_view a_text, std::uint32_t a_codePage)
+		{
+			constexpr std::uint32_t kLowercase = 0x100;  // LCMAP_LOWERCASE: a letter for a letter
+			auto                    wide = Wide(a_text, a_codePage);
+			auto                    out = wide;
+			const auto              size = static_cast<std::int32_t>(wide.size());
+			return size > 0 && REX::W32::LCMapStringEx(L"", kLowercase, wide.data(), size, out.data(), size, nullptr, nullptr, 0) == size ? out : wide;
+		}
+	}
+
 	// a plugin's file name as our own files hold it, in UTF-8: the game keeps it in Windows' own code page (a_codePage 0), and a
 	// settings file with such a byte in it is read back as other letters. The name as it is when Windows cannot turn it
 	[[nodiscard]] inline std::string FileText(std::string_view a_name, std::uint32_t a_codePage = 0)
@@ -191,11 +214,9 @@ namespace Po3Tweaks
 		if (std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
 			return std::string(a_name);
 		}
-		const auto   size = static_cast<std::int32_t>(a_name.size());
-		std::wstring wide(a_name.size(), L'\0');  // never more units than bytes
-		const auto   units = REX::W32::MultiByteToWideChar(a_codePage, 0, a_name.data(), size, wide.data(), size);
-		std::string  out(static_cast<std::size_t>((std::max)(units, 0)) * 3, '\0');  // never more than 3 bytes a unit
-		const auto   bytes = units > 0 ? REX::W32::WideCharToMultiByte(65001, 0, wide.data(), units, out.data(), static_cast<std::int32_t>(out.size()), nullptr, nullptr) : 0;
+		const auto  wide = Detail::Wide(a_name, a_codePage);
+		std::string out(wide.size() * 3, '\0');  // never more than 3 bytes a unit
+		const auto  bytes = wide.empty() ? 0 : REX::W32::WideCharToMultiByte(65001, 0, wide.data(), static_cast<std::int32_t>(wide.size()), out.data(), static_cast<std::int32_t>(out.size()), nullptr, nullptr);
 		if (bytes <= 0) {
 			return std::string(a_name);
 		}
@@ -203,19 +224,23 @@ namespace Po3Tweaks
 		return out;
 	}
 
-	// the plugin a text names, its name as the game holds it or as FileText gives it
+	// the plugin a text names, its name as FileText gives it or as the game holds it (a file written before FileText did)
 	[[nodiscard]] inline const RE::TESFile* FileNamed(RE::TESDataHandler* a_data, std::string_view a_name)
 	{
-		const auto* file = a_data ? a_data->LookupModByName(a_name) : nullptr;
-		if (file || !a_data || std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
-			return file;
+		if (!a_data) {
+			return nullptr;
 		}
+		if (std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
+			return a_data->LookupModByName(a_name);
+		}
+		// as UTF-8 first: its bytes may be another plugin's name in Windows' own code page
+		const auto name = Detail::Small(a_name, 65001);
 		for (const auto* one : a_data->files) {
-			if (const auto text = one ? FileText(one->GetFilename()) : std::string(); text.size() == a_name.size() && _strnicmp(text.data(), a_name.data(), text.size()) == 0) {
+			if (one && !name.empty() && Detail::Small(one->GetFilename(), 0) == name) {
 				return one;
 			}
 		}
-		return nullptr;
+		return a_data->LookupModByName(a_name);
 	}
 
 	// a form our files name, by either spelling (Po3TweaksText::ParseKey); an editor ID through the game's own map, which Tweaks fills for

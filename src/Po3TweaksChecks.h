@@ -16,7 +16,7 @@ namespace Po3TweaksChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks Run makes (raise it when checks are added)
-	inline constexpr int kCount = 29;
+	inline constexpr int kCount = 30;
 
 #define PO3_CHECK(x) a_check((x), #x, __LINE__)
 

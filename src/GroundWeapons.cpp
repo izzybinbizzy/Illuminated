@@ -13,6 +13,7 @@
 #include "Plugin.h"
 
 #include <atomic>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -31,6 +32,7 @@ namespace Plugin
 		{
 			RE::NiPointer<RE::NiPointLight> light;
 			RE::NiPointer<RE::BSLight>      bs;
+			std::optional<RE::NiPoint3>     at;  // its row's point, or none: the model's middle
 		};
 
 		enum class Said : std::uint8_t
@@ -43,6 +45,7 @@ namespace Plugin
 		std::vector<std::pair<RE::FormID, Said>> gNoted;  // gNotedLock
 		std::atomic<bool>                        gWork{ false };
 		std::atomic<bool>                        gLookAll{ false };  // a setting moved: every one of them is judged again
+		std::atomic<bool>                        gFull{ false };     // one stays dark for the limit: judged again as the player comes to another cell
 		// the main thread's
 		std::unordered_map<RE::FormID, int> gHere;  // the weapons in the loaded world a row can light -> looks left for their 3D
 		std::unordered_map<RE::FormID, Lit> gLit;
@@ -87,7 +90,7 @@ namespace Plugin
 			auto* record = RecordLightFor(FormIdKey(a_weapon.GetFormID()), false, &a_at);
 			if (!record) {
 				const char* model = a_weapon.GetModel();
-				record = model && *model ? RecordLightFor(NormalPath(model), false, &a_at) : nullptr;
+				record = model && *model ? ModelLightFor(a_weapon, NormalPath(model), false, &a_at) : nullptr;
 			}
 			return record;
 		}
@@ -111,6 +114,39 @@ namespace Plugin
 			gLit.erase(it);
 		}
 
+		[[nodiscard]] float AwaySquared(RE::FormID a_id)
+		{
+			const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			return ref && player ? ref->GetPosition().GetSquaredDistance(player->GetPosition()) : (std::numeric_limits<float>::max)();
+		}
+
+		// the farthest lit one, when it lies farther from the player than a_id; 0: none does
+		[[nodiscard]] RE::FormID FartherThan(RE::FormID a_id)
+		{
+			float      most = AwaySquared(a_id);
+			RE::FormID out = 0;
+			for (const auto& [id, lit] : gLit) {
+				if (const float away = AwaySquared(id); away > most) {
+					most = away;
+					out = id;
+				}
+			}
+			return out;
+		}
+
+		class CellWatch final : public RE::BSTEventSink<RE::BGSActorCellEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::BGSActorCellEvent*, RE::BSTEventSource<RE::BGSActorCellEvent>*) override
+			{
+				if (gFull.load(std::memory_order_relaxed)) {
+					LookAtGroundWeapons();
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
 		// false: nothing hangs on it yet and another look is worth it
 		bool Light(RE::FormID a_id)
 		{
@@ -127,17 +163,25 @@ namespace Plugin
 				return true;
 			}
 			if (const auto it = gLit.find(a_id); it != gLit.end()) {
-				Dress(it->second.light.get(), record);
-				return true;
-			}
-			if (gLit.size() >= GlowLimit()) {
-				return true;  // it is looked at again when one of the lit ones goes
+				if (it->second.at == at) {
+					Dress(it->second.light.get(), record);
+					return true;
+				}
+				PutOut(a_id);  // the row that lights it now has another point
 			}
 			auto* root = ref->Is3DLoaded() ? ref->Get3D() : nullptr;
 			auto* node = root ? root->AsNode() : nullptr;
 			auto* scene = LightKit::Scene();
 			if (!node || !node->parent || !scene) {
 				return false;
+			}
+			if (gLit.size() >= GlowLimit()) {
+				gFull.store(true, std::memory_order_relaxed);
+				const auto other = FartherThan(a_id);
+				if (other == 0) {
+					return true;  // looked at again when one of the lit ones goes, or in another cell
+				}
+				PutOut(other);
 			}
 			auto* light = LightKit::CloneLight();
 			if (!light) {
@@ -152,7 +196,7 @@ namespace Plugin
 			if (!bs) {
 				return false;
 			}
-			gLit.emplace(a_id, Lit{ RE::NiPointer<RE::NiPointLight>(light), RE::NiPointer<RE::BSLight>(bs) });
+			gLit.emplace(a_id, Lit{ RE::NiPointer<RE::NiPointLight>(light), RE::NiPointer<RE::BSLight>(bs), at });
 			return true;
 		}
 	}
@@ -162,6 +206,10 @@ namespace Plugin
 		REL::Relocation<std::uintptr_t> vtbl{ RE::TESObjectREFR::VTABLE[0] };
 		Load3D::original = vtbl.write_vfunc(0x6A, Load3D::thunk);
 		Release3D::original = vtbl.write_vfunc(0x6B, Release3D::thunk);
+		static CellWatch watch;
+		if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+			player->AsBGSActorCellEventSource()->AddEventSink(&watch);
+		}
 	}
 
 	void LookAtGroundWeapons()
@@ -181,6 +229,9 @@ namespace Plugin
 			noted.swap(gNoted);
 		}
 		bool all = gLookAll.exchange(false, std::memory_order_relaxed);
+		if (all) {
+			gFull.store(false, std::memory_order_relaxed);  // said again below by one that finds no place
+		}
 		for (const auto& [id, said] : noted) {
 			all = all || gLit.contains(id);  // its place is free for one that waits
 			PutOut(id);                      // its 3D is another one now, or gone
@@ -191,12 +242,18 @@ namespace Plugin
 			}
 		}
 		bool again = false;
+		bool freed = false;
 		for (auto& [id, looks] : gHere) {
 			if (looks <= 0 && !all) {
 				continue;
 			}
-			looks = Light(id) ? 0 : (std::max)(looks, 1) - 1;
+			const auto lit = gLit.size();
+			looks = Light(id) ? 0 : (all ? kLooks : looks) - 1;
 			again = again || looks > 0;
+			freed = freed || gLit.size() < lit;
+		}
+		if (freed) {
+			LookAtGroundWeapons();  // one that waited for a place may stand before the one that left
 		}
 		if (again) {
 			gWork.store(true, std::memory_order_relaxed);

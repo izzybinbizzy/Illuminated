@@ -656,6 +656,13 @@ namespace Plugin
 		return nullptr;
 	}
 
+	RE::TESObjectLIGH* ModelLightFor(const RE::TESForm& a_form, const std::string& a_model, bool a_artifact, std::optional<RE::NiPoint3>* a_at)
+	{
+		const auto& left = LastCoverage().blackByModel;
+		const auto  it = left.find(a_model);
+		return it != left.end() && it->second.contains(a_form.GetFormID()) ? nullptr : RecordLightFor(a_model, a_artifact, a_at);
+	}
+
 	RE::TESObjectLIGH* RecordLightOfData(const std::string& a_model)
 	{
 		const auto it = gChoices.find(a_model);

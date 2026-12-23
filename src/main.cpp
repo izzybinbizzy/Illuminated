@@ -231,7 +231,7 @@ namespace
 				const auto                    module = RelightModule();
 				const auto                    version = module && GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0 ? REL::GetFileVersion(path.data()) : std::nullopt;
 				if (!version || *version < REL::Version(4, 2, 0, 0)) {
-					RE::DebugMessageBox("Illuminated - Spell Lighting NG and RELight - Spell Lighting NG are both installed, so neither of them runs. Remove one of them.");
+					RE::DebugMessageBox("Illuminated - Spell Lighting NG and RELight - Spell Lighting NG are both installed, so Illuminated does not run. Remove one of them.");
 				}
 			}
 			return;

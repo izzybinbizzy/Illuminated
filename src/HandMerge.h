@@ -77,7 +77,15 @@ namespace HandMerge
 
 	// main thread only; the player's lights darkened this frame (held until the next player update's TakeBack)
 	inline std::vector<Written> gWritten;
-	inline std::atomic<bool>    gHolding{ false };  // gWritten holds a light; set in a turn
+	// lights TakeBack took our mark off, by address (compared with the scene's own lights only): Light Placer, which writes that word on its
+	// own threads, may have read it before and written the mark back after. looks: the player updates it is still asked about
+	struct Unmarked
+	{
+		const RE::NiLight* light{ nullptr };
+		int                looks{ 0 };
+	};
+	inline std::vector<Unmarked> gUnmarked;
+	inline std::atomic<bool>     gHolding{ false };  // gWritten holds a light; set in a turn
 
 	// one of the player's lights a carrier took this frame, with its fade before the carry darkened it
 	struct Weighted
@@ -219,6 +227,8 @@ namespace HandMerge
 			auto& rt = it->light->GetLightRuntimeData();
 			if (it->marked) {
 				MarkDisabled(it->light.get(), false);
+				std::erase_if(gUnmarked, [&](const Unmarked& a_one) { return a_one.light == it->light.get(); });
+				gUnmarked.push_back({ .light = it->light.get(), .looks = 2 });
 			}
 			if (rt.fade == 0.0f) {
 				rt.fade = it->ownFade;
@@ -602,10 +612,7 @@ namespace HandMerge
 				casting[h] = bs ? bs->light.get() : nullptr;
 			}
 			const auto& at = a_body->world.translate;
-			// right after TakeBack nothing is held, so a light that still wears our mark got it back from Light Placer, which read its word before
-			// the mark came off and wrote it after
-			const bool stale = gFlagWords.load(std::memory_order_relaxed) && gWritten.empty();
-			const auto look = [&](const auto& a_list) {
+			const auto  look = [&](const auto& a_list) {
 				for (const auto& bs : a_list) {
 					auto* object = bs ? bs->light.get() : nullptr;
 					if (!object || object->GetAppCulled() || object->world.translate.GetSquaredDistance(at) > kOnPlayer * kOnPlayer) {
@@ -621,9 +628,6 @@ namespace HandMerge
 						continue;
 					}
 					if (light == casting[0] || light == casting[1] || (a_mod.ours && a_mod.ours(light)) || (a_mod.spellKind && (a_mod.spellKind(light) & kEnchanted) != 0)) {
-						if (stale && (LightKit::Isl::Read(light)[0] & kDisabled) != 0) {
-							MarkDisabled(light, false);
-						}
 						Add(a_hand, light);
 					}
 				}
@@ -754,6 +758,27 @@ namespace HandMerge
 			return true;
 		}
 
+		[[nodiscard]] inline bool WasOurs(const RE::NiLight* a_light) { return std::ranges::find(gUnmarked, a_light, &Unmarked::light) != gUnmarked.end(); }
+
+		// right after TakeBack nothing is held, so a light of gUnmarked that wears the mark again got it back from Light Placer: off once more
+		inline void TakeMarksOff(RE::ShadowSceneNode* a_scene)
+		{
+			if (gUnmarked.empty() || !gWritten.empty()) {
+				return;
+			}
+			const auto look = [](const auto& a_list) {
+				for (const auto& bs : a_list) {
+					auto* light = bs ? bs->light.get() : nullptr;
+					if (light && WasOurs(light) && (LightKit::Isl::Read(light)[0] & kDisabled) != 0) {
+						MarkDisabled(light, false);
+					}
+				}
+			};
+			look(a_scene->GetRuntimeData().activeLights);
+			look(a_scene->GetRuntimeData().activeShadowLights);
+			std::erase_if(gUnmarked, [](Unmarked& a_one) { return --a_one.looks <= 0; });
+		}
+
 		// each of a_hand's lights dark and hidden for the frame, its own values kept for TakeBack (in the caller's turn)
 		inline void Darken(const Hand& a_hand)
 		{
@@ -768,8 +793,8 @@ namespace HandMerge
 				if (std::ranges::any_of(gWritten, [light](const Written& a_one) { return a_one.light.get() == light; })) {
 					continue;
 				}
-				// one marked already is another hold's to clear
-				const bool mark = words && (LightKit::Isl::Read(light)[0] & kDisabled) == 0;
+				// one marked already is another hold's to clear, but for a mark of ours Light Placer wrote back
+				const bool mark = words && ((LightKit::Isl::Read(light)[0] & kDisabled) == 0 || WasOurs(light));
 				auto&      rt = light->GetLightRuntimeData();
 				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .marked = mark, .owner = OwnerByParents(light), .lent = {} });
 				rt.fade = 0.0f;
@@ -790,6 +815,9 @@ namespace HandMerge
 			float              fade{ 0.0f };      // its own values, once put out
 			float              radius{ 0.0f };
 			bool               out{ false };
+#ifdef FADE_DEBUG_PAGE
+			bool told{ false };
+#endif
 		};
 		inline std::vector<Stood> gStood;
 
@@ -826,7 +854,7 @@ namespace HandMerge
 				const auto it = std::ranges::find_if(there, [&](const RE::NiPointLight* a_light) { return a_light == a_one.light; });
 				if (it == there.end()) {
 #ifdef FADE_DEBUG_PAGE
-					if (a_one.out) {
+					if (a_one.out && !std::exchange(a_one.told, true)) {
 						SKSE::log::info("[HELD-HIDDEN] put out, then gone from the scene's lists: remembered | {}", static_cast<const void*>(a_one.light));
 					}
 #endif
@@ -1499,6 +1527,7 @@ namespace HandMerge
 		auto*       scene = LightKit::Scene();
 		if (scene) {
 			const auto turn = LightKit::Turn();
+			TakeMarksOff(scene);
 			PutOutLoose(scene, player);
 		}
 		const bool drawn = state && state->GetWeaponState() != RE::WEAPON_STATE::kSheathed;

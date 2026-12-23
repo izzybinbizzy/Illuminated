@@ -208,22 +208,18 @@ namespace GameLighting
 			return noted == std::format("{:x}", std::hash<std::string>{}(a_text)) || noted == std::format("{:x}", std::hash<std::string>{}(lines));
 		}
 
-		// Community Shaders' own switch, as 1.4.6 reads it: a feature named true under "Disable at Boot" is never loaded, and its shader
-		// file then draws nothing. Its loader starts from SettingsDefault.json, lays the overrides for every feature (ForEveryFeature)
-		// over it, then each top-level key of SettingsUser.json, so the user file's section, when it has one, decides alone. A file that is
-		// not there, or cannot be read or parsed, switches nothing off. a_anyLayer: later versions lay the overrides over the user file, so
-		// a caller a feature wrongly taken as loaded would hurt takes the word of either
-		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature, bool a_anyLayer, bool* a_unread)
+		// something Community Shaders switches off in a section of its settings, as 1.4.6 reads it: its loader starts from SettingsDefault.json,
+		// lays the overrides for every feature (ForEveryFeature) over it, then each top-level key of SettingsUser.json, so the user file's
+		// section, when it has one, decides alone. A file that is not there, or cannot be read or parsed, switches nothing off. named: whether a
+		// file's settings switch it off, or nothing when they do not name it (a value that is no switch is taken over and ignored). a_anyLayer: later versions lay the overrides over the user file, so a caller a feature
+		// wrongly taken as loaded would hurt takes the word of either
+		template <class Named>
+		[[nodiscard]] inline bool OffInSettings(const std::filesystem::path& a_root, const char* a_section, const Named& named, bool a_anyLayer, bool* a_unread)
 		{
-			const auto named = [a_feature](const nlohmann::json& a_settings) -> std::optional<bool> {
-				const auto boot = Part(a_settings, "Disable at Boot");
-				const auto it = boot.find(std::string(a_feature));
-				return it != boot.end() && it->is_boolean() ? std::optional<bool>(it->get<bool>()) : std::nullopt;
-			};
 			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
 			const auto user = CsSettings(folder / "SettingsUser.json", a_unread);
 			const auto own = named(user);
-			if (own.value_or(false) || (!a_anyLayer && user.contains("Disable at Boot"))) {
+			if (own.value_or(false) || (!a_anyLayer && user.contains(a_section))) {
 				return own.value_or(false);
 			}
 			const auto          applied = a_anyLayer ? nlohmann::json{} : CsSettings(folder / "AppliedOverrides.json", a_unread);
@@ -254,6 +250,17 @@ namespace GameLighting
 				return given.value_or(false);
 			}
 			return named(CsSettings(folder / "SettingsDefault.json", a_unread)).value_or(false);
+		}
+
+		// a feature named true under "Disable at Boot" is never loaded, and its shader file then draws nothing
+		[[nodiscard]] inline bool DisabledAtBoot(const std::filesystem::path& a_root, std::string_view a_feature, bool a_anyLayer, bool* a_unread)
+		{
+			const auto named = [a_feature](const nlohmann::json& a_settings) -> std::optional<bool> {
+				const auto boot = Part(a_settings, "Disable at Boot");
+				const auto it = boot.find(std::string(a_feature));
+				return it != boot.end() ? std::optional<bool>(it->is_boolean() && it->get<bool>()) : std::nullopt;
+			};
+			return OffInSettings(a_root, "Disable at Boot", named, a_anyLayer, a_unread);
 		}
 
 		// whether a shader's CODE names a_word: text in // and /* */ comments is left out, so a note such as "InverseSquare is not
@@ -362,13 +369,15 @@ namespace GameLighting
 		// the switch in the game is mostly a short look at the difference, saved by nobody
 		[[nodiscard]] inline bool ShadersOff(const std::filesystem::path& a_root, bool& a_unread)
 		{
-			for (const auto* file : { "SettingsUser.json", "SettingsDefault.json" }) {
-				const auto on = Part(Part(CsSettings(a_root / "Data/SKSE/Plugins/CommunityShaders" / file, &a_unread), "General"), "Enable Shaders");
-				if (on.is_boolean()) {
-					return !on.get<bool>();
-				}
-			}
-			return false;
+			const auto named = [](const nlohmann::json& a_settings) -> std::optional<bool> {
+				const auto on = Part(Part(a_settings, "General"), "Enable Shaders");
+				return on.is_null() ? std::nullopt : std::optional<bool>(on.is_boolean() && !on.get<bool>());
+			};
+			// c9b26f5a28: a file that could not be read may say the opposite, so nothing is taken for switched off then
+			bool       unread = false;
+			const bool off = OffInSettings(a_root, "General", named, false, &unread);
+			a_unread = a_unread || unread;
+			return off && !unread;
 		}
 
 		// whether the shader mod schedules local shadows itself: Open Shaders (its demand shader, its scheduler not switched off) or
