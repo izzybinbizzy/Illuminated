@@ -95,7 +95,10 @@ namespace Fade
 			"How much the log file writes: 2 or lower everything (the usual), 3 warnings only, 4 errors only. Keep it at 2 for a log sent with a bug report.",
 			logLevel);
 		Tuning::Load();
-		spdlog::set_level(static_cast<spdlog::level::level_enum>(std::clamp(static_cast<int>(std::lround(Get(logLevel))), 0, 4)));
+		// off stays off: without its switch file no log is written (PluginLog.h), and any level would send each line to the console
+		if (spdlog::get_level() != spdlog::level::off) {
+			spdlog::set_level(static_cast<spdlog::level::level_enum>(std::clamp(static_cast<int>(std::lround(Get(logLevel))), 0, 4)));
+		}
 		{
 			auto s = Config();
 			s.tuning.minReach = Get(gMinReach);

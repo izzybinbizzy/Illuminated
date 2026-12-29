@@ -1041,9 +1041,7 @@ namespace Fade
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&MenuWatch::Get());  // the HUD elements hide over the game's menus
 		}
 		HudGem::Register();  // the HUD-layer gems (FadeHudGem.cpp)
-		// its file on the drive is not enough: a framework that did not load takes every page and shows none
-		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
-			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page; the settings file still applies");
+		if (!MenuStyle::FrameworkReady()) {
 			return;
 		}
 		// under the mod's own section; the colour scheme is the plugin's (its Menu.cpp sets it first): one DLL, one theme

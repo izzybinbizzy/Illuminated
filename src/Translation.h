@@ -7,8 +7,10 @@
 // reads such a file only for an enabled plugin of the same name (skse64 Translation.cpp ImportTranslationFiles) and these mods ship
 // none, so the file of the game's language is read here, line by line as the game reads one, into the mod's own table from one
 // main-thread task after data load - the game's translator is never written (an insert into that shared table crashed a player's
-// start, 2026-12-09) - and a menu line is looked up there by its key on the main thread the first time it is shown. A missing file or line keeps the English; a translation whose placeholders do not match its English line
-// is not used and the log names it (TranslationText.h Usable).
+// start, 2026-12-09) - and a menu line is looked up there by its key on the main thread the first time it is shown. A missing file or
+// line keeps the English; a translation whose placeholders do not match its English line is not used and the log names it
+// (TranslationText.h Usable). "The main thread" here is wherever the game empties SKSE's task queue: at the end of its own update, or
+// in the job right after it - never both at once.
 #pragma once
 
 #include "TranslationText.h"

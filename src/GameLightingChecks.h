@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 49;
+	inline constexpr int kCount = 62;
 
 	namespace fs = std::filesystem;
 
@@ -139,6 +139,32 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(ask(root) == on);
 		}
 		{
+			// Community Shaders 2.1 and newer: a preset pack in use switches local shadows on, and the player's file only names the pack (Lumina's own file)
+			const auto root = Game("pack", false, true);
+			const auto lumina = root / cs / "Presets/Lumina/Baseline/LightLimitFix.json";
+			Put(lumina, R"({"EnableLocalShadows":true,"LocalShadowFilterScale":1.0,"LocalShadowResolution":0,"LocalShadowSamples":8,"LocalShadowSlots":16})");
+			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":[]}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":["Lumina"]}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			{
+				const Held held(lumina);
+				bool       unread = false;
+				GAMELIGHTING_CHECK(ask(root, &unread) == unknown && unread);
+			}
+			// the last of two packs counts, one not in use never, the player's own value before them all, an old override not at all
+			Put(root / cs / "Presets/Other/Baseline/Some_LightLimitFix.json", R"({"EnableLocalShadows":false})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			Put(root / cs / "Overrides/Test_LightLimitFix.json", R"({"EnableLocalShadows":false})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":["Lumina","Other"]}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":["Other","Lumina"]}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
+			Put(root / cs / "SettingsUser.json", R"({"Light Limit Fix":{"EnableLocalShadows":false},"Presets":{"baselinePackIds":["Lumina"]}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
+		}
+		{
 			// 0a3233a285 and the architecture points: asked again after a read that failed, not asked again after one that did not
 			const std::string cacheOn = R"({"Light Limit Fix":{"EnableLocalShadows":true}})", cacheOff = R"({"Light Limit Fix":{"EnableLocalShadows":false}})";
 			const auto        root = Game("saved", false, true);
@@ -172,7 +198,8 @@ namespace GameLightingChecks
 			// the shader mod saved with its shaders off: the player's General section alone when there is one, else an override, else the default
 			const auto root = Game("shaders off", true, false);
 			bool       unread = false;
-			const auto shadersOff = [&] { return GameLighting::Detail::ShadersOff(root, unread); };
+			using GameLighting::Detail::Order;
+			const auto shadersOff = [&](Order a_order = Order::kPlayerLast) { return GameLighting::Detail::ShadersOff(root, a_order, unread); };
 			GAMELIGHTING_CHECK(!shadersOff());
 			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
 			GAMELIGHTING_CHECK(shadersOff());
@@ -181,11 +208,26 @@ namespace GameLightingChecks
 			// b482ad9dac: a value that is no switch takes the default's place all the same, and the shader mod passes over it
 			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Shaders":0}})");
 			GAMELIGHTING_CHECK(!shadersOff());
+			// 4171fef1dd: a null, or a section that is no section, takes its place too; a section without the switch leaves it
+			for (const char* odd : { R"({"General":{"Enable Shaders":null}})", R"({"General":[]})", R"({"General":null})" }) {
+				Put(root / cs / "Overrides" / "Some Mod_Global.json", odd);
+				GAMELIGHTING_CHECK(!shadersOff() && !shadersOff(Order::kOverridesLast) && shadersOff(Order::kPlayerAlone));
+			}
+			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Async":true}})");
+			GAMELIGHTING_CHECK(shadersOff() && shadersOff(Order::kOverridesLast));
 			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":true}})");
 			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Shaders":false}})");
-			GAMELIGHTING_CHECK(shadersOff());
+			GAMELIGHTING_CHECK(shadersOff() && !shadersOff(Order::kPlayerAlone));
 			Put(root / cs / "SettingsUser.json", R"({"General":{"Enable Async":true}})");
 			GAMELIGHTING_CHECK(!shadersOff());
+			// 22b45290d3: from 1.4.7 on the overrides lie over the player's file, and the player's own changes over them
+			GAMELIGHTING_CHECK(shadersOff(Order::kOverridesLast));
+			Put(root / cs / "Overrides" / "User" / "Global.user.json", R"({"General":{"Enable Shaders":true}})");
+			GAMELIGHTING_CHECK(!shadersOff(Order::kOverridesLast));
+			// with no override there, the shader mod does not look at the player's changes over them
+			fs::remove(root / cs / "Overrides" / "Some Mod_Global.json");
+			Put(root / cs / "Overrides" / "User" / "Global.user.json", R"({"General":{"Enable Shaders":false}})");
+			GAMELIGHTING_CHECK(!shadersOff(Order::kOverridesLast));
 			fs::remove_all(root / cs / "Overrides");
 			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
 			GAMELIGHTING_CHECK(!shadersOff());
@@ -212,7 +254,7 @@ namespace GameLightingChecks
 			const auto root = Game("boot", true, false);
 			const auto override = std::string("{\r\n\"Disable at Boot\": {\"InverseSquareLighting\": true}\r\n}");
 			bool       unread = false;
-			const auto asked = [&] { return DisabledAtBoot(root, "InverseSquareLighting", false, &unread); };
+			const auto asked = [&] { return DisabledAtBoot(root, "InverseSquareLighting", GameLighting::Detail::Order::kPlayerLast, &unread); };
 			GAMELIGHTING_CHECK(!asked());
 			Put(root / cs / "Overrides/LightingPatch_.json", override);
 			GAMELIGHTING_CHECK(asked());
@@ -232,6 +274,22 @@ namespace GameLightingChecks
 			Put(root / cs / "Overrides/LightingPatch_.json", R"({"Disable at Boot": {"InverseSquareLighting": 0}})");
 			GAMELIGHTING_CHECK(!asked());
 			GAMELIGHTING_CHECK(!unread);
+			// a caller that must not be wrong takes the word of either order
+			Put(root / cs / "Overrides/LightingPatch_.json", override);
+			Put(root / cs / "SettingsUser.json", R"({"Disable at Boot": {"InverseSquareLighting": false}})");
+			GAMELIGHTING_CHECK(!asked() && DisabledAtBoot(root, "InverseSquareLighting", std::nullopt, &unread));
+		}
+		{
+			using GameLighting::Detail::Order;
+			using GameLighting::Detail::OrderOf;
+			using GameLighting::Detail::Version;
+			GAMELIGHTING_CHECK(OrderOf(Version{ 1, 4, 6, 0 }, false) == Order::kPlayerLast && OrderOf(Version{ 1, 4, 7, 0 }, false) == Order::kOverridesLast);
+			GAMELIGHTING_CHECK(OrderOf(Version{ 2, 0, 0, 0 }, false) == Order::kOverridesLast && OrderOf(Version{ 2, 30, 0, 0 }, false) == Order::kOverridesLast);
+			GAMELIGHTING_CHECK(OrderOf(Version{ 2, 20, 0, 0 }, true) == Order::kOverridesLast && OrderOf(Version{ 2, 21, 0, 0 }, true) == Order::kPlayerAlone);
+			GAMELIGHTING_CHECK(OrderOf(std::nullopt, false) == Order::kOverridesLast && OrderOf(std::nullopt, true) == Order::kOverridesLast);
+			// Windows' own kernel32.dll names its version; no module, none
+			const auto windows = GameLighting::Detail::ModuleVersion(::GetModuleHandleW(L"kernel32.dll"));
+			GAMELIGHTING_CHECK(windows && (*windows)[0] >= 6 && !GameLighting::Detail::ModuleVersion(nullptr));
 		}
 		std::error_code ec;
 		fs::remove_all(fs::temp_directory_path() / kFolder, ec);

@@ -701,7 +701,7 @@ namespace HandMerge
 			// each member with; written as it is: Light Limit Fix reads a light's runtime cutoff unclamped and takes exactly 1 for "the
 			// default", so the carry steps off 1 and keeps it above 0
 			if (IslOn(light) && a_hand.farthest > 0.0f) {
-				float cutoff = LightKit::kK * rt.fade / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
+				float cutoff = LightKit::kDrawnTimes * LightKit::kK * rt.fade / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
 				if (cutoff == 1.0f) {
 					cutoff = std::nextafter(1.0f, 0.0f);
 				}
@@ -1506,13 +1506,12 @@ namespace HandMerge
 	// the shadow step's hook, once at load
 	inline void Install()
 	{
-		REL::Relocation<std::uintptr_t> table{ RE::VTABLE_BSShadowParabolicLight[0] };
-		Detail::ShadowStep::func = table.write_vfunc(0x10, Detail::ShadowStep::thunk);
+		ShadowCut::HookSlot<Detail::ShadowStep>(0x10);
 		SKSE::log::info("the player's shadow: the shadow step hooked (the omni shadow light's UpdateCamera)");
 		ShadowCut::Install(Detail::LeftOut);
 		// after ShadowCut's own hook on the same walk; VR's walk was not read
 		if (!REL::Module::IsVR()) {
-			Detail::BothSides::func = table.write_vfunc(0x9, Detail::BothSides::thunk);
+			ShadowCut::HookSlot<Detail::BothSides>(0x9);
 		}
 	}
 

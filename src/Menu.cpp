@@ -721,8 +721,7 @@ namespace Plugin
 			reading.Done();
 		}
 		// its file on the drive is not enough: a framework that did not load takes every page and shows none
-		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
-			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page - the settings INI still applies");
+		if (!MenuStyle::FrameworkReady()) {
 			return;
 		}
 		for (const auto name : { "CS Light.esp", "CS Light.esl" }) {
@@ -802,7 +801,7 @@ namespace Plugin
 	// after the fading module's pages (HUD, Fading): Performance, the last page
 	void RegisterMenuTail()
 	{
-		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
+		if (!MenuStyle::FrameworkReady()) {
 			return;
 		}
 		static const std::string kSection(kOurFolder);

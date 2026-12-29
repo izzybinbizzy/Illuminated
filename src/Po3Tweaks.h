@@ -224,23 +224,32 @@ namespace Po3Tweaks
 		return out;
 	}
 
-	// the plugin a text names, its name as FileText gives it or as the game holds it (a file written before FileText did)
-	[[nodiscard]] inline const RE::TESFile* FileNamed(RE::TESDataHandler* a_data, std::string_view a_name)
+	// the form a text names by its plugin and its number in it, 0 when there is none. The plugin's name as FileText gives it first, then as
+	// the game holds it (a file written before FileText did): the bytes of one plugin's name can be another's in the other reading, so a
+	// reading whose plugin has no such form gives way to the other
+	[[nodiscard]] inline RE::FormID FormIn(std::string_view a_plugin, std::uint32_t a_id)
 	{
-		if (!a_data) {
-			return nullptr;
+		auto* const data = RE::TESDataHandler::GetSingleton();
+		if (!data) {
+			return 0;
 		}
-		if (std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
-			return a_data->LookupModByName(a_name);
-		}
-		// as UTF-8 first: its bytes may be another plugin's name in Windows' own code page
-		const auto name = Detail::Small(a_name, 65001);
-		for (const auto* one : a_data->files) {
-			if (one && !name.empty() && Detail::Small(one->GetFilename(), 0) == name) {
-				return one;
+		// LookupForm adds the number to the file's index unmasked: only the plugin's own part of it, or a load-order prefix copied from a
+		// record editor names another form
+		const auto in = [&](const RE::TESFile* a_file) -> RE::FormID {
+			const auto* form = a_file ? data->LookupForm(Po3TweaksText::LocalID(a_id, LoadedLight(a_file)), a_file->GetFilename()) : nullptr;
+			return form ? form->GetFormID() : 0;
+		};
+		if (std::ranges::any_of(a_plugin, [](char a_c) { return static_cast<unsigned char>(a_c) >= 0x80; })) {
+			const auto name = Detail::Small(a_plugin, 65001);
+			for (const auto* one : data->files) {
+				if (one && !name.empty() && Detail::Small(one->GetFilename(), 0) == name) {
+					if (const auto id = in(one)) {
+						return id;
+					}
+				}
 			}
 		}
-		return a_data->LookupModByName(a_name);
+		return in(data->LookupModByName(a_plugin));
 	}
 
 	// a form our files name, by either spelling (Po3TweaksText::ParseKey); an editor ID through the game's own map, which Tweaks fills for
@@ -249,12 +258,7 @@ namespace Po3Tweaks
 	{
 		switch (a_key.kind) {
 		case Po3TweaksText::Key::kFormID:
-			{
-				// LookupForm adds the number to the file's index, so it must be the plugin's own part only
-				auto*       dh = RE::TESDataHandler::GetSingleton();
-				const auto* file = FileNamed(dh, a_key.plugin);
-				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, LoadedLight(file)), file->GetFilename()) : nullptr;
-			}
+			return RE::TESForm::LookupByID(FormIn(a_key.plugin, a_key.local));
 		case Po3TweaksText::Key::kEditorID:
 			// its own copy: a trimmed key is a view into a longer line, and the lookup reads to a NUL
 			return RE::TESForm::LookupByEditorID(std::string(a_key.editorID));

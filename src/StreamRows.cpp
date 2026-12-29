@@ -255,14 +255,10 @@ namespace StreamRows
 			return ForgetIf(a_scene, [](const Live& a_live) { return !a_live.root || !a_live.root->parent; });
 		}
 
-		// Community Shaders draws an inverse-square point light at four times its fade and writes back the reach that gives (2026-10-20
-		// 18:15: every row light read twice the reach laid, 389 for 197) - so the cutoff is set for that
-		constexpr float kDrawnTimes = 4.0f;
-
 		float IslRoom(float a_radius) { return a_radius * a_radius + kK * kLightSize * kLightSize * 0.5f; }
 
 		// the strongest fade a row light of this reach can take on Community Shaders before its cutoff passes its top
-		float IslTop(float a_radius) { return LightKit::Isl::kHighestCutoff * IslRoom(a_radius) / (kDrawnTimes * kK); }
+		float IslTop(float a_radius) { return LightKit::Isl::kHighestCutoff * IslRoom(a_radius) / (LightKit::kDrawnTimes * kK); }
 
 		// a light's strength, reach and color written whole - when it is made and again every frame a row moves
 		void Dress(RE::NiPointLight* a_light, const RE::NiColor& a_color, float a_fade, float a_radius, bool a_isl)
@@ -276,7 +272,7 @@ namespace StreamRows
 			if (a_isl) {
 				data.fade = (std::min)(a_fade, IslTop(a_radius));  // past its top the reach would grow instead
 				LightKit::Isl::SetOwn(a_light);
-				LightKit::Isl::SetCutoff(a_light, kDrawnTimes * kK * data.fade / IslRoom(a_radius));
+				LightKit::Isl::SetCutoff(a_light, LightKit::kDrawnTimes * kK * data.fade / IslRoom(a_radius));
 			} else if (gHost.lightLimitFix && gHost.lightLimitFix()) {
 				LightKit::Isl::SetOwnLinear(a_light);
 			} else {

@@ -222,12 +222,8 @@ namespace Fade::Items
 			if (!FormShaped(a_key)) {
 				return 0;
 			}
-			const auto  spec = FormText::Parse(a_key);
-			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = Po3Tweaks::FileNamed(dh, spec.plugin);
-			// the plugin's own part of the id: a load-order prefix copied from a record editor named another form (L11)
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), file->GetFilename()) : nullptr;
-			return form ? form->GetFormID() : 0;
+			const auto spec = FormText::Parse(a_key);
+			return Po3Tweaks::FormIn(spec.plugin, spec.id);
 		}
 
 		// one choice as the file and DevBench write it: "auto", "off", "r,g,b" or "off,r,g,b" (off, keeping the color picked

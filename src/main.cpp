@@ -56,6 +56,7 @@
 #include "Fade.h"
 #include "GroundElement.h"
 #include "Plugin.h"
+#include "PluginLog.h"
 #include "RuntimeGuard.h"
 #include "ShieldWardWatch.h"
 #include "StrangeRunes.h"
@@ -291,7 +292,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// none of them, so it asks for none
 	const bool            vr = REL::Module::IsVR();
 	constexpr std::size_t kSites = 7 * 14;
-	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : kSites });
+	SKSE::InitInfo        info{};
+	info.log = false;
+	info.trampoline = !vr;
+	info.trampolineSize = vr ? 0 : kSites;
+	SKSE::Init(a_skse, info);
+	PluginLog::Open();
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {
 		return true;

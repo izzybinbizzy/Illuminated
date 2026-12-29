@@ -104,19 +104,24 @@ namespace LightKit
 	// What the shader takes off a light's fade over cutoff, per size²: reach² = K x fade / cutoff - kReachOffset x size². IslReach
 	// above keeps the plain size² its shipped cutoffs were worked out with.
 	inline constexpr float kReachOffset = kK / 2.0f;
-	// How far Light Limit Fix draws an inverse-square light, with the shader's own size term: a carrier solved with the same term
-	// reaches as its farthest member does whatever size each carries
+	// Light Limit Fix draws an inverse-square light at four times its fade (its ProcessLight) and writes back the reach that gives
+	inline constexpr float kDrawnTimes = 4.0f;
+	// How far Light Limit Fix draws an inverse-square light (its CalculateRadius): a carrier solved with the same terms reaches as its
+	// farthest member does whatever size each carries. A shadow light that states less is dark past what it states: the game draws its
+	// shadow only inside the box of that radius, and all that is lit outside it reads as in shadow, a square on the screen
 	[[nodiscard]] inline float DrawnReach(float a_fade, float a_cutoff, float a_size) noexcept
 	{
 		if (a_cutoff <= 0.0f || a_fade <= 0.0f) {
 			return 0.0f;
 		}
 		return static_cast<float>(
-			std::sqrt((std::max)(static_cast<double>(kK) * a_fade / a_cutoff - static_cast<double>(kReachOffset) * a_size * a_size, 0.0)));
+			std::sqrt((std::max)(static_cast<double>(kDrawnTimes) * kK * a_fade / a_cutoff - static_cast<double>(kReachOffset) * a_size * a_size, 0.0)));
 	}
 
 	// The factor a light's cutoff takes while its fade takes a_brightness, so its reach (a_fade over a_cutoff, size a_size) shrinks
 	// by a_reach and no more; the offset does not shrink with the fade, so brightness / reach² alone over-shrinks a small light.
+	// Worked out without kDrawnTimes, so what is drawn shrinks less than a_reach says: with it every light below full strength is
+	// drawn smaller than in the released versions, a look to be judged before it goes in.
 	[[nodiscard]] inline float ReachCutoffFactor(float a_brightness, float a_reach, float a_fade, float a_cutoff, float a_size) noexcept
 	{
 		const float q2 = a_reach * a_reach;

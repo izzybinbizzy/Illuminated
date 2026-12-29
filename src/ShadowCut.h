@@ -211,6 +211,16 @@ namespace ShadowCut
 		return {};
 	}
 
+	// a slot of the omni shadow light's table is hooked while the loading screen draws its own shadow light on another thread: the game's function is
+	// known before ours stands in the slot, or that thread calls nothing at all (crash-2026-12-28-07-53-24, Walk's func still 0)
+	template <class Hook>
+	void HookSlot(std::size_t a_slot)
+	{
+		REL::Relocation<std::uintptr_t> table{ RE::VTABLE_BSShadowParabolicLight[0] };
+		Hook::func = reinterpret_cast<const std::uintptr_t*>(table.address())[a_slot];
+		table.write_vfunc(a_slot, Hook::thunk);
+	}
+
 	// the walk's hook, once at load
 	inline void Install(Ask a_ask)
 	{
@@ -219,8 +229,7 @@ namespace ShadowCut
 			return;
 		}
 		Detail::gAsk = a_ask;
-		REL::Relocation<std::uintptr_t> table{ RE::VTABLE_BSShadowParabolicLight[0] };
-		Detail::Walk::func = table.write_vfunc(0x9, Detail::Walk::thunk);
+		HookSlot<Detail::Walk>(0x9);
 		SKSE::log::info("shadows: a glowing thing is left out of its own light's shadow (the omni shadow light's Accumulate)");
 	}
 }

@@ -39,11 +39,7 @@ namespace Plugin
 			if (spec.kind != FormText::Spec::Kind::kPluginAndID) {
 				return std::nullopt;
 			}
-			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = Po3Tweaks::FileNamed(dh, spec.plugin);
-			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
-			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
-			const auto id = file ? dh->LookupFormID(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), file->GetFilename()) : 0;
+			const auto id = Po3Tweaks::FormIn(spec.plugin, spec.id);
 			return id ? std::optional<RE::FormID>(id) : std::nullopt;
 		}
 
