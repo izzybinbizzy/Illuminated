@@ -553,6 +553,8 @@ namespace Plugin
 		gTablesReady.store(true, std::memory_order_release);
 	}
 
+	bool OurRecord(const RE::TESObjectLIGH* a_record) { return gTablesReady.load(std::memory_order_acquire) && gAllOurs.contains(a_record); }
+
 	float RecordFadeNow(const RE::TESObjectLIGH* a_record, const void* a_light)
 	{
 		if (!a_record) {

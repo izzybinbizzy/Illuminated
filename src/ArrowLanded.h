@@ -23,7 +23,7 @@ namespace ArrowLanded
 
 	// the projectiles that wear it, written once before the hook goes in; and which light on one is the mod's own
 	inline std::unordered_set<RE::FormID> gArrows;
-	inline bool (*gOurs)(RE::NiPointLight*){ nullptr };
+	inline bool (*gOurs)(RE::NiPointLight*, const RE::Projectile&){ nullptr };
 
 	// Light Placer keeps why it hides a light in the top byte of its first runtime word (its LIGHT_CULL_FLAGS): with this one set its own
 	// conditions no longer show the light again. Added in one step, as Light Placer writes that word on its own threads
@@ -40,8 +40,8 @@ namespace ArrowLanded
 			return;
 		}
 		const auto turn = LightKit::Turn();
-		RE::BSVisit::TraverseScenegraphLights(root, [](RE::NiPointLight* a_light) {
-			if (a_light && gOurs(a_light)) {
+		RE::BSVisit::TraverseScenegraphLights(root, [arrow](RE::NiPointLight* a_light) {
+			if (a_light && gOurs(a_light, *arrow)) {
 				if (const char* name = a_light->name.c_str(); name && std::string_view(name).starts_with("LP_Light[")) {
 					std::atomic_ref<std::uint32_t>(reinterpret_cast<std::uint32_t&>(a_light->GetLightRuntimeData())).fetch_or(kHiddenByScript, std::memory_order_relaxed);
 				}
@@ -57,9 +57,8 @@ namespace ArrowLanded
 		static RE::Projectile::ImpactData* thunk(RE::ArrowProjectile* a_this, RE::TESObjectREFR* a_ref, const RE::NiPoint3& a_target, const RE::NiPoint3& a_velocity,
 			RE::hkpCollidable* a_collidable, std::int32_t a_arg6, std::uint32_t a_arg7)
 		{
-			auto*       impact = func(a_this, a_ref, a_target, a_velocity, a_collidable, a_arg6, a_arg7);
-			const auto* base = impact ? a_this->GetBaseObject() : nullptr;
-			if (base && gArrows.contains(base->GetFormID())) {
+			auto* impact = func(a_this, a_ref, a_target, a_velocity, a_collidable, a_arg6, a_arg7);
+			if (impact) {
 				LightKit::Guarded("an arrow that hit", [a_this]() {
 					if (const auto* tasks = SKSE::GetTaskInterface()) {
 						tasks->AddTask([id = a_this->GetFormID()]() { LightKit::Guarded("a landed arrow's light", [id]() { PutOut(id); }); });
@@ -72,7 +71,7 @@ namespace ArrowLanded
 	};
 
 	// data load, main thread, once. a_ours: whether a light on such an arrow is the mod's
-	inline void Watch(bool (*a_ours)(RE::NiPointLight*))
+	inline void Watch(bool (*a_ours)(RE::NiPointLight*, const RE::Projectile&))
 	{
 		auto* data = RE::TESDataHandler::GetSingleton();
 		if (!data || gOurs) {

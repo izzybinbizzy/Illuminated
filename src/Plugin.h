@@ -294,6 +294,7 @@ namespace Plugin
 	// the same for a_form's model, none when every row on it leaves a_form out (a blackList), as with Light Placer
 	[[nodiscard]] RE::TESObjectLIGH* ModelLightFor(const RE::TESForm& a_form, const std::string& a_model, bool a_artifact, std::optional<RE::NiPoint3>* a_at);
 	[[nodiscard]] RE::TESObjectLIGH* RecordLightOfData(const std::string& a_model);                          // its strongest row's light, whatever the settings
+	[[nodiscard]] bool               OurRecord(const RE::TESObjectLIGH* a_record);                           // a light record this plugin made (the tables ready)
 	[[nodiscard]] float              RecordFadeNow(const RE::TESObjectLIGH* a_record, const void* a_light);  // its fade now, a flicker's keys played
 	// ArtLights.cpp: a light of ours on every art effect and
 	// drawn weapon whose model a config row lights now; once a frame on the main thread

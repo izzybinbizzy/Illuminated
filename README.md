@@ -17,8 +17,8 @@ The plugin of Illuminated - Spell Lighting NG; it ships with the mod and is requ
   by Truman; the effect and update hooks follow [Light Placer](https://github.com/powerof3/LightPlacer) by powerof3 (both
   GPL-3.0, used with permission).
 - **Reticle bars through Reticle Arcs** - with Reticle Arcs installed, a bound weapon's time and each hand's weapon
-  charge are offered to it as add-on bars, and its own spell bars take the color of the hand's light (its published
-  interface only); no reticle of its own.
+  charge are offered to it as add-on bars. With Reticle Arcs 1.9 or newer its own spell bars take the color of the
+  hand's light where an Add-on color is picked for them. Its published interface only; no reticle of its own.
 
 ## Requires
 SKSE, Address Library for SKSE Plugins, powerofthree's Tweaks and SKSE Menu Framework (the settings page and the HUD).

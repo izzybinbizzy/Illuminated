@@ -207,10 +207,13 @@ namespace Plugin
 
 	void WatchWeaponGlows()
 	{
-		// the record route's light on an arrow is the game's own, made from our record; one Light Placer hung there for another mod is that mod's
-		ArrowLanded::Watch([](RE::NiPointLight* a_light) {
+		// the record route's light on an arrow is the game's own, made from our record; one on an arrow whose record is not ours, or that
+		// Light Placer hung there for another mod, stays
+		ArrowLanded::Watch([](RE::NiPointLight* a_light, const RE::Projectile& a_arrow) {
 			const std::string_view name(a_light->name.c_str() ? a_light->name.c_str() : "");
-			return StrayLights::IsOurs(name) || (RecordRoute() && !name.starts_with("LP_Light["));
+			const auto*            base = a_arrow.GetBaseObject();
+			const auto*            kind = base ? base->As<RE::BGSProjectile>() : nullptr;
+			return StrayLights::IsOurs(name) || (RecordRoute() && !name.starts_with("LP_Light[") && kind && OurRecord(kind->data.light));
 		});
 		HandMerge::gBodyGlow = CastGlow;
 		HandMerge::gPlaced = [](const RE::NiLight* a_light) { return a_light->name.c_str() && StrayLights::IsOurs(a_light->name.c_str()); };

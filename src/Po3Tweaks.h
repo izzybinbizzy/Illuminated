@@ -226,8 +226,8 @@ namespace Po3Tweaks
 
 	// the form a text names by its plugin and its number in it, 0 when there is none. The plugin's name as FileText gives it first, then as
 	// the game holds it (a file written before FileText did): the bytes of one plugin's name can be another's in the other reading, so a
-	// reading whose plugin has no such form gives way to the other
-	[[nodiscard]] inline RE::FormID FormIn(std::string_view a_plugin, std::uint32_t a_id)
+	// reading whose plugin has no such form gives way to the other. a_asHeld: the game's reading goes first, for a file FileText never wrote
+	[[nodiscard]] inline RE::FormID FormIn(std::string_view a_plugin, std::uint32_t a_id, bool a_asHeld = false)
 	{
 		auto* const data = RE::TESDataHandler::GetSingleton();
 		if (!data) {
@@ -239,6 +239,9 @@ namespace Po3Tweaks
 			const auto* form = a_file ? data->LookupForm(Po3TweaksText::LocalID(a_id, LoadedLight(a_file)), a_file->GetFilename()) : nullptr;
 			return form ? form->GetFormID() : 0;
 		};
+		if (const auto id = a_asHeld ? in(data->LookupModByName(a_plugin)) : 0) {
+			return id;
+		}
 		if (std::ranges::any_of(a_plugin, [](char a_c) { return static_cast<unsigned char>(a_c) >= 0x80; })) {
 			const auto name = Detail::Small(a_plugin, 65001);
 			for (const auto* one : data->files) {
