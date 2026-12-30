@@ -372,7 +372,6 @@ namespace Fade
 				const auto& h = hands[i];
 				ImGuiMCP::PushID(static_cast<int>(i));
 				ImGuiMCP::TextColored(kEmber, T("%s - %s hand"), h.actor.c_str(), h.left ? T("left") : T("right"));
-				ImGuiMCP::Indent();
 				ImGuiMCP::Text("%s", h.weapon.c_str());
 				ImGuiMCP::TextDisabled("%s", h.enchantment.c_str());
 				if (h.exempt) {
@@ -391,7 +390,6 @@ namespace Fade
 						h.lights ? "" : T(" - nothing to dim: no lighting mod lights this weapon?"));
 					ImGuiMCP::TextDisabled(T("decided by: %s"), h.why.c_str());
 				}
-				ImGuiMCP::Unindent();
 				ImGuiMCP::PopID();
 			}
 

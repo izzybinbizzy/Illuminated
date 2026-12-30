@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 70;
+	inline constexpr int kCount = 71;
 
 	namespace fs = std::filesystem;
 
@@ -108,8 +108,14 @@ namespace GameLightingChecks
 			Put(root / cs / "SettingsUser.json", demandOff);
 			Put(root / cs / "Overrides/Other_Global.json", "{}");
 			const Held held(root / cs / "Overrides/Other_Global.json");
-			bool       unread = false;
-			GAMELIGHTING_CHECK(ask(root, &unread) == off && unread);
+			GAMELIGHTING_CHECK(ask(root) == off);
+		}
+		{
+			// a boot switch an older override file left behind: whether the feature is loaded was asked before
+			const auto root = Game("left behind", true, false);
+			Put(root / cs / "SettingsUser.json", demandOn);
+			Put(root / cs / "Overrides/Old_Global.json", R"({"Disable at Boot":{"LightLimitFix":true}})");
+			GAMELIGHTING_CHECK(ask(root) == on);
 		}
 		{
 			// 496efa4908: nothing says whether the cache side is on, and an override cannot be read: no answer, never a no

@@ -449,11 +449,10 @@ namespace GameLighting
 
 		// whether the shader mod schedules local shadows itself: Open Shaders (its demand shader, its scheduler not switched off) or
 		// Bottled Shaders with Local Light Shadows on. Elsewhere a shadow light lives off the game's four slots and one past them is
-		// drawn by nobody, so a light handed over as a shadow light would go dark. a_unread: a file this rests on could not be read; with no
-		// answer (nothing) that file could have said either. A switch that was read as off is off, whatever else could not be read
+		// drawn by nobody, so a light handed over as a shadow light would go dark. Asked only where Light Limit Fix is loaded (Read). a_unread: a file this rests on
+		// could not be read; with no answer (nothing) that file could have said either. A switch that was read as off is off, whatever else could not be read
 		// a_running: asked again while the game runs, of a system that was on at its start. Open Shaders keeps the answer of the start (its
-		// switch counts from the next one), as do a feature switched off at boot and the feature's own file; only Community Shaders' and
-		// Bottled Shaders' switch moves at once
+		// switch counts from the next one), as does the feature's own file; only Community Shaders' and Bottled Shaders' switch moves at once
 		[[nodiscard]] inline std::optional<bool> ShadowSystem(const std::filesystem::path& a_root, bool& a_unread, bool a_running = false)
 		{
 			// no shader mod ships both: with both there, one was laid over the other's files, and Open Shaders ships no cache shader to
@@ -466,9 +465,6 @@ namespace GameLighting
 			}
 			if (a_running && demand) {
 				return true;
-			}
-			if (!a_running && DisabledAtBoot(a_root, "LightLimitFix", std::nullopt, &a_unread)) {
-				return false;
 			}
 			// the shader left behind by a shader mod an older Community Shaders was laid over: the Light Limit Fix there has no scheduler
 			if (!a_running) {
@@ -636,10 +632,12 @@ namespace GameLighting
 			const auto  llfRead = Detail::ReadWhole(root / "Data/Shaders/Features/LightLimitFix.ini", llfIni);
 			shaderUnread = shaderUnread || llfRead == Detail::Read::kUnread;
 			// a feature file that cannot be read is not loaded by the shader mod either; one its log refuses (too old for it) is not loaded
+			// from the version that reads the player's file alone on, a switch an older override file left behind says nothing
+			const auto bootOrder = order == Detail::Order::kPlayerAlone ? std::optional(order) : std::nullopt;
 			const bool llfThere = llfRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(llfIni, { 0, 0, 0, 0 }) &&
 			                      !(head && ShaderText::RefusedPerLog(*head, "LightLimitFix"));
 			const bool llf = (head && ShaderText::AddOnLoadedPerLog(*head, cut, "LightLimitFix").value_or(false)) ||
-			                 (llfThere && !Detail::DisabledAtBoot(root, "LightLimitFix", std::nullopt, &shaderUnread));
+			                 (llfThere && !Detail::DisabledAtBoot(root, "LightLimitFix", bootOrder, &shaderUnread));
 			const auto addOn = root / "Data/Shaders/InverseSquareLighting/InverseSquareLighting.hlsli";
 			if (Detail::There(addOn, shaderUnread)) {
 				// read whole or not is what counts here: the word itself is not asked of the add-on; one gone since the look is absent
