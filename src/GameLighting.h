@@ -154,11 +154,25 @@ namespace GameLighting
 			return a_in.contains(a_key) ? a_in.at(a_key) : nlohmann::json{};
 		}
 
-		// an override file its author switched off in its own "_metadata" ("enabled": false): the shader mod leaves it out
-		[[nodiscard]] inline bool SwitchedOff(const nlohmann::json& a_override)
+		// a file of an override or a pack that the shader mod's loaders refuse whole: it holds nothing but names that begin with "_", or its
+		// "_metadata" is no object, its "enabled" no switch or one of its three texts no text. Nothing at all is refused too
+		[[nodiscard]] inline bool Refused(const nlohmann::json& a_file)
 		{
-			const auto enabled = Part(Part(a_override, "_metadata"), "enabled");
-			return enabled.is_boolean() && !enabled.get<bool>();
+			bool says = false;
+			for (auto it = a_file.begin(); it != a_file.end(); ++it) {
+				says = says || !it.key().starts_with('_');
+			}
+			const auto about = Part(a_file, "_metadata");
+			const auto wrong = [&about](const char* a_text) { return about.contains(a_text) && !about.at(a_text).is_string(); };
+			return !says || (a_file.contains("_metadata") && !about.is_object()) || (about.contains("enabled") && !about.at("enabled").is_boolean()) ||
+			       wrong("version") || wrong("description") || wrong("modName");
+		}
+
+		// one the shader mod lays over nothing: refused, or switched off by its author ("enabled": false)
+		[[nodiscard]] inline bool LeftOut(const nlohmann::json& a_file)
+		{
+			const auto enabled = Part(Part(a_file, "_metadata"), "enabled");
+			return Refused(a_file) || (enabled.is_boolean() && !enabled.get<bool>());
 		}
 
 		// whether the shader mod lays an override file over every feature, judged by its name as its own loader does: <mod>_Global.json, or a
@@ -259,12 +273,13 @@ namespace GameLighting
 			return !ec && std::chrono::duration_cast<std::chrono::seconds>(written).count() - 11644473600 >= GameStarted();
 		}
 
-		// the settings folder beside the shader mod's own DLL: under Mod Organizer that is the mod's folder, not the game's. Empty without the DLL
+		// the settings folder beside the shader mod's own DLL: under Mod Organizer that is the mod's folder, not the game's. Asked with the call
+		// Mod Organizer leaves alone, as the shader mod does: the plain GetModuleFileNameW hands back the game's folder there. Empty without the DLL
 		[[nodiscard]] inline std::filesystem::path OwnFolder()
 		{
 			const auto                module = ::GetModuleHandleW(L"CommunityShaders.dll");
 			std::array<wchar_t, 1024> name{};
-			const auto                length = module ? ::GetModuleFileNameW(module, name.data(), static_cast<DWORD>(name.size())) : 0;
+			const auto                length = module ? ::K32GetModuleFileNameExW(::GetCurrentProcess(), module, name.data(), static_cast<DWORD>(name.size())) : 0;
 			return length == 0 || length >= name.size() ? std::filesystem::path{} : std::filesystem::path(name.data()).parent_path() / "CommunityShaders";
 		}
 
@@ -306,8 +321,8 @@ namespace GameLighting
 				}
 				std::string text;
 				const auto  file = CsSettings(it->path(), every ? a_unread : nullptr, &text);
-				any = any || !file.is_null();  // an empty file, or one that is no settings file, is no override to its loader
-				if (every && !SwitchedOff(file) && !AppliedBefore(applied, it->path().stem(), text, GameStarted())) {
+				any = any || !Refused(file);  // one switched off counts, one its loader refuses does not
+				if (every && !LeftOut(file) && !AppliedBefore(applied, it->path().stem(), text, GameStarted())) {
 					lay(file);
 				}
 			}
@@ -423,7 +438,7 @@ namespace GameLighting
 						continue;
 					}
 					const auto file = CsSettings(it->path(), &a_unread);
-					if (!SwitchedOff(file) && a_says(every ? Part(file, "Light Limit Fix") : file) == std::optional<bool>(false)) {
+					if (!LeftOut(file) && a_says(every ? Part(file, "Light Limit Fix") : file) == std::optional<bool>(false)) {
 						return true;
 					}
 				}
@@ -460,7 +475,7 @@ namespace GameLighting
 					a_unread = a_unread || (static_cast<bool>(ec) && ec != std::errc::no_such_file_or_directory);
 					for (const auto& path : files | std::views::values) {
 						const auto file = CsSettings(path, &a_unread);
-						if (const auto said = SwitchedOff(file) ? std::nullopt : a_says(file)) {
+						if (const auto said = LeftOut(file) ? std::nullopt : a_says(file)) {
 							out = said;
 						}
 					}

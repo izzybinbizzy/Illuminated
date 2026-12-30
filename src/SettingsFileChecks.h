@@ -19,7 +19,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 71;
+	inline constexpr int kCount = 73;
 
 	// text as UTF-16 with no mark, in either byte order
 	[[nodiscard]] inline std::string Wide(std::u16string_view a_text, bool a_big)

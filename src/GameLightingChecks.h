@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 75;
+	inline constexpr int kCount = 80;
 
 	namespace fs = std::filesystem;
 
@@ -161,6 +161,9 @@ namespace GameLightingChecks
 			// the last of two packs counts, one not in use never, the player's own value before them all, an old override not at all
 			Put(root / cs / "Presets/Other/Baseline/Some_LightLimitFix.json", R"({"EnableLocalShadows":false})");
 			GAMELIGHTING_CHECK(ask(root) == on);
+			// a file of a pack its loader refuses says nothing, whatever stands in it
+			Put(root / cs / "Presets/Lumina/Baseline/Z_LightLimitFix.json", R"({"_metadata":{"enabled":"true"},"EnableLocalShadows":false})");
+			GAMELIGHTING_CHECK(ask(root) == on);
 			Put(root / cs / "Overrides/Test_LightLimitFix.json", R"({"EnableLocalShadows":false})");
 			GAMELIGHTING_CHECK(ask(root) == on);
 			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":["Lumina","Other"]}})");
@@ -240,6 +243,11 @@ namespace GameLightingChecks
 			// e8edd73c16: nor when all that lies there is an empty file, which its loader passes over
 			Put(root / cs / "Overrides" / "Some Mod_LightLimitFix.json", "");
 			GAMELIGHTING_CHECK(!shadersOff(Order::kOverridesLast) && !unread);
+			// ... nor is one its loader refuses: nothing said, only what begins with "_", a "_metadata" that is none, a switch that is a text
+			for (const char* refused : { "{}", R"({"_metadata":{"enabled":true}})", R"({"_metadata":1,"EnableLocalShadows":true})", R"({"_metadata":{"enabled":"false"},"EnableLocalShadows":true})" }) {
+				Put(root / cs / "Overrides" / "Some Mod_LightLimitFix.json", refused);
+				GAMELIGHTING_CHECK(!shadersOff(Order::kOverridesLast) && !unread);
+			}
 			Put(root / cs / "Overrides" / "Some Mod_LightLimitFix.json", R"({"EnableLocalShadows":true})");
 			GAMELIGHTING_CHECK(shadersOff(Order::kOverridesLast));
 			fs::remove_all(root / cs / "Overrides");
