@@ -260,16 +260,13 @@ namespace Plugin
 		}
 	}
 
-	void DropGroundWeapons(bool a_forget)
+	// the weapons stay known: one of a world that goes says so itself, and after a save that did not load they are lit again
+	void DropGroundWeapons()
 	{
 		while (!gLit.empty()) {
 			PutOut(gLit.begin()->first);
 		}
-		if (a_forget) {
-			gHere.clear();
-		} else {
-			LookAtGroundWeapons();
-		}
+		LookAtGroundWeapons();
 	}
 
 	std::size_t GroundWeaponsLit() { return gLit.size(); }

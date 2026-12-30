@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 62;
+	inline constexpr int kCount = 70;
 
 	namespace fs = std::filesystem;
 
@@ -139,7 +139,7 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(ask(root) == on);
 		}
 		{
-			// Community Shaders 2.1 and newer: a preset pack in use switches local shadows on, and the player's file only names the pack (Lumina's own file)
+			// Community Shaders 2.0 and newer: a preset pack in use switches local shadows on, and the player's file only names the pack (Lumina's own file)
 			const auto root = Game("pack", false, true);
 			const auto lumina = root / cs / "Presets/Lumina/Baseline/LightLimitFix.json";
 			Put(lumina, R"({"EnableLocalShadows":true,"LocalShadowFilterScale":1.0,"LocalShadowResolution":0,"LocalShadowSamples":8,"LocalShadowSlots":16})");
@@ -284,7 +284,8 @@ namespace GameLightingChecks
 			using GameLighting::Detail::OrderOf;
 			using GameLighting::Detail::Version;
 			GAMELIGHTING_CHECK(OrderOf(Version{ 1, 4, 6, 0 }, false) == Order::kPlayerLast && OrderOf(Version{ 1, 4, 7, 0 }, false) == Order::kOverridesLast);
-			GAMELIGHTING_CHECK(OrderOf(Version{ 2, 0, 0, 0 }, false) == Order::kOverridesLast && OrderOf(Version{ 2, 30, 0, 0 }, false) == Order::kOverridesLast);
+			// its State::Load of 1.8.3 still lays the override files over the player's; from 2.0.0 on it reads none
+			GAMELIGHTING_CHECK(OrderOf(Version{ 1, 8, 3, 0 }, false) == Order::kOverridesLast && OrderOf(Version{ 2, 0, 0, 0 }, false) == Order::kPlayerAlone);
 			GAMELIGHTING_CHECK(OrderOf(Version{ 2, 20, 0, 0 }, true) == Order::kOverridesLast && OrderOf(Version{ 2, 21, 0, 0 }, true) == Order::kPlayerAlone);
 			GAMELIGHTING_CHECK(OrderOf(std::nullopt, false) == Order::kOverridesLast && OrderOf(std::nullopt, true) == Order::kOverridesLast);
 			// Windows' own kernel32.dll names its version; no module, none

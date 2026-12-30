@@ -307,10 +307,10 @@ namespace Plugin
 	void               DressAsRecord(RE::NiPointLight* a_light, const RE::TESObjectLIGH* a_record, const RE::NiColor& a_color, float a_fade);
 	[[nodiscard]] bool OnItsPoint(const RE::NiLight* a_light);  // an art light its row put on a measured point: it is not moved to the weapon's middle (main thread)
 	// glowing weapons lying in the world, on the record route (GroundWeapons.cpp)
-	void                      WatchGroundWeapons();              // data load: the two hooks
-	void                      TickGroundWeapons();               // the player update: what the hooks noted (main thread)
-	void                      LookAtGroundWeapons();             // a setting moved: every one is judged again (any thread)
-	void                      DropGroundWeapons(bool a_forget);  // a load (forget) or a loading screen: every light let go (main thread)
+	void                      WatchGroundWeapons();   // data load: the two hooks
+	void                      TickGroundWeapons();    // the player update: what the hooks noted (main thread)
+	void                      LookAtGroundWeapons();  // a setting moved: every one is judged again (any thread)
+	void                      DropGroundWeapons();    // a load or a loading screen: every light let go (main thread)
 	[[nodiscard]] std::size_t GroundWeaponsLit();
 	// SheathedGlow.cpp: the Flame Thrall's glow on her hand while the spell is put away
 	void TickSheathedGlow();               // the player update (main thread)

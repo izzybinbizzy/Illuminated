@@ -199,7 +199,7 @@ namespace
 		DropArtLights();
 		DropGroundLights();
 		DropBurningBanners();
-		DropGroundWeapons(true);
+		DropGroundWeapons();
 		ForgetDrawn();
 		DropHerShadow();
 		DropSheathedGlow();

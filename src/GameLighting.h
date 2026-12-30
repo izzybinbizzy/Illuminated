@@ -216,7 +216,7 @@ namespace GameLighting
 		{
 			kPlayerLast,     // Community Shaders up to 1.4.6: the overrides for every feature, each once, then the player's file
 			kOverridesLast,  // from 1.4.7 on: the player's file, those overrides, then the player's own changes over them
-			kPlayerAlone     // Open Shaders from 2.21 on: the player's file, no override for every feature
+			kPlayerAlone     // Community Shaders from 2.0 on (its builds before that say 1.9), Open Shaders from 2.21 on: the player's file alone
 		};
 
 		using Version = std::array<unsigned, 4>;
@@ -241,7 +241,7 @@ namespace GameLighting
 			if (a_version && *a_version < Version{ 1, 4, 7, 0 }) {
 				return Order::kPlayerLast;
 			}
-			return a_version && a_openShaders && *a_version >= Version{ 2, 21, 0, 0 } ? Order::kPlayerAlone : Order::kOverridesLast;
+			return a_version && *a_version >= (a_openShaders ? Version{ 2, 21, 0, 0 } : Version{ 1, 9, 0, 0 }) ? Order::kPlayerAlone : Order::kOverridesLast;
 		}
 
 		// a section of the shader mod's settings as its loader puts it together. The player's file holds whole sections and takes the default's
@@ -405,7 +405,7 @@ namespace GameLighting
 			return false;
 		}
 
-		// what the preset packs in use say of a switch. Community Shaders 2.1 and newer keeps their names in the player's file, the strongest last, and
+		// what the preset packs in use say of a switch. Community Shaders 2.0 and newer keeps their names in the player's file, the strongest last, and
 		// lays each one's Baseline files under the player's own values, by their names; the switch of a pack stands nowhere else
 		template <class Says>
 		[[nodiscard]] inline std::optional<bool> PacksSay(const std::filesystem::path& a_folder, const nlohmann::json& a_ids, const Says& a_says, bool& a_unread)

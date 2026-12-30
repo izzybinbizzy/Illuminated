@@ -42,7 +42,7 @@ namespace Plugin
 			DropHerShadow();       // her shadow carriers too: the next player update hangs new ones
 			DropSheathedGlow();    // the Flame Thrall's glow while put away, hung again at the next player update
 			DropBurningBanners();  // a loading screen took them out of the scene; a banner lights again at its next stage
-			DropGroundWeapons(false);
+			DropGroundWeapons();
 		}
 
 		// a menu closed: the shader mod's shadows may have been switched off and saved meanwhile. The lights it would now leave out are made
