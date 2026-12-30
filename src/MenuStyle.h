@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -44,6 +45,48 @@ namespace MenuStyle
 
 	inline Theme gTheme{ { 0.62f, 0.45f, 1.0f, 1.0f }, { 0.36f, 0.24f, 0.62f, 1.0f } };
 
+	// the framework's functions our pages call through ImGuiMCP, which calls what it looked up without a test (its own functions and
+	// igBeginItemTooltip below are tested). PC Runner\menu names check.py holds it against every built DLL
+	inline constexpr std::array kNeeded{ "AddSectionItem", "igBegin", "igBeginCombo", "igBeginDisabled", "igBeginPopup", "igBeginTable", "igBeginTooltip",
+		"igButton", "igCalcTextSize", "igCheckbox", "igCollapsingHeader_TreeNodeFlags", "igColorButton", "igColorConvertFloat4ToU32",
+		"igColorConvertHSVtoRGB", "igColorEdit3", "igCombo_Str_arr", "igDummy", "igEnd", "igEndCombo", "igEndDisabled", "igEndPopup", "igEndTable",
+		"igEndTooltip", "igGetContentRegionAvail", "igGetCursorPosX", "igGetCursorScreenPos", "igGetFont", "igGetFontSize",
+		"igGetForegroundDrawList_Nil", "igGetFrameHeight", "igGetID_Str", "igGetIO", "igGetMousePos", "igGetScrollMaxY", "igGetStyle",
+		"igGetTextLineHeight", "igGetTime", "igGetWindowDrawList", "igInputTextWithHint", "igInvisibleButton", "igIsAnyItemActive",
+		"igIsItemActivated", "igIsItemActive", "igIsItemDeactivated", "igIsItemDeactivatedAfterEdit", "igIsItemHovered", "igNewLine",
+		"igOpenPopup_Str", "igPopID", "igPopItemWidth", "igPopStyleColor", "igPopStyleVar", "igPopTextWrapPos", "igProgressBar", "igPushID_Int",
+		"igPushID_Str", "igPushItemWidth", "igPushStyleColor_Vec4", "igPushStyleVar_Float", "igPushTextWrapPos", "igSameLine", "igSelectable_Bool",
+		"igSeparator", "igSetCursorPosX", "igSetItemDefaultFocus", "igSetNextItemOpen", "igSetNextItemWidth", "igSetNextWindowPos",
+		"igSetNextWindowSize", "igSetScrollY_Float", "igSliderInt", "igSmallButton", "igSpacing", "igTableNextColumn", "igTableNextRow",
+		"igTableSetupColumn", "igTextColoredV", "igTextDisabledV", "igTextUnformatted", "igTextV", "igTextWrappedV", "igTreeNode_Str", "igTreePop",
+		"ImDrawList_AddCircle", "ImDrawList_AddCircleFilled", "ImDrawList_AddConvexPolyFilled", "ImDrawList_AddImage", "ImDrawList_AddLine",
+		"ImDrawList_AddPolyline", "ImDrawList_AddQuad", "ImDrawList_AddQuadFilled", "ImDrawList_AddRect", "ImDrawList_AddRectFilled",
+		"ImDrawList_AddRectFilledMultiColor", "ImDrawList_AddText_FontPtr", "ImDrawList_AddText_Vec2", "ImDrawList_AddTriangleFilled",
+		"ImDrawList_PathArcTo", "ImDrawList_PathClear", "ImDrawList_PathStroke" };
+
+	// whether SKSE Menu Framework can show our pages: its file there, its DLL loaded (a framework that did not load takes every page and
+	// shows none), each function above in it. Judged once, at data load, when every plugin has loaded
+	[[nodiscard]] inline bool FrameworkReady()
+	{
+		static const bool ready = [] {
+			const auto framework = SKSEMenuFramework::IsInstalled() ? GetMenuFrameworkModule() : nullptr;
+			if (!framework) {
+				SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page; the settings file still applies");
+				return false;
+			}
+			const auto lacking = std::ranges::find_if(kNeeded, [framework](const char* a_name) { return !::GetProcAddress(framework, a_name); });
+			if (lacking != kNeeded.end()) {
+				SKSE::log::error(
+					"SKSE Menu Framework is too old for the settings page (it has no {}): install its newest version from Nexus (mod 120352); the settings "
+					"file still applies",
+					*lacking);
+				return false;
+			}
+			return true;
+		}();
+		return ready;
+	}
+
 	// a theme from one 0xRRGGBB accent: the dim shade is the same hue at 58% brightness
 	inline Theme MakeTheme(std::uint32_t a_rgb)
 	{
@@ -58,7 +101,7 @@ namespace MenuStyle
 		return IM_COL32(ch(a_c.x), ch(a_c.y), ch(a_c.z), ch(a_c.w * a_alpha));
 	}
 
-	// the page's colours and rounding, popped when it goes out of scope; open one at the top of every page
+	// the page's colors and rounding, popped when it goes out of scope; open one at the top of every page
 	class Page
 	{
 	public:
@@ -168,7 +211,7 @@ namespace MenuStyle
 		TextColored(a_on ? ImVec4(0.9f, 0.9f, 0.92f, 1.0f) : kMuted, "%s", a_text);
 	}
 
-	// the full spectrum as a bar: click or drag picks the hue at full colour; true when the mouse is let go
+	// the full spectrum as a bar: click or drag picks the hue at full color; true when the mouse is let go
 	inline bool SpectrumBar(const char* a_id, float a_rgb[3])
 	{
 		using namespace ImGuiMCP;
@@ -216,7 +259,7 @@ namespace MenuStyle
 		float       rgb[3];
 	};
 
-	// a colour row: the picker (hex, hue bar), optional quick picks, the spectrum bar. a_rgb changes while dragging;
+	// a color row: the picker (hex, hue bar), optional quick picks, the spectrum bar. a_rgb changes while dragging;
 	// true once an edit is finished (picker let go, a quick pick, the bar let go) - save and apply then.
 	inline bool ColorRow(const char* a_id, float a_rgb[3], std::span<const Swatch> a_quick = {})
 	{

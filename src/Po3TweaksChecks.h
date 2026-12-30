@@ -16,7 +16,7 @@ namespace Po3TweaksChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks Run makes (raise it when checks are added)
-	inline constexpr int kCount = 29;
+	inline constexpr int kCount = 30;
 
 #define PO3_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -76,6 +76,9 @@ namespace Po3TweaksChecks
 		PO3_CHECK(BoxText("A Mod", State::kAbsent) == "A Mod needs powerofthree's Tweaks. Install powerofthree's Tweaks from Nexus (mod 51073).");
 		PO3_CHECK(BoxText("A Mod", State::kOff).find("Tweaks with its Load EditorIDs setting on.") != std::string::npos &&
 				  BoxText("A Mod", State::kNoExport).find("Tweaks in a newer version.") != std::string::npos);
+		// names kept by another mod, and a reader that asks Tweaks only: the reader, the loss, what to install
+		const auto alone = AloneText("A Mod", "A Reader", State::kAbsent);
+		PO3_CHECK(alone.starts_with("A Reader reads") && alone.find("no light") != std::string::npos && alone.ends_with(BoxText("A Mod", State::kAbsent)));
 	}
 
 #undef PO3_CHECK

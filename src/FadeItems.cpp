@@ -196,6 +196,9 @@ namespace Fade::Items
 		std::uint32_t                               gFrame = 0;
 		std::atomic<bool>                           gHolding{ false };  // gHeld is not empty: the hooks' cheap test
 
+		// a line of the file: the plugins' names in it are UTF-8 (Po3Tweaks::FileText). One without it may hold them as the game does
+		constexpr std::string_view kNamesMark = "; names: UTF-8";
+
 		[[nodiscard]] std::string KeyOf(const RE::TESForm* a_form)
 		{
 			const auto* file = a_form ? a_form->GetFile(0) : nullptr;
@@ -203,7 +206,7 @@ namespace Fade::Items
 				return {};
 			}
 			const auto local = a_form->GetLocalFormID();
-			return std::format("{}|0x{:06X}", file->GetFilename(), local);
+			return std::format("{}|0x{:06X}", Po3Tweaks::FileText(file->GetFilename()), local);
 		}
 
 		// FormText::Parse: the plugin and the id both trimmed, an empty plugin refused, the whole id text the number
@@ -213,7 +216,7 @@ namespace Fade::Items
 			return a_key.find('|') != std::string_view::npos && FormText::Parse(a_key).kind == FormText::Spec::Kind::kPluginAndID;
 		}
 
-		[[nodiscard]] RE::FormID FormOfKey(std::string_view a_key)
+		[[nodiscard]] RE::FormID FormOfKey(std::string_view a_key, bool a_asHeld)
 		{
 			const auto catalog = CatalogNow();
 			if (const auto it = catalog->externalIds.find(std::string(a_key)); it != catalog->externalIds.end()) {
@@ -222,12 +225,8 @@ namespace Fade::Items
 			if (!FormShaped(a_key)) {
 				return 0;
 			}
-			const auto  spec = FormText::Parse(a_key);
-			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = dh ? dh->LookupModByName(spec.plugin) : nullptr;
-			// the plugin's own part of the id: a load-order prefix copied from a record editor named another form (L11)
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(spec.id, Po3Tweaks::LoadedLight(file)), spec.plugin) : nullptr;
-			return form ? form->GetFormID() : 0;
+			const auto spec = FormText::Parse(a_key);
+			return Po3Tweaks::FormIn(spec.plugin, spec.id, a_asHeld);
 		}
 
 		// one choice as the file and DevBench write it: "auto", "off", "r,g,b" or "off,r,g,b" (off, keeping the color picked
@@ -260,6 +259,7 @@ namespace Fade::Items
 			}
 			std::ostringstream text;
 			text << "; " << Mod::kName << " - Lights by Item, written by its menu. One line per item that is not Auto:\n"
+				 << kNamesMark << '\n'
 				 << ";   Plugin.esp|0x00ABCD=off           its light is off\n"
 				 << ";   Plugin.esp|0x00ABCD=255,128,0     its light in this color\n"
 				 << ";   Plugin.esp|0x00ABCD=off,255,128,0 off, and in this color when it is switched on again\n[Items]\n";
@@ -674,12 +674,14 @@ namespace Fade::Items
 			auto        in = SettingsFile::Lines(file.text);
 			std::string line;
 			std::size_t read = 0, missing = 0;
+			bool        asHeld = file.asStood;
 			const auto  catalog = CatalogNow();
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first item, then carry the mark into every save
 				}
 				const auto t = SettingsText::Trim(line);
+				asHeld = asHeld && t != kNamesMark;
 				if (t.empty() || t.front() == ';' || t.front() == '[') {
 					continue;
 				}
@@ -687,7 +689,7 @@ namespace Fade::Items
 				if (eq == std::string_view::npos) {
 					continue;
 				}
-				auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)));
+				auto id = FormOfKey(SettingsText::Trim(t.substr(0, eq)), asHeld);
 				// a choice for a weapon enchantment is kept under one of its effects: a changed load order may have given its row to another
 				if (const auto it = gEnchantRow.find(id); it != gEnchantRow.end()) {
 					id = it->second;

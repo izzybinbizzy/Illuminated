@@ -372,7 +372,6 @@ namespace Fade
 				const auto& h = hands[i];
 				ImGuiMCP::PushID(static_cast<int>(i));
 				ImGuiMCP::TextColored(kEmber, T("%s - %s hand"), h.actor.c_str(), h.left ? T("left") : T("right"));
-				ImGuiMCP::Indent();
 				ImGuiMCP::Text("%s", h.weapon.c_str());
 				ImGuiMCP::TextDisabled("%s", h.enchantment.c_str());
 				if (h.exempt) {
@@ -391,7 +390,6 @@ namespace Fade
 						h.lights ? "" : T(" - nothing to dim: no lighting mod lights this weapon?"));
 					ImGuiMCP::TextDisabled(T("decided by: %s"), h.why.c_str());
 				}
-				ImGuiMCP::Unindent();
 				ImGuiMCP::PopID();
 			}
 
@@ -1041,9 +1039,7 @@ namespace Fade
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&MenuWatch::Get());  // the HUD elements hide over the game's menus
 		}
 		HudGem::Register();  // the HUD-layer gems (FadeHudGem.cpp)
-		// its file on the drive is not enough: a framework that did not load takes every page and shows none
-		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
-			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page; the settings file still applies");
+		if (!MenuStyle::FrameworkReady()) {
 			return;
 		}
 		// under the mod's own section; the colour scheme is the plugin's (its Menu.cpp sets it first): one DLL, one theme

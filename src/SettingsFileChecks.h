@@ -19,7 +19,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 71;
+	inline constexpr int kCount = 73;
 
 	// text as UTF-16 with no mark, in either byte order
 	[[nodiscard]] inline std::string Wide(std::u16string_view a_text, bool a_big)
@@ -71,6 +71,9 @@ namespace SettingsFileChecks
 				.Unreadable());
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xE9").text == "A=\xC3\xA9");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3\xA9").text == "A=\xC3\xA9");
+		// only bytes that read as UTF-8 by themselves may still be another code page's: not turned ones, nor a marked file's
+		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3\xA9").asStood && !SettingsFile::Judge("A=\xE9").asStood);
+		SETTINGSFILE_CHECK(!SettingsFile::Judge("\xEF\xBB\xBF[\xC3\xA9").asStood && !SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).asStood);
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\xC3").text == "A=\xC3\x83");
 		// the 8-bit text is Windows-1252: 0x80 is the euro sign, an unused byte (0x81) keeps its code point
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x80").text == "A=\xE2\x82\xAC");

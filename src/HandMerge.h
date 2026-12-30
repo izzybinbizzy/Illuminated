@@ -77,7 +77,15 @@ namespace HandMerge
 
 	// main thread only; the player's lights darkened this frame (held until the next player update's TakeBack)
 	inline std::vector<Written> gWritten;
-	inline std::atomic<bool>    gHolding{ false };  // gWritten holds a light; set in a turn
+	// lights TakeBack took our mark off, by address (compared with the scene's own lights only): Light Placer, which writes that word on its
+	// own threads, may have read it before and written the mark back after. looks: the player updates it is still asked about
+	struct Unmarked
+	{
+		const RE::NiLight* light{ nullptr };
+		int                looks{ 0 };
+	};
+	inline std::vector<Unmarked> gUnmarked;
+	inline std::atomic<bool>     gHolding{ false };  // gWritten holds a light; set in a turn
 
 	// one of the player's lights a carrier took this frame, with its fade before the carry darkened it
 	struct Weighted
@@ -108,12 +116,25 @@ namespace HandMerge
 	inline std::atomic<bool> gMarkDark{ true };  // the testing DLL: off, a lent light can shine while the frame is drawn
 #endif
 
+	// in one step: Light Placer writes the same word on its own threads as a row's condition changes
 	inline void MarkDisabled(RE::NiLight* a_light, bool a_on) noexcept
 	{
-		auto words = LightKit::Isl::Read(a_light);
-		words[0] = a_on ? words[0] | kDisabled : words[0] & ~kDisabled;
-		LightKit::Isl::Write(a_light, words);
+		const std::atomic_ref<std::uint32_t> word{ reinterpret_cast<std::uint32_t&>(a_light->GetLightRuntimeData()) };
+		if (a_on) {
+			word.fetch_or(kDisabled, std::memory_order_relaxed);
+		} else {
+			word.fetch_and(~kDisabled, std::memory_order_relaxed);
+		}
 	}
+
+#ifdef FADE_DEBUG_PAGE
+	// the testing DLL: who leaves a held light hidden, with Light Placer's own hide mark (the top byte: 1 conditions, 2 game, 4 script)
+	inline void SayHidden(const char* a_where, RE::NiLight* a_light, float a_fade)
+	{
+		SKSE::log::info("[HELD-HIDDEN] {} | {} {} | mark {} | fade {:.2f} | culled {}", a_where, static_cast<const void*>(a_light), a_light->name.c_str(),
+			LightKit::Isl::Read(a_light)[0] >> 24, a_fade, a_light->GetAppCulled());
+	}
+#endif
 
 	// where the shader mod casts the mod's glows on people itself, each a shadow light: whether a light is such a glow. Asked at every omni
 	// shadow light's walk, so its cheapest test comes first; set at data load, null for none
@@ -206,6 +227,8 @@ namespace HandMerge
 			auto& rt = it->light->GetLightRuntimeData();
 			if (it->marked) {
 				MarkDisabled(it->light.get(), false);
+				std::erase_if(gUnmarked, [&](const Unmarked& a_one) { return a_one.light == it->light.get(); });
+				gUnmarked.push_back({ .light = it->light.get(), .looks = 2 });
 			}
 			if (rt.fade == 0.0f) {
 				rt.fade = it->ownFade;
@@ -218,6 +241,11 @@ namespace HandMerge
 			// update, inside the player update after this; a pass of ours that runs between takes the carry back first
 			if (it->light->GetAppCulled()) {
 				it->light->SetAppCulled(it->ownCulled);
+#ifdef FADE_DEBUG_PAGE
+				if (it->ownCulled) {
+					SayHidden("given back hidden", it->light.get(), rt.fade);
+				}
+#endif
 			}
 		}
 		gWritten.clear();
@@ -304,6 +332,11 @@ namespace HandMerge
 				held.ownFade = rt.fade;
 				held.ownRadius = rt.radius.x;
 				held.ownCulled = held.light->GetAppCulled();
+#ifdef FADE_DEBUG_PAGE
+				if (held.ownCulled) {
+					SayHidden("an update left it hidden", held.light.get(), held.ownFade);
+				}
+#endif
 				rt.fade = 0.0f;
 				held.light->SetAppCulled(true);
 			}
@@ -668,7 +701,7 @@ namespace HandMerge
 			// each member with; written as it is: Light Limit Fix reads a light's runtime cutoff unclamped and takes exactly 1 for "the
 			// default", so the carry steps off 1 and keeps it above 0
 			if (IslOn(light) && a_hand.farthest > 0.0f) {
-				float cutoff = LightKit::kK * rt.fade / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
+				float cutoff = LightKit::kDrawnTimes * LightKit::kK * rt.fade / (a_hand.farthest * a_hand.farthest + LightKit::kReachOffset * a_hand.radius.z * a_hand.radius.z);
 				if (cutoff == 1.0f) {
 					cutoff = std::nextafter(1.0f, 0.0f);
 				}
@@ -725,6 +758,27 @@ namespace HandMerge
 			return true;
 		}
 
+		[[nodiscard]] inline bool WasOurs(const RE::NiLight* a_light) { return std::ranges::find(gUnmarked, a_light, &Unmarked::light) != gUnmarked.end(); }
+
+		// right after TakeBack nothing is held, so a light of gUnmarked that wears the mark again got it back from Light Placer: off once more
+		inline void TakeMarksOff(RE::ShadowSceneNode* a_scene)
+		{
+			if (gUnmarked.empty() || !gWritten.empty()) {
+				return;
+			}
+			const auto look = [](const auto& a_list) {
+				for (const auto& bs : a_list) {
+					auto* light = bs ? bs->light.get() : nullptr;
+					if (light && WasOurs(light) && (LightKit::Isl::Read(light)[0] & kDisabled) != 0) {
+						MarkDisabled(light, false);
+					}
+				}
+			};
+			look(a_scene->GetRuntimeData().activeLights);
+			look(a_scene->GetRuntimeData().activeShadowLights);
+			std::erase_if(gUnmarked, [](Unmarked& a_one) { return --a_one.looks <= 0; });
+		}
+
 		// each of a_hand's lights dark and hidden for the frame, its own values kept for TakeBack (in the caller's turn)
 		inline void Darken(const Hand& a_hand)
 		{
@@ -739,8 +793,8 @@ namespace HandMerge
 				if (std::ranges::any_of(gWritten, [light](const Written& a_one) { return a_one.light.get() == light; })) {
 					continue;
 				}
-				// one marked already is another hold's to clear
-				const bool mark = words && (LightKit::Isl::Read(light)[0] & kDisabled) == 0;
+				// one marked already is another hold's to clear, but for a mark of ours Light Placer wrote back
+				const bool mark = words && ((LightKit::Isl::Read(light)[0] & kDisabled) == 0 || WasOurs(light));
 				auto&      rt = light->GetLightRuntimeData();
 				gWritten.push_back({ .light = RE::NiPointer<RE::NiPointLight>(light), .ownFade = rt.fade, .ownRadius = rt.radius.x, .ownCulled = light->GetAppCulled(), .marked = mark, .owner = OwnerByParents(light), .lent = {} });
 				rt.fade = 0.0f;
@@ -757,13 +811,26 @@ namespace HandMerge
 		struct Stood
 		{
 			const RE::NiLight* light{ nullptr };  // compared with the scene's own lights only, read through those
+			RE::BSFixedString  name;              // with it, so a light made later at that address is not taken for it
 			float              fade{ 0.0f };      // its own values, once put out
 			float              radius{ 0.0f };
 			bool               out{ false };
+#ifdef FADE_DEBUG_PAGE
+			bool told{ false };
+#endif
 		};
 		inline std::vector<Stood> gStood;
 
-		// after TakeBack: the ones that hang under nobody go dark for good; one that hangs under somebody again has its own values back
+		inline void Note(const RE::NiLight* a_light)
+		{
+			if (std::ranges::find(gStood, a_light, &Stood::light) == gStood.end()) {
+				gStood.push_back({ .light = a_light, .name = a_light->name });
+			}
+		}
+
+		// after TakeBack: the ones that hang under nobody go dark; one that hangs under somebody again has its own values back. One put out that
+		// leaves the scene is remembered: an effect suspended while its weapon goes from the hip to the hand resumes with the very same light,
+		// and Light Placer, which never hid it, never shows it again
 		inline void PutOutLoose(RE::ShadowSceneNode* a_scene, const RE::PlayerCharacter* a_player)
 		{
 			if (gStood.empty()) {
@@ -786,25 +853,48 @@ namespace HandMerge
 			std::erase_if(gStood, [&](Stood& a_one) {
 				const auto it = std::ranges::find_if(there, [&](const RE::NiPointLight* a_light) { return a_light == a_one.light; });
 				if (it == there.end()) {
-					return true;
+#ifdef FADE_DEBUG_PAGE
+					if (a_one.out && !std::exchange(a_one.told, true)) {
+						SKSE::log::info("[HELD-HIDDEN] put out, then gone from the scene's lists: remembered | {}", static_cast<const void*>(a_one.light));
+					}
+#endif
+					return !a_one.out;
 				}
 				auto* light = *it;
+				if (light->name != a_one.name) {
+					return true;
+				}
 				auto& rt = light->GetLightRuntimeData();
 				if (HeldIn(light, a_player) || OwnerByParents(light)) {
 					if (a_one.out) {
 						rt.fade = rt.fade == 0.0f ? a_one.fade : rt.fade;
 						rt.radius.x = rt.radius.x == kDarkRadius ? a_one.radius : rt.radius.x;
-						light->SetAppCulled(false);
+						// Light Placer keeps why it hides a light in the top byte of this word; 0: it shows it
+						const bool hidden = gFlagWords.load(std::memory_order_relaxed) && gPlaced && gPlaced(light) && (LightKit::Isl::Read(light)[0] >> 24) != 0;
+						light->SetAppCulled(hidden);
+#ifdef FADE_DEBUG_PAGE
+						SayHidden("hangs under somebody again, given back", light, rt.fade);
+#endif
 					}
 					return true;
 				}
 				if (!a_one.out) {
-					a_one = { .light = light, .fade = rt.fade, .radius = rt.radius.x, .out = true };
+#ifdef FADE_DEBUG_PAGE
+					SayHidden("hangs under nobody, put out", light, rt.fade);
+#endif
+					a_one = { .light = light, .name = light->name, .fade = rt.fade, .radius = rt.radius.x, .out = true };
 				}
 				rt.fade = 0.0f;
 				light->SetAppCulled(true);
 				return false;
 			});
+		}
+
+		// the player's body the camera sees
+		[[nodiscard]] inline RE::NiAVObject* ViewOf(const RE::PlayerCharacter* a_player)
+		{
+			const auto* camera = RE::PlayerCamera::GetSingleton();
+			return a_player->Get3D(REL::Module::IsVR() || (camera && camera->IsInFirstPerson()));
 		}
 
 		// a light that hangs only after this frame's carry: Light Placer hangs a weapon's or a spell's as its model arrives, and it would shine this
@@ -821,12 +911,14 @@ namespace HandMerge
 			if (!body || !scene) {
 				return;
 			}
-			static Hand late;
-			const auto  turn = LightKit::Turn();
+			const LightKit::Cost::Scope cost{ 12, "the player's shadow at the shadow step" };
+			static Hand                 late;
+			const auto                  turn = LightKit::Turn();
 			Clear(late);
-			Held(scene, *mod, player, body, player->Get3D(true), late);
+			// the body in view, as Carry asks: a light in the one out of view would go dark with none of ours to stand in for it
+			Held(scene, *mod, player, body, ViewOf(player), late);
 			for (auto* light : late.lights) {
-				gStood.push_back({ .light = light });
+				Note(light);
 			}
 			Darken(late);
 			gHolding.store(!gWritten.empty(), std::memory_order_release);
@@ -1414,13 +1506,12 @@ namespace HandMerge
 	// the shadow step's hook, once at load
 	inline void Install()
 	{
-		REL::Relocation<std::uintptr_t> table{ RE::VTABLE_BSShadowParabolicLight[0] };
-		Detail::ShadowStep::func = table.write_vfunc(0x10, Detail::ShadowStep::thunk);
+		ShadowCut::HookSlot<Detail::ShadowStep>(0x10);
 		SKSE::log::info("the player's shadow: the shadow step hooked (the omni shadow light's UpdateCamera)");
 		ShadowCut::Install(Detail::LeftOut);
 		// after ShadowCut's own hook on the same walk; VR's walk was not read
 		if (!REL::Module::IsVR()) {
-			Detail::BothSides::func = table.write_vfunc(0x9, Detail::BothSides::thunk);
+			ShadowCut::HookSlot<Detail::BothSides>(0x9);
 		}
 	}
 
@@ -1435,6 +1526,7 @@ namespace HandMerge
 		auto*       scene = LightKit::Scene();
 		if (scene) {
 			const auto turn = LightKit::Turn();
+			TakeMarksOff(scene);
 			PutOutLoose(scene, player);
 		}
 		const bool drawn = state && state->GetWeaponState() != RE::WEAPON_STATE::kSheathed;
@@ -1447,6 +1539,8 @@ namespace HandMerge
 		const bool any = std::ranges::any_of(gCarriers, [](const Carrier& a_c) { return a_c.light || a_c.rest > 0; });
 		// hands down, no fight and no carrier hung: nothing to do (a draw's first frames already light the hands)
 		if (!any && !holds && !(spells && armed)) {
+			const auto turn = LightKit::Turn();
+			gStood.clear();  // hands down: the next draw starts another effect with lights of its own
 			return;
 		}
 		const LightKit::Cost::Pass pass{ 13, "the player's shadow" };
@@ -1509,7 +1603,7 @@ namespace HandMerge
 			Keep(kHeld, gCarriers[kHeld], nullptr, nullptr, body, nullptr);
 			if (!ready && StandsIn(kHeld, a_mod)) {
 				for (auto* light : held.lights) {
-					gStood.push_back({ .light = light });
+					Note(light);
 				}
 				Darken(held);
 				gStoodFor.store(&a_mod, std::memory_order_relaxed);

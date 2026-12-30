@@ -75,11 +75,8 @@ namespace Fade
 		// "Plugin.esp|0x123" in this load order
 		std::optional<std::uint32_t> ResolveForm(std::string_view a_plugin, std::uint32_t a_id)
 		{
-			auto*       dh = RE::TESDataHandler::GetSingleton();
-			const auto* file = dh ? dh->LookupModByName(a_plugin) : nullptr;
-			// LookupForm adds the local ID to the file's index, so it must be the plugin's own part only
-			const auto* form = file ? dh->LookupForm(FormText::LocalID(a_id, Po3Tweaks::LoadedLight(file)), a_plugin) : nullptr;
-			return form ? std::optional<std::uint32_t>(form->GetFormID()) : std::nullopt;
+			const auto id = Po3Tweaks::FormIn(a_plugin, a_id);
+			return id ? std::optional<std::uint32_t>(id) : std::nullopt;
 		}
 
 		bool FormMatches(const std::vector<FormRef>& a_refs, const RE::TESForm* a_form)

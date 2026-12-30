@@ -62,6 +62,7 @@ namespace Plugin
 			std::vector<std::vector<Clause>> test;  // the settings it waits on
 			RE::TESObjectLIGH*               light{ nullptr };
 			float                            strength{ 0.0f };  // Strength(), to put the strongest first
+			std::optional<RE::NiPoint3>      at;                // the row's measured point
 		};
 
 		// written once at data load, read on the main thread after it
@@ -378,7 +379,7 @@ namespace Plugin
 							.startCutoff = copy.startCutoff });
 					}
 					const auto& chosen = added[slot->second];
-					choices.push_back({ row.test, chosen.form, Strength(chosen) });
+					choices.push_back({ row.test, chosen.form, Strength(chosen), row.at });
 				}
 			}
 			if (!choices.empty()) {
@@ -552,6 +553,8 @@ namespace Plugin
 		gTablesReady.store(true, std::memory_order_release);
 	}
 
+	bool OurRecord(const RE::TESObjectLIGH* a_record) { return gTablesReady.load(std::memory_order_acquire) && gAllOurs.contains(a_record); }
+
 	float RecordFadeNow(const RE::TESObjectLIGH* a_record, const void* a_light)
 	{
 		if (!a_record) {
@@ -638,7 +641,7 @@ namespace Plugin
 		}
 	}
 
-	RE::TESObjectLIGH* RecordLightFor(const std::string& a_model, bool a_artifact)
+	RE::TESObjectLIGH* RecordLightFor(const std::string& a_model, bool a_artifact, std::optional<RE::NiPoint3>* a_at)
 	{
 		const auto it = gChoices.find(a_model);
 		if (it == gChoices.end() || LightsOff()) {  // all lights off: no record light of ours, the form keeps its own (CodeRabbit, #24)
@@ -646,10 +649,20 @@ namespace Plugin
 		}
 		for (const auto& c : it->second) {
 			if (ConditionsHold(c.test, a_artifact)) {
+				if (a_at) {
+					*a_at = c.at;
+				}
 				return c.light;
 			}
 		}
 		return nullptr;
+	}
+
+	RE::TESObjectLIGH* ModelLightFor(const RE::TESForm& a_form, const std::string& a_model, bool a_artifact, std::optional<RE::NiPoint3>* a_at)
+	{
+		const auto& left = LastCoverage().blackByModel;
+		const auto  it = left.find(a_model);
+		return it != left.end() && it->second.contains(a_form.GetFormID()) ? nullptr : RecordLightFor(a_model, a_artifact, a_at);
 	}
 
 	RE::TESObjectLIGH* RecordLightOfData(const std::string& a_model)

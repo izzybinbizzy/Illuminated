@@ -339,7 +339,11 @@ namespace Fade
 			// the frame number: each cell's pass may meet this light again in one frame, which is no quiet frame more
 			data.fade = seen.fade.Apply(before, brightness, gFrame);
 			Plugin::NoteFadeWrite(a_light, before, data.fade);
-			if (t.reachFollows > 0.0f || seen.radius.Written()) {
+			const float cutoffBefore = Plugin::InverseSquare() && LightKit::Isl::On(a_light) ? LightKit::Isl::Cutoff(a_light) : 0.0f;
+			const bool  byCutoff = cutoffBefore > 0.0f && std::isfinite(cutoffBefore);
+			// not where the shader mod works out the reach itself and keeps the radius: a shadow light left with a smaller one than it is
+			// drawn with has its shadow drawn in a box too small for it, and is dark past that box, a square on the screen
+			if (!byCutoff && (t.reachFollows > 0.0f || seen.radius.Written())) {
 				const float reachBefore = data.radius.x;
 				const float r = seen.radius.Apply(reachBefore, a_hand.out.reach, gFrame);
 				data.radius.x = r;  // x and y are the reach, z is the size
@@ -348,7 +352,7 @@ namespace Fade
 			}
 			// on Community Shaders the reach comes from the fade and the cutoff, never the radius above: the cutoff moves with the
 			// fade (LightKit::ReachCutoffFactor) so the light reaches what "Reach follows" asks
-			if (const float cutoffBefore = Plugin::InverseSquare() && LightKit::Isl::On(a_light) ? LightKit::Isl::Cutoff(a_light) : 0.0f; cutoffBefore > 0.0f && std::isfinite(cutoffBefore)) {
+			if (byCutoff) {
 				// a light that leaves its cutoff to the shader (exactly 1) is scaled from the cutoff the shader draws it at, and keeps its
 				// 1 at full strength; a cutoff worked out stays under 1, which the shader would read as "none of its own"
 				const float q = (std::max)(a_hand.out.reach, 0.05f);
@@ -1726,6 +1730,12 @@ namespace Fade
 		seen.rim.written = data->rimColor.alpha;
 		// ENB Lights For Effect Shaders lights a glow through a particle add-on; ENB's light follows the particles' size, late
 		// and only once they are small (measured), so the size falls with the cube of the fade
+		// an effect that made its add-ons anew let go of the old node: the new one is looked for, with a scale of its own
+		if (seen.enbGlow && !seen.enbGlow->parent) {
+			seen.enbGlow.reset();
+			seen.glowScale = {};
+			seen.enbSearched = false;
+		}
 		if (!seen.enbSearched) {
 			seen.enbSearched = true;
 			for (const auto& addon : a_effect->addonObjects) {

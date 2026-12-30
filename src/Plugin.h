@@ -230,6 +230,7 @@ namespace Plugin
 		bool                                 portalStrict{ false };  // kept inside its cell, as Light Placer keeps it
 		bool                                 linear{ false };        // the row's Linear falloff, as Light Placer draws it
 		float                                size{ 0.0f };           // the row's own light size (0: the record's), as Light Placer reads it
+		std::optional<RE::NiPoint3>          at;                     // the row's measured point on its model (a staff's tip), none for the origin
 		bool                                 controller{ false };    // a fadeController drives its fade
 		bool                                 flash{ false };         // that controller is a one-off flash (it ends at 0), not a flicker
 		float                                meanFade{ 0.0f };       // the controller's fade, averaged over the time it runs
@@ -278,18 +279,22 @@ namespace Plugin
 	void                             UnparkHandBudget();  // the save did not load: the old world's put-out list back
 
 	// ------------------------------------------------------------------ RecordLights.cpp: the game's own light records (no Light Placer)
-	void                             DecideRecordRoute();      // before ReadCoverage, after ReadLighting: Vanilla / ENB, or no Light Placer
-	[[nodiscard]] bool               LightPlacerReadFirst();   // main.cpp: Light Placer's SKSE load ran before ours (its configs are read before our lights exist)
-	inline std::atomic<bool>         gRecordRouteOn{ false };  // decided once at data load (RecordLights.cpp DecideRecordRoute), read by game threads
-	[[nodiscard]] inline bool        RecordRoute() { return gRecordRouteOn.load(std::memory_order_relaxed); }
-	[[nodiscard]] bool               StreamLightsAwake();                                                    // StreamLights.cpp: a stream or cloud of ours is in the air
-	[[nodiscard]] const char*        RecordRouteWhy();                                                       // the reason, for the log and DevBench
-	void                             MakeRecordLights();                                                     // after MakeLightCopies and ReadCoverage, before pass 1
-	void                             RecolorRecordModel(const std::string& a_model, RE::Color a_color);      // that model's record lights become copies in a_color (data load)
-	void                             RecordFlicker(RE::ActorMagicCaster* a_caster);                          // after a caster's update: its hand light's flicker
-	void                             RecordTablesReady();                                                    // the data load is done: RecordFlicker may read the tables
-	[[nodiscard]] RE::TESObjectLIGH* RecordLightFor(const std::string& a_model, bool a_artifact = false);    // nullptr: no row lights that model now
+	void                      DecideRecordRoute();      // before ReadCoverage, after ReadLighting: Vanilla / ENB, or no Light Placer
+	[[nodiscard]] bool        LightPlacerReadFirst();   // main.cpp: Light Placer's SKSE load ran before ours (its configs are read before our lights exist)
+	inline std::atomic<bool>  gRecordRouteOn{ false };  // decided once at data load (RecordLights.cpp DecideRecordRoute), read by game threads
+	[[nodiscard]] inline bool RecordRoute() { return gRecordRouteOn.load(std::memory_order_relaxed); }
+	[[nodiscard]] bool        StreamLightsAwake();                                                // StreamLights.cpp: a stream or cloud of ours is in the air
+	[[nodiscard]] const char* RecordRouteWhy();                                                   // the reason, for the log and DevBench
+	void                      MakeRecordLights();                                                 // after MakeLightCopies and ReadCoverage, before pass 1
+	void                      RecolorRecordModel(const std::string& a_model, RE::Color a_color);  // that model's record lights become copies in a_color (data load)
+	void                      RecordFlicker(RE::ActorMagicCaster* a_caster);                      // after a caster's update: its hand light's flicker
+	void                      RecordTablesReady();                                                // the data load is done: RecordFlicker may read the tables
+	// nullptr: no row lights that model now. a_at: that row's measured point on the model, if it has one
+	[[nodiscard]] RE::TESObjectLIGH* RecordLightFor(const std::string& a_model, bool a_artifact = false, std::optional<RE::NiPoint3>* a_at = nullptr);
+	// the same for a_form's model, none when every row on it leaves a_form out (a blackList), as with Light Placer
+	[[nodiscard]] RE::TESObjectLIGH* ModelLightFor(const RE::TESForm& a_form, const std::string& a_model, bool a_artifact, std::optional<RE::NiPoint3>* a_at);
 	[[nodiscard]] RE::TESObjectLIGH* RecordLightOfData(const std::string& a_model);                          // its strongest row's light, whatever the settings
+	[[nodiscard]] bool               OurRecord(const RE::TESObjectLIGH* a_record);                           // a light record this plugin made (the tables ready)
 	[[nodiscard]] float              RecordFadeNow(const RE::TESObjectLIGH* a_record, const void* a_light);  // its fade now, a flicker's keys played
 	// ArtLights.cpp: a light of ours on every art effect and
 	// drawn weapon whose model a config row lights now; once a frame on the main thread
@@ -300,7 +305,14 @@ namespace Plugin
 	void NoteArtLook();
 	void NoteWeaponLook() noexcept;  // any thread: something changed what a drawn weapon wants (ArtLights.cpp)
 	// a light of ours in a record's numbers: this color and fade, its radius and size, the words its lighting reads (main thread)
-	void DressAsRecord(RE::NiPointLight* a_light, const RE::TESObjectLIGH* a_record, const RE::NiColor& a_color, float a_fade);
+	void               DressAsRecord(RE::NiPointLight* a_light, const RE::TESObjectLIGH* a_record, const RE::NiColor& a_color, float a_fade);
+	[[nodiscard]] bool OnItsPoint(const RE::NiLight* a_light);  // an art light its row put on a measured point: it is not moved to the weapon's middle (main thread)
+	// glowing weapons lying in the world, on the record route (GroundWeapons.cpp)
+	void                      WatchGroundWeapons();   // data load: the two hooks
+	void                      TickGroundWeapons();    // the player update: what the hooks noted (main thread)
+	void                      LookAtGroundWeapons();  // a setting moved: every one is judged again (any thread)
+	void                      DropGroundWeapons();    // a load or a loading screen: every light let go (main thread)
+	[[nodiscard]] std::size_t GroundWeaponsLit();
 	// SheathedGlow.cpp: the Flame Thrall's glow on her hand while the spell is put away
 	void TickSheathedGlow();               // the player update (main thread)
 	void NoteSheathedGlow() noexcept;      // any thread: an equip, her hands, the camera or a setting moved

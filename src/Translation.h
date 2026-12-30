@@ -7,8 +7,10 @@
 // reads such a file only for an enabled plugin of the same name (skse64 Translation.cpp ImportTranslationFiles) and these mods ship
 // none, so the file of the game's language is read here, line by line as the game reads one, into the mod's own table from one
 // main-thread task after data load - the game's translator is never written (an insert into that shared table crashed a player's
-// start, 2026-12-09) - and a menu line is looked up there by its key on the main thread the first time it is shown. A missing file or line keeps the English; a translation whose placeholders do not match its English line
-// is not used and the log names it (TranslationText.h Usable).
+// start, 2026-12-09) - and a menu line is looked up there by its key on the main thread the first time it is shown. A missing file or
+// line keeps the English; a translation whose placeholders do not match its English line is not used and the log names it
+// (TranslationText.h Usable). "The main thread" here is wherever the game empties SKSE's task queue: at the end of its own update, or
+// in the job right after it - never both at once.
 #pragma once
 
 #include "TranslationText.h"
@@ -17,6 +19,7 @@
 #include "REX/W32/KERNEL32.h"
 #include "SKSE/SKSE.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -119,13 +122,8 @@ namespace Translation
 				found.tooBig = true;
 				return found;
 			}
-			// UTF-16 comes in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
-			if (found.bytes % sizeof(char16_t) != 0) {
-				found.shortRead = true;
-				return found;
-			}
 			// the whole file in one read: the log's scan and the import walk the same units, so the log describes what is imported
-			std::u16string all(static_cast<std::size_t>(found.bytes / sizeof(char16_t)), u'\0');
+			std::u16string all(static_cast<std::size_t>((found.bytes + 1) / sizeof(char16_t)), u'\0');
 			std::uint64_t  got = 0;
 			// read until whole or a read gives nothing: an archive's stream may hand the file over in parts
 			for (std::uint64_t step = 1; got < all.size() * sizeof(char16_t) && step > 0;) {
@@ -133,10 +131,16 @@ namespace Translation
 				file.stream->DoRead(reinterpret_cast<std::byte*>(all.data()) + got, all.size() * sizeof(char16_t) - got, step);
 				got += step;
 			}
-			if (got != all.size() * sizeof(char16_t)) {
+			// an uncompressed file in an archive that stores names counts its name in its size: a length byte and the name, with its folders or without.
+			// UTF-16 comes in two-byte units: a file with a stray last byte is no whole file of them, and is not imported
+			const auto missing = found.bytes - (std::min)(got, found.bytes);
+			const bool whole = missing == 0 || missing == found.path.size() + 1 || missing == found.path.size() - found.path.rfind('\\');
+			if (!whole || got % sizeof(char16_t) != 0 || (got == 0 && found.bytes > 0)) {
 				found.shortRead = true;
 				return found;
 			}
+			found.bytes = got;
+			all.resize(static_cast<std::size_t>(got / sizeof(char16_t)));
 			found.marked = !all.empty() && all.front() == 0xFEFF;
 			if (!found.marked) {
 				return found;

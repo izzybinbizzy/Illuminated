@@ -56,6 +56,7 @@
 #include "Fade.h"
 #include "GroundElement.h"
 #include "Plugin.h"
+#include "PluginLog.h"
 #include "RuntimeGuard.h"
 #include "ShieldWardWatch.h"
 #include "StrangeRunes.h"
@@ -144,6 +145,7 @@ namespace
 			TintWardRecords();     // a recolored 360 Ward's color onto the ward hand's record lights
 			NoteEnchantShaders();  // a drawn weapon's enchantment shader -> its rows (ArtLights.cpp), before the editor IDs go
 			WatchDraws();          // the actors with drawn hands, for the drawn-weapon lights and the ground twins (Events.cpp)
+			WatchGroundWeapons();  // the glowing weapons lying in the world (GroundWeapons.cpp)
 		}
 		WatchWeaponGlows();     // a glowing weapon's light at the weapon's middle on every route (HerShadow.cpp)
 		WatchBurningBanners();  // Burn'em Banners: a burning banner's fire light where that mod gives none (Vanilla)
@@ -197,6 +199,7 @@ namespace
 		DropArtLights();
 		DropGroundLights();
 		DropBurningBanners();
+		DropGroundWeapons();
 		ForgetDrawn();
 		DropHerShadow();
 		DropSheathedGlow();
@@ -289,7 +292,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// none of them, so it asks for none
 	const bool            vr = REL::Module::IsVR();
 	constexpr std::size_t kSites = 7 * 14;
-	SKSE::Init(a_skse, { .trampoline = !vr, .trampolineSize = vr ? 0 : kSites });
+	SKSE::InitInfo        info{};
+	info.log = false;
+	info.trampoline = !vr;
+	info.trampolineSize = vr ? 0 : kSites;
+	SKSE::Init(a_skse, info);
+	PluginLog::Open();
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated", "Illuminated - Spell Lighting NG", "Illuminated - VR")) {
 		return true;

@@ -19,6 +19,7 @@
 #include "RE/Skyrim.h"
 #include "SKSE/SKSE.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -102,20 +103,27 @@ namespace Po3Tweaks
 		}
 	}
 
+	namespace Detail
+	{
+		// a_native: the game naming its own forms counts too
+		[[nodiscard]] inline Po3TweaksText::State Look(bool a_native)
+		{
+			const bool  dll = REX::W32::GetModuleHandleW(L"po3_Tweaks") != nullptr;
+			const auto  fn = dll ? Export() : nullptr;
+			const bool  on = fn && IniOn();
+			const auto* proof = a_native ? RE::TESForm::LookupByID(Po3TweaksText::kProofForm) : nullptr;
+			const char* neif = NeifEditorID(proof);
+			const char* native = neif && *neif ? neif : proof ? proof->GetFormEditorID() :
+			                                                    nullptr;
+			return Po3TweaksText::Judge(dll, fn != nullptr, on, on ? fn(Po3TweaksText::kProofForm) : nullptr, native);
+		}
+	}
+
 	// judged the first time it is asked, which must be after the data has loaded (the proof form must be there): each plugin asks first
 	// at its data-loaded message through Judge()
 	[[nodiscard]] inline Po3TweaksText::State StateNow()
 	{
-		static const Po3TweaksText::State state = [] {
-			const bool  dll = REX::W32::GetModuleHandleW(L"po3_Tweaks") != nullptr;
-			const auto  fn = dll ? Detail::Export() : nullptr;
-			const bool  on = fn && Detail::IniOn();
-			const auto* proof = RE::TESForm::LookupByID(Po3TweaksText::kProofForm);
-			const char* neif = Detail::NeifEditorID(proof);
-			const char* native = neif && *neif ? neif : proof ? proof->GetFormEditorID() :
-			                                                    nullptr;
-			return Po3TweaksText::Judge(dll, fn != nullptr, on, on ? fn(Po3TweaksText::kProofForm) : nullptr, native);
-		}();
+		static const Po3TweaksText::State state = Detail::Look(true);
 		return state;
 	}
 
@@ -123,13 +131,17 @@ namespace Po3Tweaks
 	[[nodiscard]] inline bool KeepsEditorIDs() { return Po3TweaksText::NamesKept(StateNow()); }
 
 	// at the data-loaded message, before anything reads a form by editor ID: judged once and logged; when Tweaks does not keep them,
-	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement)
-	inline void Judge(std::string_view a_mod) noexcept
+	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement).
+	// a_byTweaksAlone: a mod this one lights through that reads names from Tweaks only, so names kept by another mod do not do for it
+	inline void Judge(std::string_view a_mod, std::string_view a_byTweaksAlone = {}) noexcept
 	{
 		try {
 			const auto state = StateNow();
 			if (Po3TweaksText::NamesKept(state)) {
 				SKSE::log::info("{}", Po3TweaksText::Describe(state));
+				if (state == Po3TweaksText::State::kNativeNames && !a_byTweaksAlone.empty()) {
+					SKSE::log::error("{}", Po3TweaksText::AloneText(a_mod, a_byTweaksAlone, Detail::Look(false)));
+				}
 				return;
 			}
 			SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
@@ -172,18 +184,84 @@ namespace Po3Tweaks
 		return a_file->compileIndex == 0xFE && (!REL::Module::IsVR() || RE::TESDataHandler::GetVRCompiledFileCollection(false) != nullptr);
 	}
 
+	namespace Detail
+	{
+		// a text in a code page as Windows' own letters; empty when it cannot be turned
+		[[nodiscard]] inline std::wstring Wide(std::string_view a_text, std::uint32_t a_codePage)
+		{
+			const auto   size = static_cast<std::int32_t>(a_text.size());
+			std::wstring out(a_text.size(), L'\0');  // never more units than bytes
+			const auto   units = REX::W32::MultiByteToWideChar(a_codePage, 0, a_text.data(), size, out.data(), size);
+			out.resize(static_cast<std::size_t>((std::max)(units, 0)));
+			return out;
+		}
+
+		// the same in small letters, accented ones too, to compare two names
+		[[nodiscard]] inline std::wstring Small(std::string_view a_text, std::uint32_t a_codePage)
+		{
+			constexpr std::uint32_t kLowercase = 0x100;  // LCMAP_LOWERCASE: a letter for a letter
+			auto                    wide = Wide(a_text, a_codePage);
+			auto                    out = wide;
+			const auto              size = static_cast<std::int32_t>(wide.size());
+			return size > 0 && REX::W32::LCMapStringEx(L"", kLowercase, wide.data(), size, out.data(), size, nullptr, nullptr, 0) == size ? out : wide;
+		}
+	}
+
+	// a plugin's file name as our own files hold it, in UTF-8: the game keeps it in Windows' own code page (a_codePage 0), and a
+	// settings file with such a byte in it is read back as other letters. The name as it is when Windows cannot turn it
+	[[nodiscard]] inline std::string FileText(std::string_view a_name, std::uint32_t a_codePage = 0)
+	{
+		if (std::ranges::all_of(a_name, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x80; })) {
+			return std::string(a_name);
+		}
+		const auto  wide = Detail::Wide(a_name, a_codePage);
+		std::string out(wide.size() * 3, '\0');  // never more than 3 bytes a unit
+		const auto  bytes = wide.empty() ? 0 : REX::W32::WideCharToMultiByte(65001, 0, wide.data(), static_cast<std::int32_t>(wide.size()), out.data(), static_cast<std::int32_t>(out.size()), nullptr, nullptr);
+		if (bytes <= 0) {
+			return std::string(a_name);
+		}
+		out.resize(static_cast<std::size_t>(bytes));
+		return out;
+	}
+
+	// the form a text names by its plugin and its number in it, 0 when there is none. The plugin's name as FileText gives it first, then as
+	// the game holds it (a file written before FileText did): the bytes of one plugin's name can be another's in the other reading, so a
+	// reading whose plugin has no such form gives way to the other. a_asHeld: the game's reading goes first, for a file FileText never wrote
+	[[nodiscard]] inline RE::FormID FormIn(std::string_view a_plugin, std::uint32_t a_id, bool a_asHeld = false)
+	{
+		auto* const data = RE::TESDataHandler::GetSingleton();
+		if (!data) {
+			return 0;
+		}
+		// LookupForm adds the number to the file's index unmasked: only the plugin's own part of it, or a load-order prefix copied from a
+		// record editor names another form
+		const auto in = [&](const RE::TESFile* a_file) -> RE::FormID {
+			const auto* form = a_file ? data->LookupForm(Po3TweaksText::LocalID(a_id, LoadedLight(a_file)), a_file->GetFilename()) : nullptr;
+			return form ? form->GetFormID() : 0;
+		};
+		if (const auto id = a_asHeld ? in(data->LookupModByName(a_plugin)) : 0) {
+			return id;
+		}
+		if (std::ranges::any_of(a_plugin, [](char a_c) { return static_cast<unsigned char>(a_c) >= 0x80; })) {
+			const auto name = Detail::Small(a_plugin, 65001);
+			for (const auto* one : data->files) {
+				if (one && !name.empty() && Detail::Small(one->GetFilename(), 0) == name) {
+					if (const auto id = in(one)) {
+						return id;
+					}
+				}
+			}
+		}
+		return in(data->LookupModByName(a_plugin));
+	}
+
 	// a form our files name, by either spelling (Po3TweaksText::ParseKey); an editor ID through the game's own map, which Tweaks fills for
 	// the kinds it keeps (the game itself keeps races, keywords, globals and a few more)
 	[[nodiscard]] inline RE::TESForm* FormOf(const Po3TweaksText::FormKey& a_key)
 	{
 		switch (a_key.kind) {
 		case Po3TweaksText::Key::kFormID:
-			{
-				// LookupForm adds the number to the file's index, so it must be the plugin's own part only
-				auto*       dh = RE::TESDataHandler::GetSingleton();
-				const auto* file = dh ? dh->LookupModByName(a_key.plugin) : nullptr;
-				return file ? dh->LookupForm(Po3TweaksText::LocalID(a_key.local, LoadedLight(file)), a_key.plugin) : nullptr;
-			}
+			return RE::TESForm::LookupByID(FormIn(a_key.plugin, a_key.local));
 		case Po3TweaksText::Key::kEditorID:
 			// its own copy: a trimmed key is a view into a longer line, and the lookup reads to a NUL
 			return RE::TESForm::LookupByEditorID(std::string(a_key.editorID));

@@ -16,18 +16,19 @@ The plugin of Illuminated - Spell Lighting NG; it ships with the mod and is requ
 - The stream lights, the draw events and the flicker's keyframe maths follow [ReLight](https://github.com/TrumanGIT/ReLight)
   by Truman; the effect and update hooks follow [Light Placer](https://github.com/powerof3/LightPlacer) by powerof3 (both
   GPL-3.0, used with permission).
-- **Reticle bars through Reticle Arcs** - with Reticle Arcs installed, each hand's spell light, a bound weapon's time and
-  an enchanted weapon's charge are offered to it as add-on bars (its published interface only); no reticle of its own.
+- **Reticle bars through Reticle Arcs** - with Reticle Arcs installed, a bound weapon's time and each hand's weapon
+  charge are offered to it as add-on bars. With Reticle Arcs 1.9 or newer its own spell bars take the color of the
+  hand's light where an Add-on color is picked for them. Its published interface only; no reticle of its own.
 
 ## Requires
 SKSE, Address Library for SKSE Plugins, powerofthree's Tweaks and SKSE Menu Framework (the settings page and the HUD).
 Reticle Arcs is optional.
 
 ## Settings
-SKSE Menu Framework > Illuminated; every menu setting is live. Values the menu does not show are in
-`Data\SKSE\Plugins\Illuminated\Illuminated - Advanced Settings.ini`, read when the game starts. The charge gems'
-pre-rendered art is `HUD/*.dds`, installed to `Data\SKSE\Plugins\Illuminated\HUD\` (without it the plugin draws a plain
-gem).
+SKSE Menu Framework > Illuminated; every menu setting is live, but for Spray Lights and VAER Reborn's swirls, which
+wait for the next start, and the switch for Vibrant Weapons' own lights, which a drawn blade follows at its next draw. Values the menu does not show are in `Data\SKSE\Plugins\Illuminated\Illuminated - Advanced
+Settings.ini`, read when the game starts. The charge gems' pre-rendered art is `HUD/*.dds`, installed to
+`Data\SKSE\Plugins\Illuminated\HUD\` (without it the plugin draws a plain gem).
 
 ## Third-party files
 `src/DevBenchAPI.h` and `src/DevBenchAPI.cpp` are devbench's own interface files, MIT licensed by

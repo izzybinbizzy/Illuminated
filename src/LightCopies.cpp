@@ -878,6 +878,7 @@ namespace Plugin
 					TickGroundLights();    // the hand lights' numbers of this frame are written (GroundLights.cpp)
 					PlaceHerShadow();      // after every writer of her hand lights: their shadow carried by lights of ours (HerShadow.cpp)
 					TickBurningBanners();  // a banner the game said started or stopped burning (BurningBanners.cpp)
+					TickGroundWeapons();   // a glowing weapon in the world whose 3D came or went (GroundWeapons.cpp)
 					LightKit::Cost::FrameEnd();
 				});
 			}
@@ -1610,6 +1611,11 @@ namespace Plugin
 				                         c.startCutoff :
 				                         std::clamp(made * factor, kLowestCutoff, LightKit::Isl::kHighestCutoff);
 				c.form->data.fallofExponent = cutoff;
+				if (InverseSquare()) {
+					// a shadow light just hung states this for its first frame: never less than it is drawn with, or that frame shows a square (FadeLights.cpp)
+					const float drawn = LightKit::DrawnReach(c.startFade * kindScale, LightKit::Isl::DrawnCutoff(cutoff), LightKit::LightPlacerSize(c.form->data.fov));
+					c.form->data.radius = (std::max)(c.form->data.radius, static_cast<std::uint32_t>(std::ceil(drawn)));
+				}
 				if (lit != gLit.end()) {
 					std::lock_guard l{ gFlickerLock };
 					lit->second.cutoff = cutoff;
@@ -1619,6 +1625,7 @@ namespace Plugin
 		}
 		gScaled = scaled;        // a flickering light of Light Placer's is scaled as drawn when any of these is not 1
 		RetuneBurningBanners();  // the burning banners' fire lights under the same sliders (BurningBanners.cpp)
+		LookAtGroundWeapons();   // and the glowing weapons in the world (GroundWeapons.cpp)
 		if (!a_quiet) {
 			SKSE::log::info("light strength: brightness {}% = {:.2f} with the lighting's own strength, reach {}%, strengths: explosions {:.2f} glows {:.2f} enchanted {:.2f} ground {:.2f} streams {:.2f}, hand lights for {}, on {} light copies", brightness,
 				BrightnessNow(), reach, KindStrength(LightKind::kExplosion), KindStrength(LightKind::kGlow), KindStrength(LightKind::kEnchanted), KindStrength(LightKind::kGround),

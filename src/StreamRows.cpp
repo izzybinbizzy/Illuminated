@@ -188,7 +188,8 @@ namespace StreamRows
 		{
 			RE::NiPointer<RE::TESObjectREFR> ref;
 			RE::FormID                       base{ 0 };
-			Fired                            fired;  // the staff that fired it (KeepFired)
+			RE::NiPoint3                     launch;  // where it was as its wait began: its path starts there, not where its light hangs at last
+			Fired                            fired;   // the staff that fired it (KeepFired)
 			std::uint32_t                    frames{ 0 };
 		};
 		std::vector<CloudWait>  gCloudWait;
@@ -254,14 +255,10 @@ namespace StreamRows
 			return ForgetIf(a_scene, [](const Live& a_live) { return !a_live.root || !a_live.root->parent; });
 		}
 
-		// Community Shaders draws an inverse-square point light at four times its fade and writes back the reach that gives (2026-10-20
-		// 18:15: every row light read twice the reach laid, 389 for 197) - so the cutoff is set for that
-		constexpr float kDrawnTimes = 4.0f;
-
 		float IslRoom(float a_radius) { return a_radius * a_radius + kK * kLightSize * kLightSize * 0.5f; }
 
 		// the strongest fade a row light of this reach can take on Community Shaders before its cutoff passes its top
-		float IslTop(float a_radius) { return LightKit::Isl::kHighestCutoff * IslRoom(a_radius) / (kDrawnTimes * kK); }
+		float IslTop(float a_radius) { return LightKit::Isl::kHighestCutoff * IslRoom(a_radius) / (LightKit::kDrawnTimes * kK); }
 
 		// a light's strength, reach and color written whole - when it is made and again every frame a row moves
 		void Dress(RE::NiPointLight* a_light, const RE::NiColor& a_color, float a_fade, float a_radius, bool a_isl)
@@ -275,7 +272,7 @@ namespace StreamRows
 			if (a_isl) {
 				data.fade = (std::min)(a_fade, IslTop(a_radius));  // past its top the reach would grow instead
 				LightKit::Isl::SetOwn(a_light);
-				LightKit::Isl::SetCutoff(a_light, kDrawnTimes * kK * data.fade / IslRoom(a_radius));
+				LightKit::Isl::SetCutoff(a_light, LightKit::kDrawnTimes * kK * data.fade / IslRoom(a_radius));
 			} else if (gHost.lightLimitFix && gHost.lightLimitFix()) {
 				LightKit::Isl::SetOwnLinear(a_light);
 			} else {
@@ -543,7 +540,7 @@ namespace StreamRows
 
 		// one light where a cone's cloud is, hung beside the cone and dark until MoveClouds places it; false: not now, try again (its
 		// 3D not in the world yet - a cone has no parent node when its 3D loads). Main thread.
-		[[nodiscard]] bool HangCloud(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, Fired a_fired)
+		[[nodiscard]] bool HangCloud(RE::TESObjectREFR* a_ref, RE::NiNode* a_root, RE::FormID a_base, const RE::NiPoint3& a_launch, Fired a_fired)
 		{
 			auto*      scene = LightKit::Scene();
 			auto*      holder = a_root->parent;
@@ -571,7 +568,7 @@ namespace StreamRows
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
 			const auto  fired = KeepFired(proj, a_fired);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(a_root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, fired.staff, a_ref->GetPosition(), a_ref->GetPosition(),
+				RE::NiPointer<RE::BSLight>(bs), a_base, spell ? spell->GetFormID() : 0, fired.staff, a_launch, a_ref->GetPosition(),
 				-1.0f, fired.read });
 			if (static std::size_t told = 0; told < 6) {
 				++told;
@@ -821,8 +818,8 @@ namespace StreamRows
 			a_fired = KeepFired(proj, a_fired);
 			if (a_rec.cloud) {
 				// one light where its cloud is, not a row along the cone; not hangable yet: tried every frame for a while
-				if (!HangCloud(a_ref, a_root, a_base, a_fired) && gCloudWait.size() < kMostClouds * 4) {
-					gCloudWait.push_back({ RE::NiPointer<RE::TESObjectREFR>(a_ref), a_base, a_fired });
+				if (!HangCloud(a_ref, a_root, a_base, a_ref->GetPosition(), a_fired) && gCloudWait.size() < kMostClouds * 4) {
+					gCloudWait.push_back({ RE::NiPointer<RE::TESObjectREFR>(a_ref), a_base, a_ref->GetPosition(), a_fired });
 				}
 				return;
 			}
@@ -1182,7 +1179,7 @@ namespace StreamRows
 		std::erase_if(gCloudWait, [](CloudWait& a_w) {
 			auto* root = a_w.ref ? a_w.ref->Get3D() : nullptr;
 			a_w.fired = KeepFired(a_w.ref ? a_w.ref->As<RE::Projectile>() : nullptr, a_w.fired);
-			return !root || !root->AsNode() || HangCloud(a_w.ref.get(), root->AsNode(), a_w.base, a_w.fired) || ++a_w.frames >= kCloudTries;
+			return !root || !root->AsNode() || HangCloud(a_w.ref.get(), root->AsNode(), a_w.base, a_w.launch, a_w.fired) || ++a_w.frames >= kCloudTries;
 		});
 		if (!gClouds.empty()) {
 			MoveClouds();  // a cone's cloud light: on its path, then where the cloud is, fading out

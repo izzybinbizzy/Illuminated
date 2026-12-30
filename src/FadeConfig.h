@@ -29,4 +29,6 @@ namespace Fade::Mod
 	inline constexpr const char* kDevBenchKey = "illuminatedfade";
 	inline constexpr const char* kDevBenchTool = "illuminatedfade.control";
 	inline constexpr const char* kDevBenchRulesEvent = "illuminatedfade.rulesLoaded";
+	// what this mod lights through that reads a record's name from powerofthree's Tweaks only (Po3Tweaks::Judge): none
+	inline constexpr const char* kByTweaksAlone = "";
 }

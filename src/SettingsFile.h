@@ -51,8 +51,9 @@ namespace SettingsFile
 	struct Read
 	{
 		State            state{ State::kAbsent };
-		std::string      text;  // kRead and kDamaged: the file as UTF-8, CR LF as LF
-		std::string_view why;   // kUnreadable and kDamaged: what is wrong, in plain words (a fixed text, so giving it needs no memory)
+		std::string      text;              // kRead and kDamaged: the file as UTF-8, CR LF as LF
+		std::string_view why;               // kUnreadable and kDamaged: what is wrong, in plain words (a fixed text, so giving it needs no memory)
+		bool             asStood{ false };  // kRead: no mark, and its bytes read as UTF-8 without a change - another code page's bytes can by chance
 
 		// not read whole: never written over this session (a damaged file's text is still there to read)
 		[[nodiscard]] bool Unreadable() const noexcept { return state == State::kUnreadable || state == State::kDamaged; }
@@ -243,7 +244,7 @@ namespace SettingsFile
 	{
 		try {
 			std::string text;
-			bool        damaged = false;
+			bool        damaged = false, asStood = false;
 			if (a_text.starts_with("\xEF\xBB\xBF")) {
 				// marked as UTF-8: its zero bytes never make it UTF-16, and a mark on text that is not whole UTF-8 is damage, never
 				// the old 8-bit text (its mark would turn into letters). A zero byte is no text; a few bytes that are not UTF-8 (a Windows
@@ -266,6 +267,7 @@ namespace SettingsFile
 			} else if (a_text.find('\0') != std::string::npos) {
 				return { State::kUnreadable, {}, "it holds bytes that are not text, or it is UTF-16 (\"Unicode\") without the mark that says so: save it as UTF-8" };
 			} else if (Detail::IsUtf8(a_text)) {
+				asStood = true;
 				text = std::move(a_text);
 			} else {
 				text = Detail::FromAnsi(a_text);
@@ -280,7 +282,7 @@ namespace SettingsFile
 			if (damaged) {
 				return { State::kDamaged, std::move(out), "it is saved as UTF-8 and a few of its letters are not UTF-8 (they read as question marks)" };
 			}
-			return { State::kRead, std::move(out), {} };
+			return { State::kRead, std::move(out), {}, asStood };
 		} catch (const std::bad_alloc&) {
 			return { State::kUnreadable, {}, "there was not enough memory to read it" };
 		} catch (const std::length_error&) {
