@@ -331,7 +331,7 @@ namespace Plugin
 							fromIni = true;
 						} else {
 							// the save right after this load writes the default over it
-							SKSE::log::warn("settings: {}={}: not a whole number; the default stays", s.ini, it->second);
+							SKSE::log::warn("settings: {}={}: not a whole number, so it is passed over", s.ini, it->second);
 						}
 					}
 				}

@@ -195,39 +195,33 @@ namespace StrangeRunes
 	// light is on that ward any more: it takes the strength, reach and color of the record as it is now
 	inline void DressWardUp()
 	{
-		struct Visitor final : RE::MagicTarget::ForEachActiveEffectVisitor
-		{
-			RE::BSContainer::ForEachResult Accept(RE::ActiveEffect* a_effect) override
-			{
-				const auto* base = a_effect ? a_effect->GetBaseObject() : nullptr;
-				const auto& runes = Runes();
-				const auto  ward = std::ranges::find_if(runes, [base](const Rune& a_rune) { return a_rune.ward && a_rune.effect == base; });
-				auto* const made = ward != runes.end() ? skyrim_cast<RE::LightEffect*>(a_effect) : nullptr;
-				auto* const light = made ? made->light.get() : nullptr;
-				auto* const form = light ? base->data.associatedForm : nullptr;
-				if (const auto* record = form ? form->As<RE::TESObjectLIGH>() : nullptr) {
-					const auto  turn = LightKit::Turn();
-					const auto  words = LightKit::Isl::Read(light);
-					const float radius = static_cast<float>(record->data.radius);
-					light->SetLightAttenuation(radius);
-					// a shader mod reads these two words as the light's flags, which the call above wrote over
-					if (shaders) {
-						LightKit::Isl::Write(light, words);
-					}
-					auto& shown = light->GetLightRuntimeData();
-					shown.diffuse = { record->data.color.red / 255.0f, record->data.color.green / 255.0f, record->data.color.blue / 255.0f };
-					shown.radius = { radius, radius, radius };
-					shown.fade = record->fade;
-				}
-				return RE::BSContainer::ForEachResult::kContinue;
+		std::vector<std::pair<RE::NiPointer<RE::NiPointLight>, const RE::TESObjectLIGH*>> up;
+		auto*                                                                             player = RE::PlayerCharacter::GetSingleton();
+		ActiveEffects::ForEach(player ? player->AsMagicTarget() : nullptr, [&up](RE::ActiveEffect& a_effect) {
+			const auto* base = a_effect.GetBaseObject();
+			const bool  ward = std::ranges::any_of(Runes(), [base](const Rune& a_rune) { return a_rune.ward && a_rune.effect == base; });
+			const auto* made = ward ? skyrim_cast<RE::LightEffect*>(&a_effect) : nullptr;
+			auto* const form = made && made->light ? base->data.associatedForm : nullptr;
+			if (const auto* record = form ? form->As<RE::TESObjectLIGH>() : nullptr) {
+				up.emplace_back(made->light, record);
 			}
-
-			bool shaders{ REX::W32::GetModuleHandleW(L"CommunityShaders.dll") != nullptr };
-		};
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (auto* target = player ? player->AsMagicTarget() : nullptr) {
-			Visitor visitor;
-			target->VisitEffects(visitor);
+			return true;
+		});
+		// after the walk: our lock is never asked for inside the game's
+		const bool shaders = REX::W32::GetModuleHandleW(L"CommunityShaders.dll") != nullptr;
+		const auto turn = LightKit::Turn();
+		for (const auto& [light, record] : up) {
+			const auto  words = LightKit::Isl::Read(light.get());
+			const float radius = static_cast<float>(record->data.radius);
+			light->SetLightAttenuation(radius);
+			// a shader mod reads these two words as the light's flags, which the call above wrote over
+			if (shaders) {
+				LightKit::Isl::Write(light.get(), words);
+			}
+			auto& shown = light->GetLightRuntimeData();
+			shown.diffuse = { record->data.color.red / 255.0f, record->data.color.green / 255.0f, record->data.color.blue / 255.0f };
+			shown.radius = { radius, radius, radius };
+			shown.fade = record->fade;
 		}
 	}
 

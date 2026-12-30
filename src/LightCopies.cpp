@@ -1611,6 +1611,11 @@ namespace Plugin
 				                         c.startCutoff :
 				                         std::clamp(made * factor, kLowestCutoff, LightKit::Isl::kHighestCutoff);
 				c.form->data.fallofExponent = cutoff;
+				if (InverseSquare()) {
+					// a shadow light just hung states this for its first frame: never less than it is drawn with, or that frame shows a square (FadeLights.cpp)
+					const float drawn = LightKit::DrawnReach(c.startFade * kindScale, LightKit::Isl::DrawnCutoff(cutoff), LightKit::LightPlacerSize(c.form->data.fov));
+					c.form->data.radius = (std::max)(c.form->data.radius, static_cast<std::uint32_t>(std::ceil(drawn)));
+				}
 				if (lit != gLit.end()) {
 					std::lock_guard l{ gFlickerLock };
 					lit->second.cutoff = cutoff;

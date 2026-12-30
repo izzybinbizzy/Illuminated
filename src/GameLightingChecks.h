@@ -25,7 +25,7 @@ namespace GameLightingChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 71;
+	inline constexpr int kCount = 75;
 
 	namespace fs = std::filesystem;
 
@@ -167,6 +167,9 @@ namespace GameLightingChecks
 			GAMELIGHTING_CHECK(ask(root) == off);
 			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":["Other","Lumina"]}})");
 			GAMELIGHTING_CHECK(ask(root) == on);
+			// bb5555c46b: a pack named twice counts where it stands first
+			Put(root / cs / "SettingsUser.json", R"({"Presets":{"baselinePackIds":["Lumina","Other","Lumina"]}})");
+			GAMELIGHTING_CHECK(ask(root) == off);
 			Put(root / cs / "SettingsUser.json", R"({"Light Limit Fix":{"EnableLocalShadows":false},"Presets":{"baselinePackIds":["Lumina"]}})");
 			GAMELIGHTING_CHECK(ask(root) == off);
 		}
@@ -217,7 +220,7 @@ namespace GameLightingChecks
 			// 4171fef1dd: a null, or a section that is no section, takes its place too; a section without the switch leaves it
 			for (const char* odd : { R"({"General":{"Enable Shaders":null}})", R"({"General":[]})", R"({"General":null})" }) {
 				Put(root / cs / "Overrides" / "Some Mod_Global.json", odd);
-				GAMELIGHTING_CHECK(!shadersOff() && !shadersOff(Order::kOverridesLast) && shadersOff(Order::kPlayerAlone));
+				GAMELIGHTING_CHECK(!shadersOff() && !shadersOff(Order::kOverridesLast) && shadersOff(Order::kPlayerAlone) && !shadersOff(Order::kNoDefault));
 			}
 			Put(root / cs / "Overrides" / "Some Mod_Global.json", R"({"General":{"Enable Async":true}})");
 			GAMELIGHTING_CHECK(shadersOff() && shadersOff(Order::kOverridesLast));
@@ -234,6 +237,11 @@ namespace GameLightingChecks
 			fs::remove(root / cs / "Overrides" / "Some Mod_Global.json");
 			Put(root / cs / "Overrides" / "User" / "Global.user.json", R"({"General":{"Enable Shaders":false}})");
 			GAMELIGHTING_CHECK(!shadersOff(Order::kOverridesLast));
+			// e8edd73c16: nor when all that lies there is an empty file, which its loader passes over
+			Put(root / cs / "Overrides" / "Some Mod_LightLimitFix.json", "");
+			GAMELIGHTING_CHECK(!shadersOff(Order::kOverridesLast) && !unread);
+			Put(root / cs / "Overrides" / "Some Mod_LightLimitFix.json", R"({"EnableLocalShadows":true})");
+			GAMELIGHTING_CHECK(shadersOff(Order::kOverridesLast));
 			fs::remove_all(root / cs / "Overrides");
 			Put(root / cs / "SettingsDefault.json", R"({"General":{"Enable Shaders":false}})");
 			GAMELIGHTING_CHECK(!shadersOff());
@@ -291,12 +299,18 @@ namespace GameLightingChecks
 			using GameLighting::Detail::Version;
 			GAMELIGHTING_CHECK(OrderOf(Version{ 1, 4, 6, 0 }, false) == Order::kPlayerLast && OrderOf(Version{ 1, 4, 7, 0 }, false) == Order::kOverridesLast);
 			// its State::Load of 1.8.3 still lays the override files over the player's; from 2.0.0 on it reads none
-			GAMELIGHTING_CHECK(OrderOf(Version{ 1, 8, 3, 0 }, false) == Order::kOverridesLast && OrderOf(Version{ 2, 0, 0, 0 }, false) == Order::kPlayerAlone);
+			GAMELIGHTING_CHECK(OrderOf(Version{ 1, 8, 3, 0 }, false) == Order::kOverridesLast && OrderOf(Version{ 1, 9, 0, 0 }, false) == Order::kPlayerAlone && OrderOf(Version{ 2, 0, 0, 0 }, false) == Order::kNoDefault);
 			GAMELIGHTING_CHECK(OrderOf(Version{ 2, 20, 0, 0 }, true) == Order::kOverridesLast && OrderOf(Version{ 2, 21, 0, 0 }, true) == Order::kPlayerAlone);
 			GAMELIGHTING_CHECK(OrderOf(std::nullopt, false) == Order::kOverridesLast && OrderOf(std::nullopt, true) == Order::kOverridesLast);
 			// Windows' own kernel32.dll names its version; no module, none
 			const auto windows = GameLighting::Detail::ModuleVersion(::GetModuleHandleW(L"kernel32.dll"));
 			GAMELIGHTING_CHECK(windows && (*windows)[0] >= 6 && !GameLighting::Detail::ModuleVersion(nullptr));
+			// a log this game wrote, one an earlier game left, none at all; and no shader mod, no folder of its own
+			const auto log = fs::temp_directory_path() / kFolder / "log/OpenShaders.log";
+			Put(log, "x");
+			const bool now = GameLighting::Detail::OfThisGame(log);
+			fs::last_write_time(log, fs::file_time_type::clock::now() - std::chrono::hours(24));
+			GAMELIGHTING_CHECK(now && !GameLighting::Detail::OfThisGame(log) && !GameLighting::Detail::OfThisGame({}) && GameLighting::Detail::OwnFolder().empty());
 		}
 		std::error_code ec;
 		fs::remove_all(fs::temp_directory_path() / kFolder, ec);

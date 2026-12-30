@@ -1539,6 +1539,7 @@ namespace HandMerge
 		const bool any = std::ranges::any_of(gCarriers, [](const Carrier& a_c) { return a_c.light || a_c.rest > 0; });
 		// hands down, no fight and no carrier hung: nothing to do (a draw's first frames already light the hands)
 		if (!any && !holds && !(spells && armed)) {
+			const auto turn = LightKit::Turn();
 			gStood.clear();  // hands down: the next draw starts another effect with lights of its own
 			return;
 		}

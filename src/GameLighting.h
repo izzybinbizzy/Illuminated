@@ -26,7 +26,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cctype>
 #include <cstdint>
@@ -216,7 +218,8 @@ namespace GameLighting
 		{
 			kPlayerLast,     // Community Shaders up to 1.4.6: the overrides for every feature, each once, then the player's file
 			kOverridesLast,  // from 1.4.7 on: the player's file, those overrides, then the player's own changes over them
-			kPlayerAlone     // Community Shaders from 2.0 on (its builds before that say 1.9), Open Shaders from 2.21 on: the player's file alone
+			kPlayerAlone,    // Open Shaders from 2.21 on, and the builds before Community Shaders 2.0, which say 1.9: the player's file alone
+			kNoDefault       // Community Shaders from 2.0 on: the player's file alone, and no SettingsDefault.json under it
 		};
 
 		using Version = std::array<unsigned, 4>;
@@ -241,7 +244,28 @@ namespace GameLighting
 			if (a_version && *a_version < Version{ 1, 4, 7, 0 }) {
 				return Order::kPlayerLast;
 			}
-			return a_version && *a_version >= (a_openShaders ? Version{ 2, 21, 0, 0 } : Version{ 1, 9, 0, 0 }) ? Order::kPlayerAlone : Order::kOverridesLast;
+			if (!a_version || *a_version < (a_openShaders ? Version{ 2, 21, 0, 0 } : Version{ 1, 9, 0, 0 })) {
+				return Order::kOverridesLast;
+			}
+			return a_openShaders || *a_version < Version{ 2, 0, 0, 0 } ? Order::kPlayerAlone : Order::kNoDefault;
+		}
+
+		// whether this game wrote that log: each shader mod keeps one under a name of its own, and one that is gone leaves its last behind.
+		// A file's time counts from 1601 here, as Windows' does
+		[[nodiscard]] inline bool OfThisGame(const std::filesystem::path& a_log)
+		{
+			std::error_code ec;
+			const auto      written = std::filesystem::last_write_time(a_log, ec).time_since_epoch();
+			return !ec && std::chrono::duration_cast<std::chrono::seconds>(written).count() - 11644473600 >= GameStarted();
+		}
+
+		// the settings folder beside the shader mod's own DLL: under Mod Organizer that is the mod's folder, not the game's. Empty without the DLL
+		[[nodiscard]] inline std::filesystem::path OwnFolder()
+		{
+			const auto                module = ::GetModuleHandleW(L"CommunityShaders.dll");
+			std::array<wchar_t, 1024> name{};
+			const auto                length = module ? ::GetModuleFileNameW(module, name.data(), static_cast<DWORD>(name.size())) : 0;
+			return length == 0 || length >= name.size() ? std::filesystem::path{} : std::filesystem::path(name.data()).parent_path() / "CommunityShaders";
 		}
 
 		// a section of the shader mod's settings as its loader puts it together. The player's file holds whole sections and takes the default's
@@ -252,8 +276,10 @@ namespace GameLighting
 			const auto folder = a_root / "Data/SKSE/Plugins/CommunityShaders";
 			const auto user = CsSettings(folder / "SettingsUser.json", a_unread);
 			const bool own = user.contains(a_section);
-			auto       laid = own ? user.at(a_section) : Part(CsSettings(folder / "SettingsDefault.json", a_unread), a_section);
-			if (a_order == Order::kPlayerAlone || (a_order == Order::kPlayerLast && own)) {
+			auto       laid = own                          ? user.at(a_section) :
+			                  a_order == Order::kNoDefault ? nlohmann::json{} :
+			                                                 Part(CsSettings(folder / "SettingsDefault.json", a_unread), a_section);
+			if (a_order >= Order::kPlayerAlone || (a_order == Order::kPlayerLast && own)) {
 				return laid;
 			}
 			const auto lay = [&](const nlohmann::json& a_file) {
@@ -274,13 +300,15 @@ namespace GameLighting
 				if (it->path().extension() != L".json" || PassedOver(stem)) {
 					continue;
 				}
-				any = true;
-				if (ForEveryFeature(stem)) {
-					std::string text;
-					const auto  file = CsSettings(it->path(), a_unread, &text);
-					if (!SwitchedOff(file) && !AppliedBefore(applied, it->path().stem(), text, GameStarted())) {
-						lay(file);
-					}
+				const bool every = ForEveryFeature(stem);
+				if (any && !every) {
+					continue;
+				}
+				std::string text;
+				const auto  file = CsSettings(it->path(), every ? a_unread : nullptr, &text);
+				any = any || !file.is_null();  // an empty file, or one that is no settings file, is no override to its loader
+				if (every && !SwitchedOff(file) && !AppliedBefore(applied, it->path().stem(), text, GameStarted())) {
+					lay(file);
 				}
 			}
 			if (a_unread && ec && ec != std::errc::no_such_file_or_directory) {
@@ -411,24 +439,30 @@ namespace GameLighting
 		[[nodiscard]] inline std::optional<bool> PacksSay(const std::filesystem::path& a_folder, const nlohmann::json& a_ids, const Says& a_says, bool& a_unread)
 		{
 			std::optional<bool> out;
-			for (const auto& id : a_ids) {
-				if (!id.is_string() || id.get_ref<const std::string&>().find_first_of("/\\:") != std::string::npos) {
-					continue;  // no folder of a pack is named so
+			for (auto id = a_ids.begin(); id != a_ids.end(); ++id) {
+				if (!id->is_string() || id->get_ref<const std::string&>().find_first_of("/\\:") != std::string::npos || std::find(a_ids.begin(), id, *id) != id) {
+					continue;  // no folder of a pack is named so; one named twice counts where it stands first
 				}
-				const auto&                                   name = id.get_ref<const std::string&>();
-				std::map<std::wstring, std::filesystem::path> files;
-				std::error_code                               ec;
-				for (std::filesystem::directory_iterator it(a_folder / "Presets" / std::u8string(name.begin(), name.end()) / "Baseline", ec), end; !ec && it != end; it.increment(ec)) {
-					const auto stem = it->path().stem().wstring();
-					if (it->path().extension() == L".json" && !PassedOver(stem) && stem.substr(stem.rfind(L'_') + 1) == L"LightLimitFix") {
-						files.emplace(it->path().filename().wstring(), it->path());
+				const auto& name = id->get_ref<const std::string&>();
+				// the pack as the game sees it, then as it lies in the shader mod's own folder: its loader lays both
+				for (const auto& folder : { a_folder, OwnFolder() }) {
+					if (folder.empty()) {
+						continue;
 					}
-				}
-				a_unread = a_unread || (static_cast<bool>(ec) && ec != std::errc::no_such_file_or_directory);
-				for (const auto& path : files | std::views::values) {
-					const auto file = CsSettings(path, &a_unread);
-					if (const auto said = SwitchedOff(file) ? std::nullopt : a_says(file)) {
-						out = said;
+					std::map<std::wstring, std::filesystem::path> files;
+					std::error_code                               ec;
+					for (std::filesystem::directory_iterator it(folder / "Presets" / std::u8string(name.begin(), name.end()) / "Baseline", ec), end; !ec && it != end; it.increment(ec)) {
+						const auto stem = it->path().stem().wstring();
+						if (it->path().extension() == L".json" && !PassedOver(stem) && stem.substr(stem.rfind(L'_') + 1) == L"LightLimitFix") {
+							files.emplace(it->path().filename().wstring(), it->path());
+						}
+					}
+					a_unread = a_unread || (static_cast<bool>(ec) && ec != std::errc::no_such_file_or_directory);
+					for (const auto& path : files | std::views::values) {
+						const auto file = CsSettings(path, &a_unread);
+						if (const auto said = SwitchedOff(file) ? std::nullopt : a_says(file)) {
+							out = said;
+						}
 					}
 				}
 			}
@@ -616,8 +650,9 @@ namespace GameLighting
 		bool shaderUnread = static_cast<bool>(rootError);
 		bool enbUnread = shaderUnread;
 		if (!rootError) {
+			// with the other fork's shader left there too, the log of this game says whose DLL runs
 			const bool openShaders = Detail::There(root / "Data/Shaders/LightLimitFix/ShadowDemandCS.hlsl", shaderUnread) &&
-			                         !Detail::There(root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", shaderUnread);
+			                         (!Detail::There(root / "Data/Shaders/LightLimitFix/LocalShadowCopyCS.hlsl", shaderUnread) || Detail::OfThisGame(a_csLog.parent_path() / "OpenShaders.log"));
 			const auto order = Detail::OrderOf(Detail::ModuleVersion(::GetModuleHandleW(L"CommunityShaders.dll")), openShaders);
 			out.shadersOff = out.communityShaders && Detail::ShadersOff(root, order, shaderUnread);
 			// a file that could not be read counts as not there (no inverse square from it) and is logged as unread
@@ -627,13 +662,13 @@ namespace GameLighting
 			// ... and not loaded at all without its feature file, or with one that holds no version. Community Shaders' log, when it says that
 			// Light Limit Fix was loaded, goes before its files; that the log does not say so proves nothing (each shader mod words it its way)
 			bool        cut = false;
-			const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut);
+			const auto  head = Detail::OfThisGame(a_csLog) ? Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20, cut) : std::nullopt;
 			std::string llfIni;
 			const auto  llfRead = Detail::ReadWhole(root / "Data/Shaders/Features/LightLimitFix.ini", llfIni);
 			shaderUnread = shaderUnread || llfRead == Detail::Read::kUnread;
 			// a feature file that cannot be read is not loaded by the shader mod either; one its log refuses (too old for it) is not loaded
 			// from the version that reads the player's file alone on, a switch an older override file left behind says nothing
-			const auto bootOrder = order == Detail::Order::kPlayerAlone ? std::optional(order) : std::nullopt;
+			const auto bootOrder = order >= Detail::Order::kPlayerAlone ? std::optional(order) : std::nullopt;
 			const bool llfThere = llfRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(llfIni, { 0, 0, 0, 0 }) &&
 			                      !(head && ShaderText::RefusedPerLog(*head, "LightLimitFix"));
 			const bool llf = (head && ShaderText::AddOnLoadedPerLog(*head, cut, "LightLimitFix").value_or(false)) ||
